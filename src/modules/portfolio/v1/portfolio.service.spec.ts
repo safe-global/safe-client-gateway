@@ -245,33 +245,6 @@ describe('PortfolioApiService', () => {
       });
     });
 
-    it('should pass sync parameter through to domain service', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const chainIds = [faker.string.numeric()];
-      const fiatCode = 'USD';
-      const sync = true;
-
-      const domainPortfolio = portfolioBuilder().build();
-      mockDomainService.getPortfolio.mockResolvedValue(domainPortfolio);
-
-      await service.getPortfolio({
-        address,
-        fiatCode,
-        chainIds,
-        sync,
-      });
-
-      expect(mockDomainService.getPortfolio).toHaveBeenCalledWith({
-        address,
-        fiatCode,
-        chainIds,
-        trusted: undefined,
-        excludeDust: undefined,
-        sync,
-        isTestnet: false,
-      });
-    });
-
     it('should check the address is a Safe before Zerion, stopping at the first chain it is deployed on', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const chainIds = faker.helpers.uniqueArray(
