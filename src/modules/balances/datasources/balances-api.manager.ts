@@ -18,7 +18,7 @@ import { IConfigApi } from '#/domain/interfaces/config-api.interface';
 import { IPricesApi } from '#/modules/balances/datasources/prices-api.interface';
 import { SafeBalancesApi } from '#/modules/balances/datasources/safe-balances-api.service';
 import { ChainSchema } from '#/modules/chains/domain/entities/schemas/chain.schema';
-import { getTransactionServiceUrl } from '#/modules/chains/domain/transaction-service-url';
+import { getTransactionServiceUrl } from '#/modules/chains/domain/helpers/transaction-service-url.helper';
 import { type Raw, rawify } from '#/validation/entities/raw.entity';
 
 @Injectable()

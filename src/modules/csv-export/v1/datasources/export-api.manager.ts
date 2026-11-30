@@ -6,7 +6,7 @@ import { ChainApiManager } from '#/datasources/common/chain-api.manager';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import { IConfigApi } from '#/domain/interfaces/config-api.interface';
 import { ChainSchema } from '#/modules/chains/domain/entities/schemas/chain.schema';
-import { getTransactionServiceUrl } from '#/modules/chains/domain/transaction-service-url';
+import { getTransactionServiceUrl } from '#/modules/chains/domain/helpers/transaction-service-url.helper';
 import type { IExportApiManager } from '#/modules/csv-export/v1/datasources/export-api.manager.interface';
 import type { IExportApi } from './export-api.interface';
 import { ExportApi } from './export-api.service';

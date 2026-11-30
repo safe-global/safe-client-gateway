@@ -19,7 +19,7 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import { ChainSchema } from '#/modules/chains/domain/entities/schemas/chain.schema';
-import { getTransactionServiceUrl } from '#/modules/chains/domain/transaction-service-url';
+import { getTransactionServiceUrl } from '#/modules/chains/domain/helpers/transaction-service-url.helper';
 import { TransactionApi } from '#/modules/transactions/datasources/transaction-api.service';
 
 @Injectable()

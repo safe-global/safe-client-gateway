@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
+import { HttpStatus } from '@nestjs/common';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
-import { getTransactionServiceUrl } from '#/modules/chains/domain/transaction-service-url';
+import { getTransactionServiceUrl } from '#/modules/chains/domain/helpers/transaction-service-url.helper';
 
 describe('getTransactionServiceUrl', () => {
   it('returns the public Transaction Service URL when VPC URLs are off', () => {
@@ -31,13 +33,19 @@ describe('getTransactionServiceUrl', () => {
     expect(getTransactionServiceUrl(chain, true)).toBe(vpcTransactionService);
   });
 
-  it('throws when VPC URLs are on and the chain has no VPC URL', () => {
+  it('throws a 503 DataSourceError when VPC URLs are on and the chain has no VPC URL', () => {
     const chain = chainBuilder()
       .with('vpcTransactionService', undefined)
       .build();
 
-    expect(() => getTransactionServiceUrl(chain, true)).toThrow(
-      `Chain ${chain.chainId} has no vpcTransactionService. Read chains from the Config Service internal API, or disable USE_TX_SERVICE_VPC_URL.`,
+    const act = (): string => getTransactionServiceUrl(chain, true);
+
+    expect(act).toThrow(DataSourceError);
+    expect(act).toThrow(
+      expect.objectContaining({
+        message: `Transaction Service is not configured for chain ${chain.chainId}`,
+        code: HttpStatus.SERVICE_UNAVAILABLE,
+      }),
     );
   });
 });
