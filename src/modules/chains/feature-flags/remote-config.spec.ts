@@ -66,7 +66,7 @@ function findImportedFile(file: string, name: string): string | undefined {
   const source = sources.get(file) ?? '';
   const pattern = `import \\{[^}]*\\b${name}\\b[^}]*\\} from '#/([^']+)'`;
   const modulePath = new RegExp(pattern).exec(source)?.[1];
-  return modulePath ? path.join(...modulePath.split('/')) + '.ts' : undefined;
+  return modulePath ? `${path.join(...modulePath.split('/'))}.ts` : undefined;
 }
 
 // A constant key is resolved in the file that reads it, or in the file it imports it from.
