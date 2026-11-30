@@ -1,0 +1,43 @@
+{
+  "$schema": "./remote-config.schema.json",
+  "service": "CGW",
+  "features": [
+    {
+      "key": "RISK_MITIGATION",
+      "description": "Blockaid transaction risk scanning.",
+      "scope": "PER_CHAIN",
+      "enabled": true,
+      "defaultChains": [
+        "1",
+        "10",
+        "56",
+        "100",
+        "130",
+        "137",
+        "143",
+        "324",
+        "480",
+        "999",
+        "4217",
+        "4326",
+        "8453",
+        "10143",
+        "42161",
+        "43114",
+        "57073",
+        "59144",
+        "80094",
+        "84532",
+        "747474",
+        "11155111"
+      ]
+    },
+    {
+      "key": "SAFENET_CHECKS",
+      "description": "Safenet transaction checks and risk warnings.",
+      "scope": "PER_CHAIN",
+      "enabled": true,
+      "defaultChains": ["1", "100", "42161"]
+    }
+  ]
+}

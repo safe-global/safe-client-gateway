@@ -56,6 +56,14 @@ An entry that lingers in `.env.sample.json` after its variable leaves the code o
 
 The owner-plus-condition comment applies to flags added from this guide onward. The live example is `mfaStepUp` in `src/config/entities/configuration.ts`, which names Workspace 2FA (WA-2725) as owner and the wallet-monorepo client work (WA-2726) shipping as the condition for removing both the flag and the branch it gates. Copy that shape. The older entry for `FF_TRUSTED_FOR_DELEGATE_CALL_CONTRACTS_LIST`, commented `// TODO: Remove this feature flag once the feature is established.`, states a condition with no owner attached and predates the rule — do not imitate it.
 
+### Config Service flags
+
+**Rule:** Every Config Service flag that CGW reads, through `IFeatureFlagService.isFeatureEnabled(chainId, key)` or a chain's `features.includes(key)`, is declared in `remote-config.json` at the repo root. Remove the entry when the code stops reading the flag. Pass the key as a string literal or a `const` string, so the sync test can resolve it.
+
+**Why:** on release, an operator reconciles the Config Service `Feature` rows against this file in the admin "Reconcile flags" view. A key that the file does not declare is offered for removal from the `CGW` service, or for deletion when no other service has it.
+
+**Canonical example:** `SAFENET_CHECKS_FEATURE` in `src/modules/safenet/routes/safenet-checks.service.ts`. `src/modules/chains/feature-flags/remote-config.spec.ts` fails when a read key is not declared, when a declared key is not read, or when a key does not resolve. A key that web or mobile also declares is one `Feature` row, so copy its `description`, `scope` and `enabled` from `apps/web/config/remote-config.json` in the wallet monorepo.
+
 ### No chain special-casing in code
 
 **Rule:** A service or datasource never branches on a hardcoded chain ID; where behavior must vary by chain, the variance is a config value keyed by chain, not an `if (chainId === '...')` in application code.
