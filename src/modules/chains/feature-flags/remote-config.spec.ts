@@ -6,7 +6,10 @@ import { z } from 'zod';
 const REPO_ROOT = path.join(__dirname, '../../../..');
 const SOURCE_DIR = path.join(REPO_ROOT, 'src');
 // FeatureFlagService passes its featureKey parameter through, so it reads no flag of its own.
-const FLAG_SERVICE_DIR = path.relative(SOURCE_DIR, __dirname);
+const FLAG_SERVICE_FILE = path.relative(
+  SOURCE_DIR,
+  path.join(__dirname, 'feature-flag.service.ts'),
+);
 
 // Mirrors remote-config.schema.json; zod cannot load its if/then rule for GLOBAL.
 const DeclarationSchema = z.strictObject({
@@ -34,51 +37,75 @@ const declaration: unknown = JSON.parse(
   readFileSync(path.join(REPO_ROOT, 'remote-config.json'), 'utf-8'),
 );
 
-const sources = readdirSync(SOURCE_DIR, { recursive: true, encoding: 'utf-8' })
-  .filter((file) => file.endsWith('.ts'))
-  .filter((file) => !/\.(spec|e2e-spec)\.ts$/.test(file))
-  .filter((file) => !file.split(path.sep).includes('__tests__'))
-  .filter((file) => path.dirname(file) !== FLAG_SERVICE_DIR)
-  .map((file) => readFileSync(path.join(SOURCE_DIR, file), 'utf-8'));
-
-const constants = new Map(
-  sources.flatMap((source) => {
-    return [
-      ...source.matchAll(/const ([A-Z][A-Z0-9_]*) = '([A-Z0-9_]+)'/g),
-    ].map(([, name, value]): [string, string] => [name, value]);
-  }),
+const sources = new Map(
+  readdirSync(SOURCE_DIR, { recursive: true, encoding: 'utf-8' })
+    .filter((file) => file.endsWith('.ts'))
+    .filter((file) => !/\.(spec|e2e-spec)\.ts$/.test(file))
+    .filter((file) => !file.split(path.sep).includes('__tests__'))
+    .filter((file) => file !== FLAG_SERVICE_FILE)
+    .map((file) => [file, readFileSync(path.join(SOURCE_DIR, file), 'utf-8')]),
 );
 
 // A flag key is the last argument of isFeatureEnabled() or of chain.features.includes().
-const keyArguments = sources.flatMap((source) => {
+const keyArguments = [...sources].flatMap(([file, source]) => {
   return [
     ...source.matchAll(/\.isFeatureEnabled\(([^)]*)\)/g),
     ...source.matchAll(/\.features\.includes\(([^)]*)\)/g),
   ].map(([, args]) => {
     const values = args.split(',').map((arg) => arg.trim());
-    return values.filter(Boolean).at(-1) ?? '';
+    return { file, argument: values.filter(Boolean).at(-1) ?? '' };
   });
 });
 
-function resolveKey(argument: string): string | undefined {
-  const literal = /^'([A-Z0-9_]+)'$/.exec(argument);
-  return literal ? literal[1] : constants.get(argument);
+function findConstant(file: string, name: string): string | undefined {
+  const source = sources.get(file) ?? '';
+  return new RegExp(`const ${name} = '([A-Z0-9_]+)'`).exec(source)?.[1];
+}
+
+function findImportedFile(file: string, name: string): string | undefined {
+  const source = sources.get(file) ?? '';
+  const pattern = `import \\{[^}]*\\b${name}\\b[^}]*\\} from '#/([^']+)'`;
+  const modulePath = new RegExp(pattern).exec(source)?.[1];
+  return modulePath ? path.join(...modulePath.split('/')) + '.ts' : undefined;
+}
+
+// A constant key is resolved in the file that reads it, or in the file it imports it from.
+function resolveKey(args: {
+  file: string;
+  argument: string;
+}): string | undefined {
+  const literal = /^'([A-Z0-9_]+)'$/.exec(args.argument);
+  if (literal) {
+    return literal[1];
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(args.argument)) {
+    return undefined;
+  }
+  const local = findConstant(args.file, args.argument);
+  const importedFile = findImportedFile(args.file, args.argument);
+  return (
+    local ??
+    (importedFile ? findConstant(importedFile, args.argument) : undefined)
+  );
 }
 
 const readKeys = new Set(
   keyArguments.map(resolveKey).filter((key) => key !== undefined),
 );
 
-describe('CGW remote-config declaration', () => {
-  const declaredKeys = DeclarationSchema.parse(declaration).features.map(
+function getDeclaredKeys(): Array<string> {
+  return DeclarationSchema.parse(declaration).features.map(
     (feature) => feature.key,
   );
+}
 
+describe('CGW remote-config declaration', () => {
   it('matches the declaration schema', () => {
     expect(DeclarationSchema.safeParse(declaration).error).toBeUndefined();
   });
 
   it('has no duplicate feature keys', () => {
+    const declaredKeys = getDeclaredKeys();
     expect(new Set(declaredKeys).size).toBe(declaredKeys.length);
   });
 
@@ -88,6 +115,7 @@ describe('CGW remote-config declaration', () => {
   });
 
   it('declares every flag that the source reads', () => {
+    const declaredKeys = getDeclaredKeys();
     const undeclared = [...readKeys].filter((key) => {
       return !declaredKeys.includes(key);
     });
@@ -95,7 +123,7 @@ describe('CGW remote-config declaration', () => {
   });
 
   it('reads every declared flag in the source', () => {
-    const unread = declaredKeys.filter((key) => !readKeys.has(key));
+    const unread = getDeclaredKeys().filter((key) => !readKeys.has(key));
     expect(unread).toEqual([]);
   });
 });
