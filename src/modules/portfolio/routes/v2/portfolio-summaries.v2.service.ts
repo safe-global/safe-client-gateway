@@ -98,7 +98,8 @@ export class PortfolioSummariesV2Service {
         trusted: args.trusted,
       }),
     );
-    const zerionChainIds = await getZerionChainIds({
+    // A failed chain list falls back to the Transaction Service.
+    const { chainIds: zerionChainIds } = await getZerionChainIds({
       chains: safes.map(({ chain }) => chain),
       zerionEnabled: this.zerionEnabled,
       zerionTestnetsEnabled: this.zerionTestnetsEnabled,

@@ -63,7 +63,7 @@ describe('getZerionChainIds', () => {
     });
 
   it('routes the chains Zerion lists, per environment', async () => {
-    const chainIds = await route({
+    const { chainIds, failedEnvironments } = await route({
       zerionEnabled: true,
       zerionTestnetsEnabled: true,
     });
@@ -71,13 +71,14 @@ describe('getZerionChainIds', () => {
     expect(isZerionChain(chainIds, mainnet)).toBe(true);
     expect(isZerionChain(chainIds, testnet)).toBe(true);
     expect(isZerionChain(chainIds, unlisted)).toBe(false);
+    expect(failedEnvironments).toStrictEqual(new Set());
     expect(
       mockZerionRepository.getChainIdToNetworkMapping,
     ).toHaveBeenCalledTimes(2);
   });
 
   it('leaves testnets out while Zerion testnets are disabled', async () => {
-    const chainIds = await route({
+    const { chainIds } = await route({
       zerionEnabled: true,
       zerionTestnetsEnabled: false,
     });
@@ -90,18 +91,19 @@ describe('getZerionChainIds', () => {
   });
 
   it('routes nothing while Zerion is disabled', async () => {
-    const chainIds = await route({
+    const { chainIds, failedEnvironments } = await route({
       zerionEnabled: false,
       zerionTestnetsEnabled: true,
     });
 
     expect(chainIds.size).toBe(0);
+    expect(failedEnvironments.size).toBe(0);
     expect(
       mockZerionRepository.getChainIdToNetworkMapping,
     ).not.toHaveBeenCalled();
   });
 
-  it('logs a failed lookup and leaves that environment empty', async () => {
+  it('logs a failed lookup, leaves that environment empty and reports it as failed', async () => {
     const detail = faker.lorem.sentence();
     mockZerionRepository.getChainIdToNetworkMapping.mockImplementation(
       (isTestnet) =>
@@ -110,13 +112,14 @@ describe('getZerionChainIds', () => {
           : Promise.resolve({ [mainnetChainId]: networkName() }),
     );
 
-    const chainIds = await route({
+    const { chainIds, failedEnvironments } = await route({
       zerionEnabled: true,
       zerionTestnetsEnabled: true,
     });
 
     expect(isZerionChain(chainIds, mainnet)).toBe(true);
     expect(isZerionChain(chainIds, testnet)).toBe(false);
+    expect(failedEnvironments).toStrictEqual(new Set([true]));
     expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
       type: LogType.ZerionChainListError,
       source,

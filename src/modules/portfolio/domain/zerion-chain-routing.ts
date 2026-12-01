@@ -8,14 +8,21 @@ import type { IZerionRepository } from '#/modules/zerion/domain/zerion.repositor
 /** The chain IDs Zerion lists, keyed by environment (`isTestnet`). */
 export type ZerionChainIds = Map<boolean, Set<string>>;
 
+export type ZerionChainRouting = {
+  chainIds: ZerionChainIds;
+  /** The environments (`isTestnet`) whose chain list could not be read. */
+  failedEnvironments: Set<boolean>;
+};
+
 /**
  * Decides which of {@link args.chains} are read from Zerion: the chain IDs
  * Zerion lists for each environment the chains span. Empty while
  * `features.zerion` is off; testnets are left out while
  * `features.zerionTestnets` is off.
  *
- * A failed lookup is logged and leaves that environment empty, so its chains
- * fall back to the Transaction Service.
+ * A failed lookup is logged, leaves that environment empty and is listed in
+ * `failedEnvironments`, so each caller decides whether its chains fall back
+ * to the Transaction Service.
  */
 export async function getZerionChainIds(args: {
   chains: ReadonlyArray<Pick<Chain, 'isTestnet'>>;
@@ -25,10 +32,11 @@ export async function getZerionChainIds(args: {
   loggingService: ILoggingService;
   /** The caller, logged as `source`. */
   source: string;
-}): Promise<ZerionChainIds> {
+}): Promise<ZerionChainRouting> {
   const chainIds: ZerionChainIds = new Map();
+  const failedEnvironments = new Set<boolean>();
   if (!args.zerionEnabled) {
-    return chainIds;
+    return { chainIds, failedEnvironments };
   }
   const environments = new Set(
     args.chains
@@ -42,6 +50,7 @@ export async function getZerionChainIds(args: {
           await args.zerionRepository.getChainIdToNetworkMapping(isTestnet);
         chainIds.set(isTestnet, new Set(Object.keys(mapping)));
       } catch (error) {
+        failedEnvironments.add(isTestnet);
         args.loggingService.warn({
           type: LogType.ZerionChainListError,
           source: args.source,
@@ -52,7 +61,7 @@ export async function getZerionChainIds(args: {
       }
     }),
   );
-  return chainIds;
+  return { chainIds, failedEnvironments };
 }
 
 /** Whether {@link chain} is read from Zerion, per {@link zerionChainIds}. */

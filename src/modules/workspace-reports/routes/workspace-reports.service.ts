@@ -110,7 +110,7 @@ export class WorkspaceReportsService {
       }
     }
 
-    const zerionChainIds = await getZerionChainIds({
+    const { chainIds: zerionChainIds } = await getZerionChainIds({
       chains: chainRows.map(({ chain }) => chain),
       zerionEnabled: this.zerionEnabled,
       zerionTestnetsEnabled: this.zerionTestnetsEnabled,
