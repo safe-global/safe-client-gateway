@@ -467,7 +467,7 @@ describe('WorkspaceReportsService', () => {
         assets: [],
       },
     ]);
-    expect(report.total).toBe('0');
+    expect(report.total).toBeNull();
     expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
     expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
     expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith(
@@ -542,6 +542,19 @@ describe('WorkspaceReportsService', () => {
       value: null,
     });
     expect(report.total).toBe(String(tokenValue - loanValue + erc20Value));
+  });
+
+  it('gives no total, rather than 0, to a Safe whose assets are all unpriced', async () => {
+    const address = newAddress();
+    givenSafes([{ chainId: txServiceChainId, address }]);
+    mockBalancesRepository.getBalances.mockResolvedValue([erc20(null)]);
+
+    const report = await service.getNow(authPayload, spaceId);
+
+    expect(report.safes).toEqual([
+      expect.objectContaining({ status: 'ok', total: null }),
+    ]);
+    expect(report.total).toBeNull();
   });
 
   it('names each row from the address book entry for its address and chain', async () => {

@@ -118,7 +118,7 @@ export class SpaceReportSafe {
     type: String,
     nullable: true,
     description:
-      'Sum of the priced assets. Decimal string; null when unavailable.',
+      'Sum of the priced assets. Decimal string; null when unavailable or when it holds assets but none is priced.',
   })
   readonly total: string | null;
   @ApiProperty({
@@ -159,10 +159,12 @@ export class SpaceReport {
   @ApiProperty({ type: String, format: 'date-time' })
   readonly generatedAt: string;
   @ApiProperty({
+    type: String,
+    nullable: true,
     description:
-      'Sum of the totals of the available Safes. Decimal string, net of loans.',
+      'Sum of the Safe totals that could be valued. Decimal string, net of loans; null when the Workspace has Safes but none could be valued.',
   })
-  readonly total: string;
+  readonly total: string | null;
   @ApiProperty({
     type: SpaceReportSafe,
     isArray: true,
@@ -174,7 +176,7 @@ export class SpaceReport {
   constructor(args: {
     currency: string;
     generatedAt: string;
-    total: string;
+    total: string | null;
     safes: Array<SpaceReportSafe>;
   }) {
     this.currency = args.currency;

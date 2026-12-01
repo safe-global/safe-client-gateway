@@ -107,7 +107,11 @@ export class WorkspaceReportMapper {
     });
   }
 
-  /** Totals the available Safes and sorts by total, highest first, unavailable last. */
+  /**
+   * Totals the Safes that could be valued and sorts by total, highest first,
+   * unavailable last. Null when there are Safes but none could be valued: a
+   * "0" would read as an empty Workspace.
+   */
   toReport(args: {
     currency: string;
     generatedAt: Date;
@@ -116,10 +120,11 @@ export class WorkspaceReportMapper {
     const totals = args.safes.flatMap(({ total }) =>
       total === null ? [] : [total],
     );
+    const isUnvalued = args.safes.length > 0 && totals.length === 0;
     return new SpaceReport({
       currency: args.currency,
       generatedAt: args.generatedAt.toISOString(),
-      total: sumFiat(totals),
+      total: isUnvalued ? null : sumFiat(totals),
       safes: [...args.safes].sort((a, b) =>
         this.compareDescending(a.total, b.total),
       ),
@@ -134,11 +139,13 @@ export class WorkspaceReportMapper {
     const values = args.assets.flatMap(({ value }) =>
       value === null ? [] : [value],
     );
+    // Holding assets none of which is priced is unknown, not worth 0
+    const isUnpriced = args.assets.length > 0 && values.length === 0;
     return new SpaceReportSafe({
       ...args.row,
       status: 'ok',
       fetchedAt: args.fetchedAt.toISOString(),
-      total: sumFiat(values),
+      total: isUnpriced ? null : sumFiat(values),
       assets: [...args.assets].sort((a, b) =>
         this.compareDescending(a.value, b.value),
       ),
