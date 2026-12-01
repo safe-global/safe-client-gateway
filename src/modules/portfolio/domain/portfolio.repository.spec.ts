@@ -42,8 +42,11 @@ describe('PortfolioRepository', () => {
       hSet: vi.fn(),
       deleteByKey: vi.fn(),
       getCounter: vi.fn(),
+      increment: vi.fn(),
+      setCounter: vi.fn(),
     } as MockedObject<ICacheService>;
     mockCacheService.getCounter.mockResolvedValue(null);
+    mockCacheService.increment.mockResolvedValue(1);
 
     mockConfigService = {
       get: vi.fn(),

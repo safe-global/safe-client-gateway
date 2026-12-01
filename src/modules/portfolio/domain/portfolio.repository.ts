@@ -26,6 +26,10 @@ import type { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.
 import { IPortfolioApi } from '#/modules/portfolio/interfaces/portfolio-api.interface';
 import { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.service';
 
+// POC values: a real change reads these from configuration
+const FETCH_LOCK_SECONDS = 3;
+const FETCH_WAIT_POLL_MS = 50;
+
 /**
  * Portfolio repository.
  * Handles caching, filtering (chainIds, trusted, excludeDust), and aggregation.
@@ -149,6 +153,65 @@ export class PortfolioRepository implements IPortfolioRepository {
    * @returns The fetched portfolio with its times
    */
   private async _fetchAndCacheOnce(
+    args: PortfolioFetchArgs,
+  ): Promise<PortfolioSnapshot> {
+    // Another pod already fetching this entry: wait for its result in Redis
+    const lockKey = CacheRouter.getPortfolioFetchLockCacheKey(args.cacheDir);
+    const claims = await this.cacheService.increment(
+      lockKey,
+      FETCH_LOCK_SECONDS,
+      0,
+    );
+    if (claims > 1) {
+      const fetchedElsewhere = await this._waitForCached(
+        args.cacheDir,
+        lockKey,
+      );
+      if (fetchedElsewhere) {
+        return fetchedElsewhere;
+      }
+    }
+    try {
+      // The entry may have landed between our cache miss and the claim
+      const landed = args.sync
+        ? null
+        : PortfolioSnapshotSchema.safeParse(
+            await this._getCached(args.cacheDir),
+          );
+      if (landed?.success) {
+        return landed.data;
+      }
+      return await this._fetchAndCacheNow(args);
+    } finally {
+      if (claims === 1) {
+        // Release the claim: on success the entry is cached, on failure the
+        // waiting pods fetch themselves, and a clear right after never waits
+        await this.cacheService.setCounter(lockKey, 0, FETCH_LOCK_SECONDS, 0);
+      }
+    }
+  }
+
+  private async _waitForCached(
+    cacheDir: CacheDir,
+    lockKey: string,
+  ): Promise<PortfolioSnapshot | null> {
+    const deadline = Date.now() + FETCH_LOCK_SECONDS * 1_000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, FETCH_WAIT_POLL_MS));
+      const cached = PortfolioSnapshotSchema.safeParse(
+        await this._getCached(cacheDir),
+      );
+      if (cached.success) {
+        return cached.data;
+      }
+      if (!(await this.cacheService.getCounter(lockKey))) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private async _fetchAndCacheNow(
     args: PortfolioFetchArgs,
   ): Promise<PortfolioSnapshot> {
     const rawPortfolio = await this.portfolioApi.getPortfolio({

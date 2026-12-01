@@ -1254,6 +1254,14 @@ export class CacheRouter {
   /**
    * Cache for full portfolio (positions endpoint). Zerion /v1/wallets/{address}/positions.
    */
+  /**
+   * Short-lived claim that one pod is fetching a portfolio entry, so the
+   * others wait for it instead of paying for the same Zerion call.
+   */
+  static getPortfolioFetchLockCacheKey(cacheDir: CacheDir): string {
+    return `${cacheDir.key}_${cacheDir.field}_fetching`;
+  }
+
   static getPortfolioCacheDir(args: {
     address: Address;
     fiatCode: string;
