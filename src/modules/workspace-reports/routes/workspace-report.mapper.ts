@@ -70,7 +70,12 @@ export class WorkspaceReportMapper {
     });
   }
 
-  /** Transaction Service balances; the native token takes its details from the chain. */
+  /**
+   * Transaction Service balances; the native token takes its details from the
+   * chain. Zero balances are left out, like Zerion's dust: the Transaction
+   * Service always returns the native token, and its zero value comes back
+   * unpriced, which would make an empty Safe unknown instead of 0.
+   */
   fromBalances(args: {
     row: SpaceReportSafeRow;
     chain: Chain;
@@ -78,7 +83,8 @@ export class WorkspaceReportMapper {
     fetchedAt: Date;
   }): SpaceReportSafe {
     const { nativeCurrency } = args.chain;
-    const assets = args.balances.map((balance) => {
+    const held = args.balances.filter(({ balance }) => !this.isZero(balance));
+    const assets = held.map((balance) => {
       const token = balance.token ?? nativeCurrency;
       return new SpaceReportAsset({
         kind: 'token',
@@ -158,6 +164,15 @@ export class WorkspaceReportMapper {
       return Number(a === null) - Number(b === null);
     }
     return compareFiat(b, a);
+  }
+
+  /** A raw balance that is not an integer is kept rather than failing the Safe. */
+  private isZero(balance: string): boolean {
+    try {
+      return BigInt(balance) === 0n;
+    } catch {
+      return false;
+    }
   }
 
   /** A value that is not a plain decimal counts as unpriced rather than failing the Safe. */

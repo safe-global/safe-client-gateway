@@ -138,8 +138,12 @@ const snapshotOf = (args: {
     .with('positionBalances', args.positions ?? [])
     .build();
 
+/** A raw balance that is never zero: zero balances are left out of a Safe. */
+const heldBalance = (): string => String(faker.number.int({ min: 1 }));
+
 const erc20 = (value: number | null): Balance =>
   balanceBuilder()
+    .with('balance', heldBalance())
     .with('fiatBalance', value === null ? null : String(value))
     .with('fiatConversion', value === null ? null : String(fiat()))
     .build();
@@ -334,6 +338,7 @@ describe('WorkspaceReportsService', () => {
     const native = balanceBuilder()
       .with('tokenAddress', null)
       .with('token', null)
+      .with('balance', heldBalance())
       .with('fiatBalance', String(nativeValue))
       .with('fiatConversion', String(fiat()))
       .build();
@@ -555,6 +560,27 @@ describe('WorkspaceReportsService', () => {
       expect.objectContaining({ status: 'ok', total: null }),
     ]);
     expect(report.total).toBeNull();
+  });
+
+  it('counts an empty Safe as 0, leaving its zero native balance out', async () => {
+    const address = newAddress();
+    givenSafes([{ chainId: txServiceChainId, address }]);
+    mockBalancesRepository.getBalances.mockResolvedValue([
+      balanceBuilder()
+        .with('tokenAddress', null)
+        .with('token', null)
+        .with('balance', '0')
+        .with('fiatBalance', null)
+        .with('fiatConversion', String(fiat()))
+        .build(),
+    ]);
+
+    const report = await service.getNow(authPayload, spaceId);
+
+    expect(report.safes).toEqual([
+      expect.objectContaining({ status: 'ok', total: '0', assets: [] }),
+    ]);
+    expect(report.total).toBe('0');
   });
 
   it('names each row from the address book entry for its address and chain', async () => {
