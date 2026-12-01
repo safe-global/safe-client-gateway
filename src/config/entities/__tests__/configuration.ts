@@ -286,7 +286,6 @@ export default (): ReturnType<typeof configuration> => ({
     halfOpenFailureRateThreshold: faker.number.int({ min: 10, max: 100 }),
   },
   locking: {
-    baseUri: faker.internet.url({ appendSlash: false }),
     eligibility: {
       fingerprintEncryptionKey: faker.string.uuid(),
       nonEligibleCountryCodes: faker.helpers.multiple(
