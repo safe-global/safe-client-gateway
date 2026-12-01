@@ -136,16 +136,21 @@ export class WorkspaceReportsService {
     }));
   }
 
+  /**
+   * The entry for the Safe's address and chain, else any entry for its
+   * address: the web names a Workspace Safe by address, across chains.
+   */
   private findName(
     addressBook: Array<AddressBookDbItem>,
     safe: { chainId: string; address: Address },
   ): string | null {
-    const item = addressBook.find(
-      ({ address, chainIds }) =>
-        address.toLowerCase() === safe.address.toLowerCase() &&
-        chainIds.includes(safe.chainId),
+    const entries = addressBook.filter(
+      ({ address }) => address.toLowerCase() === safe.address.toLowerCase(),
     );
-    return item?.name ?? null;
+    const entry =
+      entries.find(({ chainIds }) => chainIds.includes(safe.chainId)) ??
+      entries.at(0);
+    return entry?.name ?? null;
   }
 
   /** Each chain looked up once; a failed lookup makes its Safes unavailable. */

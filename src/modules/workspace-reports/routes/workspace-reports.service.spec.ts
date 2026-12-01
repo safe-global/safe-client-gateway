@@ -625,7 +625,7 @@ describe('WorkspaceReportsService', () => {
     expect(report.total).toBe('0');
   });
 
-  it('names each row from the address book entry for its address and chain', async () => {
+  it('names each row from the address book entry for its address and chain, else for its address on any chain', async () => {
     const [named, otherChain, unnamed] = [
       newAddress(),
       newAddress(),
@@ -633,7 +633,15 @@ describe('WorkspaceReportsService', () => {
     ];
     const namedItem = addressBookItemBuilder()
       .with('address', named)
+      .with('chainIds', [zerionChainId])
+      .build();
+    const namedOnChainItem = addressBookItemBuilder()
+      .with('address', named)
       .with('chainIds', [txServiceChainId])
+      .build();
+    const otherChainItem = addressBookItemBuilder()
+      .with('address', otherChain)
+      .with('chainIds', [zerionChainId])
       .build();
     givenSafes([
       { chainId: txServiceChainId, address: named },
@@ -641,21 +649,21 @@ describe('WorkspaceReportsService', () => {
       { chainId: txServiceChainId, address: unnamed },
     ]);
     mockAddressBookItemsRepository.findByAddresses.mockResolvedValue([
-      // Stored checksummed; matched case-insensitively anyway.
-      { ...namedItem, address: named.toLowerCase() as Address },
-      addressBookItemBuilder()
-        .with('address', otherChain)
-        .with('chainIds', [zerionChainId])
-        .build(),
+      namedItem,
+      // Stored lowercased; matched case-insensitively anyway.
+      { ...namedOnChainItem, address: named.toLowerCase() as Address },
+      otherChainItem,
     ]);
     mockBalancesRepository.getBalances.mockResolvedValue([]);
 
     const report = await service.getNow(authPayload, spaceId);
 
     expect(safeOf(report.safes, txServiceChainId, named)?.name).toBe(
-      namedItem.name,
+      namedOnChainItem.name,
     );
-    expect(safeOf(report.safes, txServiceChainId, otherChain)?.name).toBe(null);
+    expect(safeOf(report.safes, txServiceChainId, otherChain)?.name).toBe(
+      otherChainItem.name,
+    );
     expect(safeOf(report.safes, txServiceChainId, unnamed)?.name).toBe(null);
   });
 
