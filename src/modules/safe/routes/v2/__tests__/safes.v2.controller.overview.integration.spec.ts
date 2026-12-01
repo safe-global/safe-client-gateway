@@ -18,6 +18,7 @@ import { NetworkService } from '#/datasources/network/network.service.interface'
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import { balanceBuilder } from '#/modules/balances/domain/entities/__tests__/balance.builder';
 import { balanceTokenBuilder } from '#/modules/balances/domain/entities/__tests__/balance.token.builder';
+import { DEFAULT_TOKEN_LIST_FEATURE } from '#/modules/balances/domain/trusted-token-list.helper';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import {
   multisigTransactionBuilder,
@@ -222,6 +223,76 @@ describe('Safes V2 Controller Overview', () => {
           url: `${chain.transactionService}/api/v1/safes/${safeInfo.address}/balances/`,
         }),
       );
+    });
+
+    it.each([
+      { hasTokenList: true, expected: true },
+      { hasTokenList: false, expected: false },
+    ])(
+      'defaults trusted to true and sends trusted=$expected to the Transaction Service when the chain has a token list: $hasTokenList',
+      async ({ hasTokenList, expected }) => {
+        const chain = chainBuilder()
+          .with('chainId', nonZerionChainId)
+          .with('isTestnet', false)
+          .with(
+            'features',
+            hasTokenList ? [DEFAULT_TOKEN_LIST_FEATURE] : [faker.word.sample()],
+          )
+          .build();
+        const safeInfo = safeBuilder().build();
+        const currency = faker.finance.currencyCode();
+        const balancesUrl = `${chain.transactionService}/api/v1/safes/${safeInfo.address}/balances/`;
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safeInfo.address}/`:
+              return Promise.resolve({ data: rawify(safeInfo), status: 200 });
+            case balancesUrl:
+              return Promise.resolve({ data: rawify([]), status: 200 });
+            case `${chain.transactionService}/api/v2/safes/${safeInfo.address}/multisig-transactions/`:
+              return Promise.resolve({
+                data: rawify(pageBuilder().with('results', []).build()),
+                status: 200,
+              });
+            case `${zerionBaseUri}/v1/chains`:
+              return Promise.resolve({
+                data: rawify(zerionChainsResponse),
+                status: 200,
+              });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+
+        await request(app.getHttpServer())
+          .get(
+            `/v2/safes?currency=${currency}&safes=${chain.chainId}:${safeInfo.address}`,
+          )
+          .expect(200);
+
+        expect(networkService.get).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: balancesUrl,
+            networkRequest: expect.objectContaining({
+              params: expect.objectContaining({ trusted: expected }),
+            }),
+          }),
+        );
+      },
+    );
+
+    it('returns 422 for an invalid trusted', async () => {
+      const chainId = faker.string.numeric();
+      const address = getAddress(faker.finance.ethereumAddress());
+
+      await request(app.getHttpServer())
+        .get(
+          `/v2/safes?currency=${faker.finance.currencyCode()}&safes=${chainId}:${address}&trusted=${faker.word.sample()}`,
+        )
+        .expect(422);
+
+      expect(networkService.get).not.toHaveBeenCalled();
     });
 
     it('should use Zerion wallet portfolio API for Zerion-enabled chains', async () => {
