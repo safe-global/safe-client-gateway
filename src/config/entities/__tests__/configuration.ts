@@ -558,6 +558,9 @@ export default (): ReturnType<typeof configuration> => ({
       },
     },
   },
+  workspaceReports: {
+    batchSize: faker.number.int({ min: 1, max: 10 }),
+  },
   encryption: {
     enabled: false,
     indexKey: undefined,
