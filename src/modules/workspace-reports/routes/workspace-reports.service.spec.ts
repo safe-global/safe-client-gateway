@@ -503,6 +503,45 @@ describe('WorkspaceReportsService', () => {
     expect(report.safes.map(({ status }) => status)).toEqual(['ok', 'ok']);
   });
 
+  it('marks every mainnet row unavailable when the Zerion chain list fails, rather than reading them from the Transaction Service', async () => {
+    const [zerionAddress, txServiceAddress] = [newAddress(), newAddress()];
+    givenSafes([
+      { chainId: zerionChainId, address: zerionAddress },
+      { chainId: txServiceChainId, address: txServiceAddress },
+    ]);
+    mockZerionRepository.getChainIdToNetworkMapping.mockRejectedValue(
+      new Error(faker.lorem.sentence()),
+    );
+
+    const report = await service.getNow(authPayload, spaceId);
+
+    expect(report.safes).toEqual([
+      expect.objectContaining({
+        chainId: zerionChainId,
+        address: zerionAddress,
+        status: 'unavailable',
+      }),
+      expect.objectContaining({
+        chainId: txServiceChainId,
+        address: txServiceAddress,
+        status: 'unavailable',
+      }),
+    ]);
+    expect(report.total).toBeNull();
+    expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
+    expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
+    for (const chainId of [zerionChainId, txServiceChainId]) {
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        type: LogType.PortfolioDegradedServe,
+        source: 'WorkspaceReportsService',
+        spaceId,
+        chainId,
+        balanceSource: 'unavailable',
+        detail: 'Zerion chain list unavailable',
+      });
+    }
+  });
+
   it('leaves unpriced assets out of the totals and subtracts loans', async () => {
     const [zerionAddress, txServiceAddress] = [newAddress(), newAddress()];
     const [tokenValue, loanValue, erc20Value] = [fiat(), fiat(), fiat()];

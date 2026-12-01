@@ -110,32 +110,12 @@ export class WorkspaceReportsService {
       }
     }
 
-    const { chainIds: zerionChainIds } = await getZerionChainIds({
-      chains: chainRows.map(({ chain }) => chain),
-      zerionEnabled: this.zerionEnabled,
-      zerionTestnetsEnabled: this.zerionTestnetsEnabled,
-      zerionRepository: this.zerionRepository,
-      loggingService: this.loggingService,
-      source: LOG_SOURCE,
-    });
-    const onZerion = (row: ChainRow): boolean =>
-      isZerionChain(zerionChainIds, row.chain);
-
-    const [zerionSafes, txServiceSafes] = await Promise.all([
-      this.fromZerion(
-        spaceId,
-        chainRows.filter((row) => onZerion(row)),
-      ),
-      this.fromTxService(
-        spaceId,
-        chainRows.filter((row) => !onZerion(row)),
-      ),
-    ]);
+    const safes = await this.fromChainRows(spaceId, chainRows);
 
     return this.mapper.toReport({
       currency: REPORT_CURRENCY,
       generatedAt: new Date(),
-      safes: [...zerionSafes, ...txServiceSafes, ...unavailable],
+      safes: [...safes, ...unavailable],
     });
   }
 
@@ -175,6 +155,50 @@ export class WorkspaceReportsService {
       uniqueChainIds.map((chainId) => this.chainsRepository.getChain(chainId)),
     );
     return new Map(uniqueChainIds.map((chainId, i) => [chainId, settled[i]]));
+  }
+
+  /**
+   * Zerion rows from snapshots, the rest from the Transaction Service. Every
+   * row is mainnet (testnet rows are dropped), so without the mainnet Zerion
+   * chain list no row can be routed: reading the Zerion ones from the
+   * Transaction Service would silently leave out their DeFi positions, so
+   * all of them are unavailable instead.
+   */
+  private async fromChainRows(
+    spaceId: Space['id'],
+    rows: Array<ChainRow>,
+  ): Promise<Array<SpaceReportSafe>> {
+    const { chainIds, failedEnvironments } = await getZerionChainIds({
+      chains: rows.map(({ chain }) => chain),
+      zerionEnabled: this.zerionEnabled,
+      zerionTestnetsEnabled: this.zerionTestnetsEnabled,
+      zerionRepository: this.zerionRepository,
+      loggingService: this.loggingService,
+      source: LOG_SOURCE,
+    });
+    if (failedEnvironments.has(false)) {
+      return rows.map((row) => {
+        this.logUnavailable({
+          spaceId,
+          chainId: row.chainId,
+          reason: 'Zerion chain list unavailable',
+        });
+        return this.mapper.unavailable(row);
+      });
+    }
+    const onZerion = (row: ChainRow): boolean =>
+      isZerionChain(chainIds, row.chain);
+    const [zerionSafes, txServiceSafes] = await Promise.all([
+      this.fromZerion(
+        spaceId,
+        rows.filter((row) => onZerion(row)),
+      ),
+      this.fromTxService(
+        spaceId,
+        rows.filter((row) => !onZerion(row)),
+      ),
+    ]);
+    return [...zerionSafes, ...txServiceSafes];
   }
 
   /** One snapshot per address covers all of its chains, so each address is fetched once. */
