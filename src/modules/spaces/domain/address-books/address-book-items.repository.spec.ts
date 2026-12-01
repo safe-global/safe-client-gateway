@@ -263,6 +263,81 @@ describe('AddressBookItemsRepository', () => {
     });
   });
 
+  describe('findByAddresses', () => {
+    it('loads only the rows matching the blind index and decrypts just those', async () => {
+      const address = getAddress(faker.finance.ethereumAddress());
+      const addressIndex = faker.string.hexadecimal({ length: 64 });
+      spaceEncryptionService.itemAddressIndex.mockReturnValue(addressIndex);
+      const matching = {
+        id: faker.number.int({ min: 1, max: 100_000 }),
+        address: `kms:v1:${faker.string.alphanumeric(32)}`,
+        name: `kms:v1:${faker.string.alphanumeric(32)}`,
+        addressIndex,
+      };
+      const other = {
+        ...matching,
+        id: faker.number.int({ min: 1, max: 100_000 }),
+        addressIndex: faker.string.hexadecimal({ length: 64 }),
+      };
+      itemRepository.findBy.mockResolvedValue([matching, other]);
+      const decrypted = [
+        addressBookItemBuilder().with('address', address).build(),
+      ];
+      spaceEncryptionService.decryptAddressBookItems.mockResolvedValue(
+        decrypted,
+      );
+
+      const actual = await target.findByAddresses({
+        spaceId,
+        addresses: [address],
+      });
+
+      expect(itemRepository.findBy).toHaveBeenCalledExactlyOnceWith({
+        space: { id: spaceId },
+        addressIndex: In([addressIndex]),
+      });
+      expect(
+        spaceEncryptionService.decryptAddressBookItems,
+      ).toHaveBeenCalledExactlyOnceWith(spaceId, [matching]);
+      expect(actual).toStrictEqual(decrypted);
+    });
+
+    it('matches plaintext rows by address when no blind-index key is configured', async () => {
+      const [address, otherAddress] = [
+        getAddress(faker.finance.ethereumAddress()),
+        getAddress(faker.finance.ethereumAddress()),
+      ];
+      const matching = addressBookItemBuilder()
+        .with('address', address)
+        .build();
+      itemRepository.findBy.mockResolvedValue([
+        { ...matching, addressIndex: null },
+      ]);
+
+      const actual = await target.findByAddresses({
+        spaceId,
+        addresses: [address, otherAddress],
+      });
+
+      expect(itemRepository.findBy).toHaveBeenCalledExactlyOnceWith({
+        space: { id: spaceId },
+        addressIndex: IsNull(),
+        address: In([address, otherAddress]),
+      });
+      expect(actual).toStrictEqual([{ ...matching, addressIndex: null }]);
+    });
+
+    it('queries nothing for no addresses', async () => {
+      const actual = await target.findByAddresses({ spaceId, addresses: [] });
+
+      expect(actual).toStrictEqual([]);
+      expect(db.getRepository).not.toHaveBeenCalled();
+      expect(
+        spaceEncryptionService.decryptAddressBookItems,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findItemIdsByAddresses', () => {
     it('matches encrypted rows by blind index and keys the ids by lowercased address', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
