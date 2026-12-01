@@ -42,31 +42,9 @@
     {
       "key": "DEFAULT_TOKENLIST",
       "description": "Curated default token list for the chain.",
-      "scope": "PER_CHAIN",
+      "scope": "GLOBAL",
       "enabled": true,
-      "defaultChains": [
-        "1",
-        "10",
-        "50",
-        "56",
-        "100",
-        "137",
-        "988",
-        "999",
-        "4217",
-        "4326",
-        "5003",
-        "8453",
-        "9745",
-        "10143",
-        "42161",
-        "42431",
-        "80069",
-        "102030",
-        "5042002",
-        "11155111",
-        "1313161554"
-      ]
+      "defaultChains": []
     }
   ]
 }
