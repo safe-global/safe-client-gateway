@@ -92,7 +92,7 @@ export class PortfolioController {
   })
   @ApiOkResponse({ type: Portfolio })
   @ApiNotFoundResponse({
-    description: 'The address is not a Safe on one of chainIds',
+    description: 'The address is not a Safe on any of chainIds',
   })
   @ApiUnprocessableEntityResponse({
     description: 'Invalid address, or chainIds missing or invalid',

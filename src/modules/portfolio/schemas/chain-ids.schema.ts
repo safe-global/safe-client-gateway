@@ -11,8 +11,8 @@ export const MAX_PORTFOLIO_CHAIN_IDS = 50;
 
 /**
  * Comma-separated chain IDs, at least one, duplicates removed. Required: the
- * portfolio route checks the address is a Safe on each chain before any
- * Zerion call, so the list is capped and deduplicated to bound those checks.
+ * portfolio route looks for the Safe on these chains before any Zerion call,
+ * so the list is capped and deduplicated to bound those lookups.
  */
 export const ChainIdsSchema = z
   .string()

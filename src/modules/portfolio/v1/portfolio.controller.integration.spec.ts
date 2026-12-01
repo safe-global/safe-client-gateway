@@ -73,8 +73,18 @@ describe('Portfolio Controller', () => {
     let safeConfigUrl: string;
     let zerionBaseUri: string;
 
-    function mockSafe(args: { chain: Chain; address: Address }): void {
+    function mockSafe(args: {
+      chain: Chain;
+      address: Address;
+      otherChains?: Array<Chain>;
+    }): void {
       networkService.get.mockImplementation(({ url }) => {
+        const otherChain = args.otherChains?.find(
+          ({ chainId }) => url === `${safeConfigUrl}/api/v1/chains/${chainId}`,
+        );
+        if (otherChain) {
+          return Promise.resolve({ data: rawify(otherChain), status: 200 });
+        }
         switch (url) {
           case `${safeConfigUrl}/api/v1/chains/${args.chain.chainId}`:
             return Promise.resolve({ data: rawify(args.chain), status: 200 });
@@ -166,19 +176,29 @@ describe('Portfolio Controller', () => {
       );
     });
 
-    it('GET /v1/portfolio/:address returns 404 when the address is a Safe on only some of chainIds', async () => {
-      const [chain, otherChain] = faker.helpers
+    it('GET /v1/portfolio/:address returns the portfolio when the address is a Safe on only one of chainIds', async () => {
+      const [counterfactualChain, chain] = faker.helpers
         .uniqueArray(() => faker.string.numeric({ length: 6 }), 2)
-        .map((chainId) => chainBuilder().with('chainId', chainId).build());
+        .map((chainId) =>
+          chainBuilder()
+            .with('chainId', chainId)
+            .with('isTestnet', false)
+            .build(),
+        );
       const address = getAddress(faker.finance.ethereumAddress());
-      mockSafe({ chain, address });
+      mockSafe({ chain, address, otherChains: [counterfactualChain] });
 
       await request(app.getHttpServer())
         .get(`/v1/portfolio/${address}`)
-        .query({ chainIds: `${chain.chainId},${otherChain.chainId}` })
-        .expect(404);
+        .query({ chainIds: `${counterfactualChain.chainId},${chain.chainId}` })
+        .expect(200);
 
-      expect(networkService.get).not.toHaveBeenCalledWith(
+      expect(networkService.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: `${counterfactualChain.transactionService}/api/v1/safes/${address}/`,
+        }),
+      );
+      expect(networkService.get).toHaveBeenCalledWith(
         zerionPositionsRequest(address),
       );
     });

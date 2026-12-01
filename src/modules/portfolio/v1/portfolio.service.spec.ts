@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
+import { HttpStatus } from '@nestjs/common';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import { appBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__/app-balance.builder';
@@ -48,6 +50,7 @@ describe('PortfolioApiService', () => {
 
     mockSafeRepository = {
       getSafe: vi.fn(),
+      isSafe: vi.fn(),
     } as MockedObject<ISafeRepository>;
 
     mockCacheService = {
@@ -78,7 +81,7 @@ describe('PortfolioApiService', () => {
 
   describe('getPortfolio', () => {
     beforeEach(() => {
-      mockSafeRepository.getSafe.mockResolvedValue(safeBuilder().build());
+      mockSafeRepository.isSafe.mockResolvedValue(true);
       mockChainsRepository.getChain.mockResolvedValue(
         chainBuilder().with('isTestnet', false).build(),
       );
@@ -258,57 +261,57 @@ describe('PortfolioApiService', () => {
       });
     });
 
-    it('should check the address is a Safe on every chain before Zerion', async () => {
+    it('should check the address is a Safe before Zerion, stopping at the first chain it is deployed on', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const chainIds = faker.helpers.uniqueArray(
         () => faker.string.numeric(),
         3,
       );
+      mockSafeRepository.isSafe
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
       mockDomainService.getPortfolio.mockImplementation(() => {
-        expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(
-          chainIds.length,
-        );
+        expect(mockSafeRepository.isSafe).toHaveBeenCalledTimes(2);
         return Promise.resolve(portfolioBuilder().build());
       });
 
       await service.getPortfolio({ address, fiatCode: 'USD', chainIds });
 
       expect(mockDomainService.getPortfolio).toHaveBeenCalledTimes(1);
-      chainIds.forEach((chainId, i) => {
-        expect(mockSafeRepository.getSafe).toHaveBeenNthCalledWith(i + 1, {
-          chainId,
-          address,
-        });
+      expect(mockSafeRepository.isSafe).toHaveBeenCalledTimes(2);
+      expect(mockSafeRepository.isSafe).toHaveBeenNthCalledWith(1, {
+        chainId: chainIds[0],
+        address,
+      });
+      expect(mockSafeRepository.isSafe).toHaveBeenNthCalledWith(2, {
+        chainId: chainIds[1],
+        address,
       });
     });
 
-    it('should not read the portfolio of an address that is not a Safe, and stop at the first chain', async () => {
+    it('should not read the portfolio of an address that is not a Safe on any chain', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const chainIds = faker.helpers.uniqueArray(
         () => faker.string.numeric(),
         3,
       );
-      const error = new Error('Not found');
-      mockSafeRepository.getSafe.mockRejectedValue(error);
+      mockSafeRepository.isSafe.mockResolvedValue(false);
 
       await expect(
         service.getPortfolio({ address, fiatCode: 'USD', chainIds }),
-      ).rejects.toThrow(error);
+      ).rejects.toThrow(
+        new HttpExceptionNoLog('Safe not found', HttpStatus.NOT_FOUND),
+      );
 
-      expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(1);
+      expect(mockSafeRepository.isSafe).toHaveBeenCalledTimes(chainIds.length);
       expect(mockDomainService.getPortfolio).not.toHaveBeenCalled();
     });
 
-    it('should not read the portfolio when the address is not a Safe on a later chain', async () => {
+    it('should not read the portfolio when the Safe lookup fails', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
-      const chainIds = faker.helpers.uniqueArray(
-        () => faker.string.numeric(),
-        2,
-      );
-      const error = new Error('Not found');
-      mockSafeRepository.getSafe
-        .mockResolvedValueOnce(safeBuilder().build())
-        .mockRejectedValueOnce(error);
+      const chainIds = [faker.string.numeric()];
+      const error = new Error(faker.lorem.sentence());
+      mockSafeRepository.isSafe.mockRejectedValue(error);
 
       await expect(
         service.getPortfolio({ address, fiatCode: 'USD', chainIds }),
