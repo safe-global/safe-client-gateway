@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
 
 /**
- * Most distinct chain IDs one portfolio request may ask for. Above the number
- * of chains we serve, so no real client hits it; it bounds the per-chain Safe
- * checks one request can trigger.
+ * Most distinct chain IDs one portfolio request may ask for. Every client
+ * sends one chain, the Safe's own; the cap bounds the Safe lookups a non-Safe
+ * address can trigger, one per chain.
  */
-export const MAX_PORTFOLIO_CHAIN_IDS = 50;
+export const MAX_PORTFOLIO_CHAIN_IDS = 5;
 
 /**
  * Comma-separated chain IDs, at least one, duplicates removed. Required: the

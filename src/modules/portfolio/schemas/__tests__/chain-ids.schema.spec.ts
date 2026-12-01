@@ -43,13 +43,6 @@ describe('ChainIdsSchema', () => {
       const result = ChainIdsSchema.parse('999999999');
       expect(result).toEqual(['999999999']);
     });
-
-    it('should handle many chain IDs', () => {
-      const chainIds = Array.from({ length: 20 }, (_, i) => (i + 1).toString());
-      const input = chainIds.join(',');
-      const result = ChainIdsSchema.parse(input);
-      expect(result).toEqual(chainIds);
-    });
   });
 
   describe('duplicates and size', () => {
