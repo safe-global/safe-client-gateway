@@ -27,22 +27,18 @@ import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes
 import { assertMember } from '#/modules/spaces/domain/space-assert.utils';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import type {
+  ChainRow,
   SpaceReport,
   SpaceReportSafe,
   SpaceReportSafeRow,
 } from '#/modules/workspace-reports/routes/entities/workspace-report.dto.entity';
 import { WorkspaceReportMapper } from '#/modules/workspace-reports/routes/workspace-report.mapper';
+import {
+  LOG_SOURCE,
+  REPORT_CURRENCY,
+  TRUSTED_ONLY,
+} from '#/modules/workspace-reports/routes/workspace-reports.constants';
 import { IZerionRepository } from '#/modules/zerion/domain/zerion.repository.interface';
-
-/** Only USD until the Workspace currency setting exists. */
-const REPORT_CURRENCY = 'USD';
-
-/** Trusted tokens only, like the Assets page. */
-const TRUSTED_ONLY = true;
-
-const LOG_SOURCE = 'WorkspaceReportsService';
-
-type ChainRow = SpaceReportSafeRow & { chain: Chain };
 
 /**
  * Values every Safe of a Workspace right now: Zerion snapshots (tokens and

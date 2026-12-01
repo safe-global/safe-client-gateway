@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { ApiProperty } from '@nestjs/swagger';
 import type { Address } from 'viem';
+import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 
 export const SpaceReportAssetKinds = ['token', 'position'] as const;
 
@@ -152,6 +153,9 @@ export type SpaceReportSafeRow = Pick<
   SpaceReportSafe,
   'chainId' | 'address' | 'name'
 >;
+
+/** A {@link SpaceReportSafeRow} whose chain resolved. */
+export type ChainRow = SpaceReportSafeRow & { chain: Chain };
 
 export class SpaceReport {
   @ApiProperty({ description: 'Fiat currency of every price and value.' })
