@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
+import { MAX_PORTFOLIO_CHAIN_IDS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { GetPortfolioDto } from '#/modules/portfolio/v1/entities/get-portfolio.dto.entity';
 import { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
 import { GetPortfolioDtoSchema } from '#/modules/portfolio/v1/entities/schemas/get-portfolio.dto.schema';
@@ -64,8 +65,7 @@ export class PortfolioController {
     name: 'chainIds',
     required: true,
     type: String,
-    description:
-      'Comma-separated list of chain IDs. The address must be a Safe on each of them.',
+    description: `Comma-separated list of chain IDs, at most ${MAX_PORTFOLIO_CHAIN_IDS}. The address must be a Safe on at least one of them.`,
     example: '1,137,42161',
   })
   @ApiQuery({
