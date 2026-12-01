@@ -123,10 +123,12 @@ export class WorkspaceReportsService {
   private async getRows(
     spaceId: Space['id'],
   ): Promise<Array<SpaceReportSafeRow>> {
-    const [safes, addressBook] = await Promise.all([
-      this.spaceSafesRepository.findBySpaceId(spaceId),
-      this.addressBookItemsRepository.findAllBySpaceId(spaceId),
-    ]);
+    const safes = await this.spaceSafesRepository.findBySpaceId(spaceId);
+    // Only the entries of the Workspace's Safes, so only those are decrypted
+    const addressBook = await this.addressBookItemsRepository.findByAddresses({
+      spaceId,
+      addresses: [...new Set(safes.map(({ address }) => address))],
+    });
     return safes.map(({ chainId, address }) => ({
       chainId,
       address,

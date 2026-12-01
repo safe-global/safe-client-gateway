@@ -44,7 +44,7 @@ const mockSpaceSafesRepository = {
 } as MockedObject<ISpaceSafesRepository>;
 
 const mockAddressBookItemsRepository = {
-  findAllBySpaceId: vi.fn(),
+  findByAddresses: vi.fn(),
 } as MockedObject<IAddressBookItemsRepository>;
 
 const mockChainsRepository = {
@@ -209,7 +209,7 @@ describe('WorkspaceReportsService', () => {
     mockMembersRepository.findOne.mockResolvedValue(
       memberBuilder().with('id', Number(authPayloadDto.sub)).build(),
     );
-    mockAddressBookItemsRepository.findAllBySpaceId.mockResolvedValue([]);
+    mockAddressBookItemsRepository.findByAddresses.mockResolvedValue([]);
     mockChainsRepository.getChain.mockImplementation((chainId) => {
       const chain = chainsById[chainId];
       return chain
@@ -327,6 +327,9 @@ describe('WorkspaceReportsService', () => {
       trusted: true,
       isTestnet: false,
     });
+    expect(
+      mockAddressBookItemsRepository.findByAddresses,
+    ).toHaveBeenCalledExactlyOnceWith({ spaceId, addresses: [address] });
     expect(report.safes.map(({ status }) => status)).toEqual(['ok', 'ok']);
     expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
   });
@@ -637,7 +640,7 @@ describe('WorkspaceReportsService', () => {
       { chainId: txServiceChainId, address: otherChain },
       { chainId: txServiceChainId, address: unnamed },
     ]);
-    mockAddressBookItemsRepository.findAllBySpaceId.mockResolvedValue([
+    mockAddressBookItemsRepository.findByAddresses.mockResolvedValue([
       // Stored checksummed; matched case-insensitively anyway.
       { ...namedItem, address: named.toLowerCase() as Address },
       addressBookItemBuilder()
