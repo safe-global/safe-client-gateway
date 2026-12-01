@@ -115,7 +115,7 @@ export class WorkspaceReportMapper {
 
   /**
    * Totals the Safes that could be valued and sorts by total, highest first,
-   * unavailable last. Null when there are Safes but none could be valued: a
+   * then the unpriced ones, unavailable last. Null when there are Safes but none could be valued: a
    * "0" would read as an empty Workspace.
    */
   toReport(args: {
@@ -131,8 +131,11 @@ export class WorkspaceReportMapper {
       currency: args.currency,
       generatedAt: args.generatedAt.toISOString(),
       total: isUnvalued ? null : sumFiat(totals),
-      safes: [...args.safes].sort((a, b) =>
-        this.compareDescending(a.total, b.total),
+      safes: [...args.safes].sort(
+        (a, b) =>
+          this.compareDescending(a.total, b.total) ||
+          Number(a.status === 'unavailable') -
+            Number(b.status === 'unavailable'),
       ),
     });
   }

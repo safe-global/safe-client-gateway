@@ -667,20 +667,29 @@ describe('WorkspaceReportsService', () => {
     expect(safeOf(report.safes, txServiceChainId, unnamed)?.name).toBe(null);
   });
 
-  it('sorts Safes by total, unavailable last, and assets by value, unpriced last', async () => {
-    const [small, large, failing] = [newAddress(), newAddress(), newAddress()];
+  it('sorts Safes by total, then unpriced, then unavailable, and assets by value, unpriced last', async () => {
+    const [small, large, unpriced, failing] = [
+      newAddress(),
+      newAddress(),
+      newAddress(),
+      newAddress(),
+    ];
     const [lowValue, highValue] = [
       faker.number.int({ min: 1, max: 999 }),
       faker.number.int({ min: 1_000, max: 1_000_000 }),
     ];
     givenSafes([
       { chainId: txServiceChainId, address: failing },
+      { chainId: txServiceChainId, address: unpriced },
       { chainId: txServiceChainId, address: small },
       { chainId: txServiceChainId, address: large },
     ]);
     mockBalancesRepository.getBalances.mockImplementation(({ safeAddress }) => {
       if (safeAddress === failing) {
-        return Promise.reject(new Error('Transaction Service unavailable'));
+        return Promise.reject(new Error(faker.lorem.sentence()));
+      }
+      if (safeAddress === unpriced) {
+        return Promise.resolve([erc20(null)]);
       }
       if (safeAddress === small) {
         return Promise.resolve([erc20(lowValue)]);
@@ -690,10 +699,17 @@ describe('WorkspaceReportsService', () => {
 
     const report = await service.getNow(authPayload, spaceId);
 
-    expect(report.safes.map(({ address }) => address)).toEqual([
-      large,
-      small,
-      failing,
+    expect(
+      report.safes.map(({ address, status, total }) => ({
+        address,
+        status,
+        total,
+      })),
+    ).toEqual([
+      { address: large, status: 'ok', total: String(lowValue + highValue) },
+      { address: small, status: 'ok', total: String(lowValue) },
+      { address: unpriced, status: 'ok', total: null },
+      { address: failing, status: 'unavailable', total: null },
     ]);
     expect(report.safes[0].assets.map(({ value }) => value)).toEqual([
       String(highValue),
