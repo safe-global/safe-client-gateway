@@ -154,6 +154,7 @@ describe('WorkspaceReportsService', () => {
   const authPayload = new AuthPayload(authPayloadDto);
   let fakeConfigurationService: FakeConfigurationService;
   let service: WorkspaceReportsService;
+  let chainNotFound: string;
 
   const buildService = (): WorkspaceReportsService =>
     new WorkspaceReportsService(
@@ -210,11 +211,12 @@ describe('WorkspaceReportsService', () => {
       memberBuilder().with('id', Number(authPayloadDto.sub)).build(),
     );
     mockAddressBookItemsRepository.findByAddresses.mockResolvedValue([]);
+    chainNotFound = faker.lorem.sentence();
     mockChainsRepository.getChain.mockImplementation((chainId) => {
       const chain = chainsById[chainId];
       return chain
         ? Promise.resolve(chain)
-        : Promise.reject(new Error('Chain not found'));
+        : Promise.reject(new Error(chainNotFound));
     });
     mockZerionRepository.getChainIdToNetworkMapping.mockResolvedValue({
       [zerionChainId]: faker.word.noun(),
@@ -384,13 +386,14 @@ describe('WorkspaceReportsService', () => {
 
   it('marks every Zerion row of an address unavailable when its snapshot fails, and keeps the others', async () => {
     const [failing, healthy] = [newAddress(), newAddress()];
+    const zerionError = faker.lorem.sentence();
     givenSafes([
       { chainId: zerionChainId, address: failing },
       { chainId: otherZerionChainId, address: failing },
       { chainId: zerionChainId, address: healthy },
     ]);
     givenSnapshots({
-      [failing]: new Error('Zerion unavailable'),
+      [failing]: new Error(zerionError),
       [healthy]: snapshotOf({ tokens: [token(zerionChainId, fiat())] }),
     });
 
@@ -420,12 +423,13 @@ describe('WorkspaceReportsService', () => {
       spaceId,
       chainId: otherZerionChainId,
       balanceSource: 'unavailable',
-      detail: 'Portfolio snapshot failed: Zerion unavailable',
+      detail: `Portfolio snapshot failed: ${zerionError}`,
     });
   });
 
   it('marks a row unavailable when its Transaction Service balances fail', async () => {
     const [failing, healthy] = [newAddress(), newAddress()];
+    const balancesError = faker.lorem.sentence();
     const value = fiat();
     givenSafes([
       { chainId: txServiceChainId, address: failing },
@@ -433,7 +437,7 @@ describe('WorkspaceReportsService', () => {
     ]);
     mockBalancesRepository.getBalances.mockImplementation(({ safeAddress }) =>
       safeAddress === failing
-        ? Promise.reject(new Error('Transaction Service unavailable'))
+        ? Promise.reject(new Error(balancesError))
         : Promise.resolve([erc20(value)]),
     );
 
@@ -449,7 +453,7 @@ describe('WorkspaceReportsService', () => {
     expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         chainId: txServiceChainId,
-        detail: 'Balances failed: Transaction Service unavailable',
+        detail: `Balances failed: ${balancesError}`,
       }),
     );
   });
@@ -481,7 +485,7 @@ describe('WorkspaceReportsService', () => {
     expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         chainId: unknownChainId,
-        detail: 'Chain could not be resolved: Chain not found',
+        detail: `Chain could not be resolved: ${chainNotFound}`,
       }),
     );
   });
