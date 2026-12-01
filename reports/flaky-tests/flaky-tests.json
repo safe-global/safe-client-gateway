@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-11-30T16:20:26.867Z",
+  "generated_at": "2026-12-01T09:21:09.423Z",
   "summary": {
-    "total_commits": 3844,
+    "total_commits": 3858,
     "flaky_commits": 149,
     "flakiness_rate": 3.9,
     "period": {
       "from": "2026-01-16",
-      "to": "2026-11-30"
+      "to": "2026-12-01"
     }
   },
   "weekly_trend": [
@@ -290,10 +290,10 @@
     },
     {
       "week": "2026-11-30",
-      "commits": 7,
+      "commits": 21,
       "flaky": 0,
       "rate": 0,
-      "clean_tail": 7
+      "clean_tail": 21
     }
   ],
   "tests": [

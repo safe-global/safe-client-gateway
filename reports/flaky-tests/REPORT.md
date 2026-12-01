@@ -1,13 +1,13 @@
 # Flaky Test Baseline Report
 
-Generated: 2026-11-30T16:20:26.871Z | Period: 2026-01-16 to 2026-11-30
+Generated: 2026-12-01T09:21:09.427Z | Period: 2026-01-16 to 2026-12-01
 
 ## Summary
 
 | Metric | Value |
 |--------|-------|
-| **Confidence flake rate <0.5%** (last 4 weeks) | **19%** (3 flaky / 447 commits) |
-| Total unique commits | 3844 |
+| **Confidence flake rate <0.5%** (last 4 weeks) | **20%** (3 flaky / 461 commits) |
+| Total unique commits | 3858 |
 | Flaky commits (pass + fail on same SHA) | 149 |
 | Flakiness rate | 3.9% |
 
@@ -70,13 +70,13 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | 2026-11-09 | 136 | 2 | 1.5% | 23% |
 | 2026-11-16 | 230 | 1 | 0.4% | 12% |
 | 2026-11-23 | 74 | 0 | 0% | 21% |
-| 2026-11-30 | 7 | 0 | 0% | 19% |
+| 2026-11-30 | 21 | 0 | 0% | 20% |
 
 </details>
 
 ## Clean Streak
 
-238 commits without a flake since the last flake — rate is below 1.3% at 95% confidence. Target <0.5% at 95% needs a **600-commit** streak (362 to go).
+252 commits without a flake since the last flake — rate is below 1.2% at 95% confidence. Target <0.5% at 95% needs a **600-commit** streak (348 to go).
 
 ## Flaky Test Leaderboard
 
@@ -88,7 +88,7 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | `src/modules/targeted-messaging/datasources/targeted-messaging.datasource.integration.spec.ts` | 12 | 2026-02-01 | Fixed | [#2891](https://github.com/safe-global/safe-client-gateway/pull/2891) | 100% |
 | `src/modules/transactions/routes/__tests__/controllers/propose-transaction.transactions.controller.integration.spec.ts` | 12 | 2026-06-26 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 100% |
 | `src/datasources/cache/redis.cache.service.integration.spec.ts` | 11 | 2026-06-18 | Fixed | [#3136](https://github.com/safe-global/safe-client-gateway/pull/3136) | 100% |
-| `src/datasources/job-queue/__tests__/job-queue.service.integration.spec.ts` | 11 | 2026-10-29 | Fixed | [#3751](https://github.com/safe-global/safe-client-gateway/pull/3751) | 64% |
+| `src/datasources/job-queue/__tests__/job-queue.service.integration.spec.ts` | 11 | 2026-10-29 | Fixed | [#3751](https://github.com/safe-global/safe-client-gateway/pull/3751) | 65% |
 | `src/modules/notifications/routes/v2/notifications.controller.integration.spec.ts` | 10 | 2026-09-11 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 94% |
 | `src/modules/safe-shield/recipient-analysis/recipient-analysis.service.spec.ts` | 10 | 2026-08-19 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 94% |
 | `src/modules/transactions/routes/helpers/transaction-verifier.helper.spec.ts` | 10 | 2026-10-09 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 94% |
@@ -100,7 +100,7 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | `src/modules/messages/domain/helpers/message-verifier.helper.spec.ts` | 5 | 2026-09-14 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 75% |
 | `src/modules/auth/utils/auth-redirect.helper.spec.ts` | 3 | 2026-06-11 | Fixed | [#3162](https://github.com/safe-global/safe-client-gateway/pull/3162) | 100% |
 | `src/modules/bridge/domain/entities/bridge-name.entity.spec.ts` | 3 | 2026-07-09 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 98% |
-| `src/modules/transactions/routes/helpers/space-queue.helper.spec.ts` | 3 | 2026-11-13 | Fixed | [#3761](https://github.com/safe-global/safe-client-gateway/pull/3761) | 24% |
+| `src/modules/transactions/routes/helpers/space-queue.helper.spec.ts` | 3 | 2026-11-13 | Fixed | [#3761](https://github.com/safe-global/safe-client-gateway/pull/3761) | 25% |
 | `src/modules/transactions/routes/__tests__/controllers/get-transaction-by-id.transactions.controller.integration.spec.ts` | 2 | 2026-04-10 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 93% |
 | `src/modules/users/domain/__tests__/user-identity-resolver.service.spec.ts` | 2 | 2026-05-19 | Removed from main | - | - |
 | `src/modules/surveys/routes/surveys.controller.integration.spec.ts` | 2 | 2026-08-21 | Fixed | [#3594](https://github.com/safe-global/safe-client-gateway/pull/3594) | 17% |
@@ -112,7 +112,7 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | `src/modules/auth/routes/auth.controller.integration.spec.ts` | 1 | 2026-04-15 | Fixed | [#3136](https://github.com/safe-global/safe-client-gateway/pull/3136) | 79% |
 | `src/domain/common/entities/name.builder.spec.ts` | 1 | 2026-07-03 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 73% |
 | `src/modules/notifications/routes/v1/notifications.controller.integration.spec.ts` | 1 | 2026-09-21 | Fixed | [#3617](https://github.com/safe-global/safe-client-gateway/pull/3617) | 9% |
-| `src/modules/spaces/routes/address-books/address-book-tags.controller.integration.spec.ts` | 1 | 2026-11-17 | Fixed | [#3808](https://github.com/safe-global/safe-client-gateway/pull/3808) | 2% |
+| `src/modules/spaces/routes/address-books/address-book-tags.controller.integration.spec.ts` | 1 | 2026-11-17 | Fixed | [#3808](https://github.com/safe-global/safe-client-gateway/pull/3808) | 3% |
 
 ## Fix PRs
 
