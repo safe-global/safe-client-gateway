@@ -10,6 +10,7 @@ import {
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import { IPortfolioService as DomainPortfolioService } from '#/modules/portfolio/domain/portfolio.service.interface';
+import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
 import { PortfolioRouteMapper } from '#/modules/portfolio/v1/portfolio.mapper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
@@ -97,18 +98,19 @@ export class PortfolioApiService {
   /**
    * Checks the address is a Safe on at least one chain. Zerion is
    * chain-agnostic and the Safe may be counterfactual on the others, so one
-   * deployment is enough. Chains are checked in order and the check stops at
-   * the first hit, so a Safe usually costs one cached lookup.
+   * deployment is enough. Only the first {@link MAX_SAFE_LOOKUP_CHAINS} chains
+   * are looked up, in order, stopping at the first hit, so a Safe usually
+   * costs one cached lookup and a long list never costs more than a few.
    *
    * @param args.address - The address to check
    * @param args.chainIds - The chains to look for a Safe on
-   * @throws when the address is not a Safe on any of the chains (404)
+   * @throws when the address is not a Safe on any of the looked-up chains (404)
    */
   private async _assertSafeOnAnyChain(args: {
     address: Address;
     chainIds: Array<string>;
   }): Promise<void> {
-    for (const chainId of args.chainIds) {
+    for (const chainId of args.chainIds.slice(0, MAX_SAFE_LOOKUP_CHAINS)) {
       if (
         await this.safeRepository.isSafe({ chainId, address: args.address })
       ) {

@@ -14,6 +14,7 @@ import { appBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__
 import { portfolioBuilder } from '#/modules/portfolio/domain/entities/__tests__/portfolio.builder';
 import { tokenBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-balance.builder';
 import type { IPortfolioService as IDomainPortfolioService } from '#/modules/portfolio/domain/portfolio.service.interface';
+import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import { PortfolioRouteMapper } from '#/modules/portfolio/v1/portfolio.mapper';
 import { PortfolioApiService } from '#/modules/portfolio/v1/portfolio.service';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -305,6 +306,31 @@ describe('PortfolioApiService', () => {
 
       expect(mockSafeRepository.isSafe).toHaveBeenCalledTimes(chainIds.length);
       expect(mockDomainService.getPortfolio).not.toHaveBeenCalled();
+    });
+
+    it('should look the Safe up on the first chains only, however many are sent', async () => {
+      const address = getAddress(faker.finance.ethereumAddress());
+      const chainIds = faker.helpers.uniqueArray(
+        () => faker.string.numeric(6),
+        MAX_SAFE_LOOKUP_CHAINS + 3,
+      );
+      mockSafeRepository.isSafe.mockResolvedValue(false);
+
+      await expect(
+        service.getPortfolio({ address, fiatCode: 'USD', chainIds }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog('Safe not found', HttpStatus.NOT_FOUND),
+      );
+
+      expect(mockSafeRepository.isSafe).toHaveBeenCalledTimes(
+        MAX_SAFE_LOOKUP_CHAINS,
+      );
+      chainIds.slice(MAX_SAFE_LOOKUP_CHAINS).forEach((chainId) => {
+        expect(mockSafeRepository.isSafe).not.toHaveBeenCalledWith({
+          chainId,
+          address,
+        });
+      });
     });
 
     it('should not read the portfolio when the Safe lookup fails', async () => {
