@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
-import type { Address, Hex } from 'viem';
+import { type Address, getAddress, type Hex } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -28,14 +28,23 @@ import {
 } from '#/modules/spaces/domain/space-assert.utils';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { WORKSPACE_NOTES_FEATURE } from '#/modules/transactions/routes/constants';
+import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-item.entity';
+import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
+import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
 import type { SpaceProposeTransactionDto } from '#/modules/transactions/routes/entities/space-propose-transaction.dto.entity';
 import type { SpaceProposedTransaction } from '#/modules/transactions/routes/entities/space-proposed-transaction.entity';
+import type { SpaceQueueItems } from '#/modules/transactions/routes/entities/space-queued-item-page.entity';
 import type {
   WorkspaceNoteDto,
   WorkspaceNotesDto,
 } from '#/modules/transactions/routes/entities/workspace-note.dto.entity';
 import { getWorkspaceNoteTarget } from '#/modules/transactions/routes/helpers/workspace-note-target.helper';
-import { getSafeKey } from '#/modules/transactions/routes/helpers/workspace-notes.helper';
+import {
+  getQueuedSafeTxHash,
+  getQueuedSafeTxHashesByChain,
+  getSafeKey,
+  getTransactionKey,
+} from '#/modules/transactions/routes/helpers/workspace-notes.helper';
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
@@ -47,6 +56,7 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
  */
 @Injectable()
 export class SpaceTransactionNotesService {
+  private readonly isEnabled: boolean;
   private readonly deleteWindowMs: number;
 
   public constructor(
@@ -67,6 +77,9 @@ export class SpaceTransactionNotesService {
     private readonly configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {
+    this.isEnabled = this.configurationService.getOrThrow<boolean>(
+      'features.workspaceNotes',
+    );
     this.deleteWindowMs =
       this.configurationService.getOrThrow<number>(
         'spaces.transactionNotes.deleteWindowSeconds',
@@ -210,6 +223,102 @@ export class SpaceTransactionNotesService {
       actorUserId: userId,
       id: note.id,
     });
+  }
+
+  /**
+   * Puts each queued transaction's note beside it, null when it has none or
+   * notes are off. The caller has already been checked as a member of the
+   * space.
+   */
+  public async attachToQueue(args: {
+    spaceId: Space['id'];
+    userId: number;
+    results: SpaceQueueItems;
+  }): Promise<SpaceQueueItems> {
+    const notesByTransaction = await this.findQueueNotes(args);
+
+    const results: SpaceQueueItems = {};
+    for (const [safeAddress, itemsByChain] of Object.entries(args.results)) {
+      const withNotes: SpaceQueueItems[Address] = {};
+      for (const [chainId, items] of Object.entries(itemsByChain)) {
+        withNotes[chainId] = items.map((item) =>
+          this.withNote({ item, chainId, notesByTransaction }),
+        );
+      }
+      results[getAddress(safeAddress)] = withNotes;
+    }
+    return results;
+  }
+
+  /** A queued transaction with its note, or null; any other item as it is. */
+  private withNote(args: {
+    item: QueuedItem;
+    chainId: string;
+    notesByTransaction: Map<string, WorkspaceNoteDto>;
+  }): QueuedItem {
+    if (!(args.item instanceof TransactionQueuedItem)) {
+      return args.item;
+    }
+    const safeTxHash = getQueuedSafeTxHash(args.item);
+    const note = safeTxHash
+      ? args.notesByTransaction.get(getTransactionKey(args.chainId, safeTxHash))
+      : undefined;
+    return new SpaceTransactionQueuedItem(
+      args.item.transaction,
+      args.item.conflictType,
+      note ?? null,
+    );
+  }
+
+  /**
+   * The notes of the queued transactions, by transaction. A failure leaves
+   * the queue without notes rather than failing it: it is logged, without any
+   * note text.
+   */
+  private async findQueueNotes(args: {
+    spaceId: Space['id'];
+    userId: number;
+    results: SpaceQueueItems;
+  }): Promise<Map<string, WorkspaceNoteDto>> {
+    if (!this.isEnabled) {
+      return new Map();
+    }
+    const safeTxHashesByChain = getQueuedSafeTxHashesByChain(args.results);
+    if (safeTxHashesByChain.size === 0) {
+      return new Map();
+    }
+
+    try {
+      const withText = await this.isNotesGranted(args.spaceId);
+      const found = await Promise.all(
+        Array.from(safeTxHashesByChain, ([chainId, safeTxHashes]) =>
+          this.notesRepository.findByTransactions({
+            spaceId: args.spaceId,
+            chainId,
+            safeTxHashes,
+            withText,
+          }),
+        ),
+      );
+      const notes = await this.toNoteDtos({
+        spaceId: args.spaceId,
+        userId: args.userId,
+        notes: found.flat(),
+      });
+      return new Map(
+        notes.map((note) => [
+          getTransactionKey(note.chainId, note.safeTxHash),
+          note,
+        ]),
+      );
+    } catch (error) {
+      this.loggingService.error({
+        message: 'Workspace notes not attached to the queue',
+        spaceId: args.spaceId,
+        error: asError(error).message,
+      });
+      return new Map();
+    }
   }
 
   /** The one gate every entry point opens with: an active member. */

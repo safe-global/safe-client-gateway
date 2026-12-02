@@ -453,6 +453,15 @@ describe('Workspace notes routes', () => {
       .set('Cookie', [`access_token=${args.accessToken}`]);
   }
 
+  function getQueued(args: {
+    workspace: Workspace;
+    accessToken: string;
+  }): request.Test {
+    return request(app.getHttpServer())
+      .get(`/v1/spaces/${args.workspace.spaceUuid}/transactions/queued`)
+      .set('Cookie', [`access_token=${args.accessToken}`]);
+  }
+
   /**
    * A Workspace on the plan with one Safe, an active member, and a note the
    * member wrote with a proposal.
@@ -675,6 +684,33 @@ describe('Workspace notes routes', () => {
     });
   });
 
+  describe('GET /v1/spaces/:spaceId/transactions/queued', () => {
+    it('carries the note on the matching transaction item', async () => {
+      const { workspace, member, proposable, note } = await setUpNote();
+
+      const response = await getQueued({
+        workspace,
+        accessToken: workspace.adminAccessToken,
+      }).expect(HttpStatus.OK);
+
+      const items =
+        response.body.results[proposable.safe.address][
+          proposable.chain.chainId
+        ];
+      expect(items).toContainEqual(
+        expect.objectContaining({
+          type: 'TRANSACTION',
+          note: expect.objectContaining({
+            safeTxHash: lowerCase(proposable.transaction.safeTxHash),
+            text: note,
+            author: member.name,
+            hidden: false,
+          }),
+        }),
+      );
+    });
+  });
+
   describe('DELETE /v1/spaces/:spaceId/transactions/notes/:chainId/:safeTxHash', () => {
     it('deletes the author’s note inside the window, after which the transaction cannot get a new one', async () => {
       const { workspace, member, proposable } = await setUpNote();
@@ -764,7 +800,7 @@ describe('Workspace notes routes', () => {
     expect(networkService.post).not.toHaveBeenCalled();
   });
 
-  it('returns notes hidden from GET notes after the plan is dropped, and DELETE returns 402', async () => {
+  it('returns notes hidden from GET notes and GET queued after the plan is dropped, and DELETE returns 402', async () => {
     const { workspace, member, proposable } = await setUpNote();
     const hidden = {
       chainId: proposable.chain.chainId,
@@ -786,6 +822,13 @@ describe('Workspace notes routes', () => {
     })
       .expect(HttpStatus.OK)
       .expect({ notes: [hidden] });
+    const queued = await getQueued({
+      workspace,
+      accessToken: member.accessToken,
+    }).expect(HttpStatus.OK);
+    expect(
+      queued.body.results[proposable.safe.address][proposable.chain.chainId],
+    ).toContainEqual(expect.objectContaining({ note: hidden }));
     await deleteNote({
       workspace,
       accessToken: member.accessToken,
