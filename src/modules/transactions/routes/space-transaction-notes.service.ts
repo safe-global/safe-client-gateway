@@ -29,14 +29,10 @@ import {
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { WORKSPACE_NOTES_FEATURE } from '#/modules/transactions/routes/constants';
 import type { SpaceProposeTransactionDto } from '#/modules/transactions/routes/entities/space-propose-transaction.dto.entity';
+import type { SpaceProposedTransaction } from '#/modules/transactions/routes/entities/space-proposed-transaction.entity';
 import type {
-  SpaceProposedTransaction,
-  WorkspaceNoteOutcome,
-} from '#/modules/transactions/routes/entities/space-proposed-transaction.entity';
-import {
-  type WorkspaceNoteDto,
-  WorkspaceNoteStatus,
-  type WorkspaceNotesDto,
+  WorkspaceNoteDto,
+  WorkspaceNotesDto,
 } from '#/modules/transactions/routes/entities/workspace-note.dto.entity';
 import { getWorkspaceNoteTarget } from '#/modules/transactions/routes/helpers/workspace-note-target.helper';
 import { getSafeKey } from '#/modules/transactions/routes/helpers/workspace-notes.helper';
@@ -80,7 +76,7 @@ export class SpaceTransactionNotesService {
   /**
    * Proposes a transaction and saves its Workspace note. Every check runs
    * before the proposal; once it is proposed, a note that fails to save is
-   * reported in `workspaceNoteStatus`, not as an error.
+   * returned as a null `workspaceNote`, not as an error.
    */
   public async propose(args: {
     spaceId: Space['id'];
@@ -113,21 +109,21 @@ export class SpaceTransactionNotesService {
       proposeTransactionDto,
     });
 
-    const outcome: WorkspaceNoteOutcome = workspaceNote
+    const savedNote = workspaceNote
       ? await this.saveNote({
           spaceId: args.spaceId,
           userId,
           note: workspaceNote,
           target,
         })
-      : { workspaceNote: null, workspaceNoteStatus: null };
+      : null;
     const details =
       await this.transactionsService.getProposedTransactionDetails({
         chainId: args.chainId,
         safeAddress: args.safeAddress,
         safeTxHash: proposeTransactionDto.safeTxHash,
       });
-    return { ...details, ...outcome };
+    return { ...details, workspaceNote: savedNote };
   }
 
   /**
@@ -268,14 +264,14 @@ export class SpaceTransactionNotesService {
   /**
    * Saves the note of a transaction already proposed: a failure, such as
    * another note written meanwhile, is logged without the note's text and
-   * reported as FAILED.
+   * returned as null.
    */
   private async saveNote(args: {
     spaceId: Space['id'];
     userId: number;
     note: string;
     target: SpaceTransactionNoteTarget;
-  }): Promise<WorkspaceNoteOutcome> {
+  }): Promise<WorkspaceNoteDto | null> {
     let saved: SpaceTransactionNote;
     try {
       const spaceUuid = await this.spacesRepository.findUuidById(args.spaceId);
@@ -294,10 +290,7 @@ export class SpaceTransactionNotesService {
         safeTxHash: args.target.safeTxHash,
         error: asError(error).message,
       });
-      return {
-        workspaceNote: null,
-        workspaceNoteStatus: WorkspaceNoteStatus.Failed,
-      };
+      return null;
     }
 
     const [workspaceNote] = await this.toNoteDtos({
@@ -305,10 +298,7 @@ export class SpaceTransactionNotesService {
       userId: args.userId,
       notes: [saved],
     });
-    return {
-      workspaceNote,
-      workspaceNoteStatus: WorkspaceNoteStatus.Saved,
-    };
+    return workspaceNote;
   }
 
   private async toNoteDtos(args: {

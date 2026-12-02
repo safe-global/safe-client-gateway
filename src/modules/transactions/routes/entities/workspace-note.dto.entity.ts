@@ -2,12 +2,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import type { Hex } from 'viem';
 
-/** Whether the Workspace note sent with a proposal was saved. */
-export enum WorkspaceNoteStatus {
-  Saved = 'SAVED',
-  Failed = 'FAILED',
-}
-
 /**
  * A Workspace note as a member reads it. A hidden note is one whose text the
  * Workspace plan does not let its members read: only its existence shows.

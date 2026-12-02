@@ -33,7 +33,6 @@ import {
 } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import type { SpaceProposeTransactionDto } from '#/modules/transactions/routes/entities/space-propose-transaction.dto.entity';
 import type { TransactionDetails } from '#/modules/transactions/routes/entities/transaction-details/transaction-details.entity';
-import { WorkspaceNoteStatus } from '#/modules/transactions/routes/entities/workspace-note.dto.entity';
 import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import type { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
@@ -316,7 +315,7 @@ describe('SpaceTransactionNotesService', () => {
       expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledTimes(1);
     });
 
-    it('returns the details with the saved note and status SAVED', async () => {
+    it('returns the details with the saved note', async () => {
       const now = faker.date.recent();
       vi.useFakeTimers({ now });
       const dto = proposal();
@@ -351,11 +350,10 @@ describe('SpaceTransactionNotesService', () => {
           isMine: true,
           deleteUntil: new Date(now.getTime() + DELETE_WINDOW_MS),
         },
-        workspaceNoteStatus: WorkspaceNoteStatus.Saved,
       });
     });
 
-    it('returns workspaceNoteStatus FAILED, not an error, when create throws a unique violation after a successful proposal', async () => {
+    it('returns a null workspaceNote, not an error, when create throws a unique violation after a successful proposal', async () => {
       const dto = proposal();
       const details = transactionDetails(safeAddress);
       const driverError = Object.assign(new Error(faker.lorem.sentence()), {
@@ -378,7 +376,6 @@ describe('SpaceTransactionNotesService', () => {
       ).resolves.toStrictEqual({
         ...details,
         workspaceNote: null,
-        workspaceNoteStatus: WorkspaceNoteStatus.Failed,
       });
       // Exactly these fields: the note text appears in none of them.
       expect(loggingService.error).toHaveBeenCalledWith({
@@ -425,7 +422,6 @@ describe('SpaceTransactionNotesService', () => {
       ).resolves.toStrictEqual({
         ...details,
         workspaceNote: null,
-        workspaceNoteStatus: null,
       });
       expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
       expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
