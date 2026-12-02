@@ -407,4 +407,71 @@ describe('SpaceEncryptionService', () => {
       );
     });
   });
+
+  describe('transaction notes', () => {
+    const transactionNote = (): {
+      safeAddress: string;
+      safeTxHash: string;
+      note: string;
+    } => ({
+      safeAddress: getAddress(faker.finance.ethereumAddress()),
+      safeTxHash: faker.string.hexadecimal({ length: 64, casing: 'lower' }),
+      note: faker.lorem.sentence(),
+    });
+
+    it('encryptTransactionNote encrypts the address, hash and text under the space scope and indexes the hash', async () => {
+      const note = transactionNote();
+
+      await expect(
+        target.encryptTransactionNote(spaceId, note),
+      ).resolves.toStrictEqual({
+        safeAddress: `enc:${note.safeAddress}`,
+        safeTxHash: `enc:${note.safeTxHash}`,
+        safeTxHashIndex: 'index-token',
+        note: `enc:${note.note}`,
+      });
+      expect(fieldCryptoService.encrypt).toHaveBeenCalledTimes(3);
+      for (const value of [note.safeAddress, note.safeTxHash, note.note]) {
+        expect(fieldCryptoService.encrypt).toHaveBeenCalledWith(value, {
+          spaceId: String(spaceId),
+        });
+      }
+      expect(fieldCryptoService.blindIndex).toHaveBeenCalledExactlyOnceWith(
+        note.safeTxHash,
+      );
+    });
+
+    it('encryptTransactionNote leaves the hash index null when no index key is configured', async () => {
+      fieldCryptoService.blindIndex.mockReturnValue(null);
+
+      await expect(
+        target.encryptTransactionNote(spaceId, transactionNote()),
+      ).resolves.toMatchObject({ safeTxHashIndex: null });
+    });
+
+    it('transactionNoteHashIndex computes the blind index over just the hash', () => {
+      const { safeTxHash } = transactionNote();
+
+      expect(target.transactionNoteHashIndex(safeTxHash)).toBe('index-token');
+      expect(fieldCryptoService.blindIndex).toHaveBeenCalledExactlyOnceWith(
+        safeTxHash,
+      );
+    });
+
+    it.each([
+      'decryptTransactionNoteSafeAddress',
+      'decryptTransactionNoteHash',
+      'decryptTransactionNoteText',
+    ] as const)('%s decrypts under the space scope', async (method) => {
+      const value = ciphertext();
+
+      await expect(target[method](spaceId, value)).resolves.toBe(
+        `dec:${value}`,
+      );
+      expect(fieldCryptoService.decrypt).toHaveBeenCalledExactlyOnceWith(
+        value,
+        { spaceId: String(spaceId) },
+      );
+    });
+  });
 });
