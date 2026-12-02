@@ -1092,6 +1092,7 @@ export default () => ({
       59144: 'https://api.cow.fi/linea',
       9745: 'https://api.cow.fi/plasma',
       57073: 'https://api.cow.fi/ink',
+      4663: 'https://api.cow.fi/robinhood',
     },
     explorerBaseUri:
       process.env.SWAPS_EXPLORER_URI || 'https://explorer.cow.fi/',
