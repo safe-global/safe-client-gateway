@@ -333,6 +333,29 @@ describe('PortfolioApiService', () => {
       });
     });
 
+    it('should look up the chain configs of the first chains only, however many are sent', async () => {
+      const address = getAddress(faker.finance.ethereumAddress());
+      const chainIds = faker.helpers.uniqueArray(
+        () => faker.string.numeric(6),
+        MAX_SAFE_LOOKUP_CHAINS + 3,
+      );
+      mockDomainService.getPortfolio.mockResolvedValue(
+        portfolioBuilder().build(),
+      );
+
+      await service.getPortfolio({ address, fiatCode: 'USD', chainIds });
+
+      expect(mockChainsRepository.getChain).toHaveBeenCalledTimes(
+        MAX_SAFE_LOOKUP_CHAINS,
+      );
+      chainIds.slice(MAX_SAFE_LOOKUP_CHAINS).forEach((chainId) => {
+        expect(mockChainsRepository.getChain).not.toHaveBeenCalledWith(chainId);
+      });
+      expect(mockDomainService.getPortfolio).toHaveBeenCalledWith(
+        expect.objectContaining({ chainIds }),
+      );
+    });
+
     it('should not read the portfolio when the Safe lookup fails', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const chainIds = [faker.string.numeric()];

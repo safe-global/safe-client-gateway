@@ -46,7 +46,9 @@ export class PortfolioApiService {
   /**
    * Returns the portfolio of a Safe. The address must be a Safe on at least
    * one requested chain, checked before Zerion is called, so the paid
-   * portfolio cannot be read for an arbitrary address.
+   * portfolio cannot be read for an arbitrary address. Both checks read only
+   * the first {@link MAX_SAFE_LOOKUP_CHAINS} chains, so a long list costs no
+   * more upstream lookups than a short one.
    *
    * @param args - The Safe, its chains and the portfolio filters
    * @returns The portfolio of the Safe on the requested chains
@@ -60,8 +62,12 @@ export class PortfolioApiService {
     excludeDust?: boolean;
     sync?: boolean;
   }): Promise<Portfolio> {
-    await this._assertSafeOnAnyChain(args);
-    const isTestnet = await this._areTestnetChains(args.chainIds);
+    const checkedChainIds = args.chainIds.slice(0, MAX_SAFE_LOOKUP_CHAINS);
+    await this._assertSafeOnAnyChain({
+      address: args.address,
+      chainIds: checkedChainIds,
+    });
+    const isTestnet = await this._areTestnetChains(checkedChainIds);
     const domainPortfolio = await this.domainPortfolioService.getPortfolio({
       ...args,
       isTestnet,
@@ -98,19 +104,18 @@ export class PortfolioApiService {
   /**
    * Checks the address is a Safe on at least one chain. Zerion is
    * chain-agnostic and the Safe may be counterfactual on the others, so one
-   * deployment is enough. Only the first {@link MAX_SAFE_LOOKUP_CHAINS} chains
-   * are looked up, in order, stopping at the first hit, so a Safe usually
-   * costs one cached lookup and a long list never costs more than a few.
+   * deployment is enough. Chains are looked up in order, stopping at the
+   * first hit, so a Safe usually costs one cached lookup.
    *
    * @param args.address - The address to check
    * @param args.chainIds - The chains to look for a Safe on
-   * @throws when the address is not a Safe on any of the looked-up chains (404)
+   * @throws when the address is not a Safe on any of the chains (404)
    */
   private async _assertSafeOnAnyChain(args: {
     address: Address;
     chainIds: Array<string>;
   }): Promise<void> {
-    for (const chainId of args.chainIds.slice(0, MAX_SAFE_LOOKUP_CHAINS)) {
+    for (const chainId of args.chainIds) {
       if (
         await this.safeRepository.isSafe({ chainId, address: args.address })
       ) {
