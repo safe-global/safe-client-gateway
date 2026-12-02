@@ -196,7 +196,7 @@ export class SpaceTransactionNotesService {
         HttpStatus.FORBIDDEN,
       );
     }
-    if (Date.now() > this.getDeleteUntil(note).getTime()) {
+    if (Date.now() > note.createdAt.getTime() + this.deleteWindowMs) {
       throw new HttpExceptionNoLog(
         'This Workspace note can no longer be deleted',
         HttpStatus.FORBIDDEN,
@@ -357,12 +357,9 @@ export class SpaceTransactionNotesService {
         author: null,
         createdAt: null,
         isMine: false,
-        deleteUntil: null,
       };
     }
 
-    const isMine = note.createdBy === args.userId;
-    const deleteUntil = this.getDeleteUntil(note);
     return {
       chainId: note.chainId,
       safeTxHash: note.safeTxHash,
@@ -370,15 +367,7 @@ export class SpaceTransactionNotesService {
       text: note.note,
       author: args.authorNames.get(note.createdBy) ?? null,
       createdAt: note.createdAt,
-      isMine,
-      deleteUntil:
-        isMine && Date.now() <= deleteUntil.getTime() ? deleteUntil : null,
+      isMine: note.createdBy === args.userId,
     };
-  }
-
-  private getDeleteUntil(
-    note: Pick<FoundSpaceTransactionNote, 'createdAt'>,
-  ): Date {
-    return new Date(note.createdAt.getTime() + this.deleteWindowMs);
   }
 }

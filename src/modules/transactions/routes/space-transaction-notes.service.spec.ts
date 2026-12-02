@@ -348,7 +348,6 @@ describe('SpaceTransactionNotesService', () => {
           author: member.name,
           createdAt: now,
           isMine: true,
-          deleteUntil: new Date(now.getTime() + DELETE_WINDOW_MS),
         },
       });
     });
@@ -470,7 +469,6 @@ describe('SpaceTransactionNotesService', () => {
             author: null,
             createdAt: null,
             isMine: false,
-            deleteUntil: null,
           },
         ],
       });
@@ -542,55 +540,26 @@ describe('SpaceTransactionNotesService', () => {
       ).resolves.toStrictEqual({ notes: [] });
     });
 
-    it('sets isMine and deleteUntil only on the caller’s own note inside the window', async () => {
-      const now = faker.date.recent();
-      vi.useFakeTimers({ now });
+    it('sets isMine only on the caller’s own note', async () => {
       const chainId = faker.string.numeric();
-      const otherUserId = userId + 1;
-      const recently = new Date(
-        now.getTime() - faker.number.int({ min: 0, max: DELETE_WINDOW_MS - 1 }),
-      );
-      const longAgo = new Date(now.getTime() - DELETE_WINDOW_MS - 1_000);
-      const [mine, theirs, mineExpired] = [
-        { createdBy: userId, createdAt: recently },
-        { createdBy: otherUserId, createdAt: recently },
-        { createdBy: userId, createdAt: longAgo },
-      ].map(({ createdBy, createdAt }) =>
+      const [mine, theirs] = [userId, userId + 1].map((createdBy) =>
         spaceTransactionNoteBuilder()
           .with('spaceId', spaceId)
           .with('chainId', chainId)
           .with('createdBy', createdBy)
-          .with('createdAt', createdAt)
           .build(),
       );
-      notesRepository.findByTransactions.mockResolvedValue([
-        mine,
-        theirs,
-        mineExpired,
-      ]);
-      inWorkspace([mine, theirs, mineExpired]);
+      notesRepository.findByTransactions.mockResolvedValue([mine, theirs]);
+      inWorkspace([mine, theirs]);
 
       const { notes } = await target.findNotes({
         spaceId,
         chainId,
-        safeTxHashes: [
-          mine.safeTxHash,
-          theirs.safeTxHash,
-          mineExpired.safeTxHash,
-        ],
+        safeTxHashes: [mine.safeTxHash, theirs.safeTxHash],
         authPayload,
       });
 
-      expect(
-        notes.map(({ isMine, deleteUntil }) => ({ isMine, deleteUntil })),
-      ).toStrictEqual([
-        {
-          isMine: true,
-          deleteUntil: new Date(recently.getTime() + DELETE_WINDOW_MS),
-        },
-        { isMine: false, deleteUntil: null },
-        { isMine: true, deleteUntil: null },
-      ]);
+      expect(notes.map(({ isMine }) => isMine)).toStrictEqual([true, false]);
     });
 
     it('returns the author’s name when the author is an active member, and null otherwise', async () => {

@@ -13,7 +13,7 @@ export class WorkspaceNoteDto {
   safeTxHash!: Hex;
   @ApiProperty({
     description:
-      'True when the Workspace plan does not include notes: text, author, createdAt and deleteUntil are then null',
+      'True when the Workspace plan does not include notes: text, author and createdAt are then null',
   })
   hidden!: boolean;
   @ApiProperty({ type: String, nullable: true })
@@ -28,13 +28,6 @@ export class WorkspaceNoteDto {
   createdAt!: Date | null;
   @ApiProperty({ description: 'True when the caller wrote the note' })
   isMine!: boolean;
-  @ApiProperty({
-    type: Date,
-    nullable: true,
-    description:
-      'Until when the caller may delete the note: set only on their own note, while it can still be deleted',
-  })
-  deleteUntil!: Date | null;
 }
 
 export class WorkspaceNotesDto {
