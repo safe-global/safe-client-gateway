@@ -285,7 +285,6 @@ export default (): ReturnType<typeof configuration> => ({
     halfOpenFailureRateThreshold: faker.number.int({ min: 10, max: 100 }),
   },
   locking: {
-    baseUri: faker.internet.url({ appendSlash: false }),
     eligibility: {
       fingerprintEncryptionKey: faker.string.uuid(),
       nonEligibleCountryCodes: faker.helpers.multiple(
@@ -470,6 +469,7 @@ export default (): ReturnType<typeof configuration> => ({
     configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),
+      apiKey: faker.string.hexadecimal({ length: 32 }),
     },
     batchSize: faker.number.int({ min: 1, max: 10 }),
   },
@@ -590,6 +590,7 @@ export default (): ReturnType<typeof configuration> => ({
       59144: faker.internet.url({ appendSlash: false }),
       9745: faker.internet.url({ appendSlash: false }),
       57073: faker.internet.url({ appendSlash: false }),
+      4663: faker.internet.url({ appendSlash: false }),
     },
     explorerBaseUri: faker.internet.url({ appendSlash: true }),
     restrictApps: false,

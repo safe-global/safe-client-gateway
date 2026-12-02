@@ -639,16 +639,6 @@ export class CacheRouter {
     );
   }
 
-  static getSafesByOwnerCacheDir(args: {
-    chainId: string;
-    ownerAddress: Address;
-  }): CacheDir {
-    return new CacheDir(
-      `${args.chainId}_${CacheRouter.OWNERS_SAFE_KEY}_${args.ownerAddress}`,
-      '',
-    );
-  }
-
   static getSafesByOwnerV2CacheKey(args: {
     chainId: string;
     ownerAddress: Address;
@@ -1105,11 +1095,13 @@ export class CacheRouter {
    * Gets cache directory for contract analysis results.
    *
    * @param {string} args.chainId - Chain ID
+   * @param {Address} args.safeAddress - Safe address
    * @param {ExtractedContract[]} args.contracts - Array of contract addresses and interaction metadata
    * @returns {CacheDir} - Cache directory
    */
   static getContractAnalysisCacheDir(args: {
     chainId: string;
+    safeAddress: Address;
     contracts: Array<ExtractedContract>;
   }): CacheDir {
     const contractsHash = crypto.createHash('sha256');
@@ -1122,7 +1114,7 @@ export class CacheRouter {
       .join(',');
     contractsHash.update(contractsString);
     return new CacheDir(
-      `${args.chainId}_${CacheRouter.CONTRACT_ANALYSIS_KEY}`,
+      `${args.chainId}_${CacheRouter.CONTRACT_ANALYSIS_KEY}_${args.safeAddress}`,
       contractsHash.digest('hex'),
     );
   }

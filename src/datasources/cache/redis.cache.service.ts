@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { ClientOfflineError, MultiErrorReply } from 'redis';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
 import { CacheKeyPrefix, MAX_TTL } from '#/datasources/cache/constants';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import { SET_CACHE_IF_FRESH_SCRIPT } from '#/datasources/cache/scripts/set-cache-if-fresh.script';
+import { SET_INVALIDATION_TIME_SCRIPT } from '#/datasources/cache/scripts/set-invalidation-time.script';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { deviateRandomlyByPercentage } from '#/domain/common/utils/number';
 import type { ICacheReadiness } from '#/domain/interfaces/cache-readiness.interface';
@@ -63,18 +66,22 @@ export class RedisCacheService
     }
 
     const key = this._prefixKey(cacheDir.key);
-    const expirationTime = this.enforceMaxRedisTTL(
-      deviateRandomlyByPercentage(
-        expireTimeSeconds,
-        expireDeviatePercent ?? this.defaultExpirationDeviatePercent,
-      ),
+    const expirationTime = this.getHashExpirationTime(
+      expireTimeSeconds,
+      expireDeviatePercent ?? this.defaultExpirationDeviatePercent,
     );
 
     try {
-      await this.client.hSet(key, cacheDir.field, value);
+      this.failFastWhenOffline();
+      // One MULTI/EXEC: a single round trip, and the value is never stored
+      // without its TTL.
       // NX - Set expiry only when the key has no expiry
       // See https://redis.io/commands/expire/
-      await this.client.expire(key, expirationTime, 'NX');
+      await this.client
+        .multi()
+        .hSet(key, cacheDir.field, value)
+        .expire(key, expirationTime, 'NX')
+        .exec();
     } catch (error) {
       this.loggingService.error({
         type: LogType.CacheError,
@@ -82,6 +89,49 @@ export class RedisCacheService
         event: `Error setting/expiring ${key}:${cacheDir.field}`,
       });
       await this.client.unlink(key);
+      // EXEC wraps a failed command in MultiErrorReply; rethrow the Redis
+      // error itself, as the separate commands did.
+      throw error instanceof MultiErrorReply
+        ? (error.errors().next().value ?? error)
+        : error;
+    }
+  }
+
+  async hSetIfFresh(
+    cacheDir: CacheDir,
+    value: string,
+    expireTimeSeconds: number,
+    requestStartTimeMs: number,
+  ): Promise<boolean> {
+    if (expireTimeSeconds <= 0) {
+      return false;
+    }
+
+    const key = this._prefixKey(cacheDir.key);
+    const invalidationKey = this._prefixKey(
+      RedisCacheService.invalidationTimeMsCacheDir(cacheDir.key).key,
+    );
+    const expirationTime = this.getHashExpirationTime(
+      expireTimeSeconds,
+      this.defaultExpirationDeviatePercent,
+    );
+    try {
+      const result = await this.client.eval(SET_CACHE_IF_FRESH_SCRIPT, {
+        keys: [key, invalidationKey],
+        arguments: [
+          cacheDir.field,
+          value,
+          expirationTime.toString(),
+          requestStartTimeMs.toString(),
+        ],
+      });
+      return result === 1;
+    } catch (error) {
+      this.loggingService.error({
+        type: LogType.CacheError,
+        source: 'RedisCacheService',
+        event: `Error conditionally setting/expiring ${key}:${cacheDir.field}`,
+      });
       throw error;
     }
   }
@@ -93,16 +143,34 @@ export class RedisCacheService
 
   async deleteByKey(key: string): Promise<number> {
     const keyWithPrefix = this._prefixKey(key);
-    // see https://redis.io/commands/unlink/
-    const result = await this.client.unlink(keyWithPrefix);
-
-    await this.hSet(
-      RedisCacheService.invalidationTimeMsCacheDir(key),
-      Date.now().toString(),
-      this.defaultExpirationTimeInSeconds,
-      0,
+    const invalidationKey = this._prefixKey(
+      RedisCacheService.invalidationTimeMsCacheDir(key).key,
     );
-    return result;
+    // One pipelined round trip. A pipeline rather than MULTI, so the UNLINK
+    // still runs if Redis refuses the marker write (e.g. maxmemory reached).
+    // see https://redis.io/commands/unlink/
+    const pipeline = this.client.multi().unlink(keyWithPrefix);
+    if (this.defaultExpirationTimeInSeconds > 0) {
+      const ttl = this.enforceMaxRedisTTL(this.defaultExpirationTimeInSeconds);
+      pipeline.eval(SET_INVALIDATION_TIME_SCRIPT, {
+        keys: [invalidationKey],
+        arguments: [Date.now().toString(), ttl.toString()],
+      });
+    }
+
+    try {
+      this.failFastWhenOffline();
+      const [unlinkedCount] = await pipeline.execAsPipeline();
+      return Number(unlinkedCount);
+    } catch (error) {
+      this.loggingService.error({
+        type: LogType.CacheError,
+        source: 'RedisCacheService',
+        event: `Error deleting ${keyWithPrefix} or setting/expiring ${invalidationKey}`,
+      });
+      // A failed pipeline can complete after another invalidation has set its marker.
+      throw error;
+    }
   }
 
   async getInvalidationTimeMs(key: string): Promise<number | null> {
@@ -159,6 +227,17 @@ export class RedisCacheService
     await this.client.set(this._prefixKey(key), value, {
       EX: expirationTime,
     });
+  }
+
+  /**
+   * node-redis rejects single commands with {@link ClientOfflineError} while
+   * reconnecting when `disableOfflineQueue` is set, but queues MULTI and
+   * pipelines regardless. Applies the same fail-fast to those batches.
+   */
+  private failFastWhenOffline(): void {
+    if (this.client.options.disableOfflineQueue && !this.client.isReady) {
+      throw new ClientOfflineError();
+    }
   }
 
   /**
@@ -229,6 +308,12 @@ export class RedisCacheService
         event: 'Error forcing Redis connection close',
       });
     }
+  }
+
+  private getHashExpirationTime(ttl: number, deviationPercent: number): number {
+    return this.enforceMaxRedisTTL(
+      deviateRandomlyByPercentage(ttl, deviationPercent),
+    );
   }
 
   /**

@@ -117,9 +117,20 @@ function mockGraphQlErrors(...messages: Array<string>): void {
 
 describe('PolicyIndexerApi', () => {
   let target: PolicyIndexerApi;
+  let fakeConfigurationService: FakeConfigurationService;
+
+  function createTarget(): PolicyIndexerApi {
+    return new PolicyIndexerApi(
+      fakeConfigurationService,
+      mockNetworkService,
+      mockCacheService,
+      mockLoggingService,
+      new HttpErrorFactory(),
+    );
+  }
 
   beforeEach(() => {
-    const fakeConfigurationService = new FakeConfigurationService();
+    fakeConfigurationService = new FakeConfigurationService();
     fakeConfigurationService.set('policies.indexer.baseUri', baseUri);
     fakeConfigurationService.set(
       'expirationTimeInSeconds.policyIndexer',
@@ -130,13 +141,7 @@ describe('PolicyIndexerApi', () => {
     mockCacheService.getInvalidationTimeMs.mockResolvedValue(null);
     mockIndexerState();
 
-    target = new PolicyIndexerApi(
-      fakeConfigurationService,
-      mockNetworkService,
-      mockCacheService,
-      mockLoggingService,
-      new HttpErrorFactory(),
-    );
+    target = createTarget();
   });
 
   /** A read of one Sepolia Safe, for the cases that do not care which. */
@@ -153,6 +158,23 @@ describe('PolicyIndexerApi', () => {
         expect.objectContaining({
           url: `${baseUri}/v1/graphql`,
           networkRequest: { circuitBreaker: { key: 'policy-indexer' } },
+        }),
+      );
+    });
+
+    it('should send the API key as a Bearer token when one is configured', async () => {
+      const apiKey = faker.string.alphanumeric(32);
+      fakeConfigurationService.set('policies.indexer.apiKey', apiKey);
+      target = createTarget();
+
+      await readOneSafe();
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkRequest: {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            circuitBreaker: { key: 'policy-indexer' },
+          },
         }),
       );
     });
@@ -465,6 +487,26 @@ describe('PolicyIndexerApi', () => {
 
       await target.getState({ safes: [safe], guardPolicyKinds });
 
+      expect(mockCacheService.hSet).not.toHaveBeenCalled();
+    });
+
+    it('should skip caching a shared response whose upstream fetch predates invalidation', async () => {
+      const safe = safeRef(SEPOLIA);
+      const rows = rawPolicyIndexerResponse({ _meta: [meta(SEPOLIA)] });
+      const invalidatedAtMs = Date.now() - 1_000;
+      mockCacheService.getInvalidationTimeMs.mockResolvedValue(invalidatedAtMs);
+      mockNetworkService.post.mockResolvedValue({
+        status: 200,
+        data: rawify({ data: rows }),
+        requestStartedAtMs: invalidatedAtMs - 1,
+      });
+
+      await expect(
+        target.getState({ safes: [safe], guardPolicyKinds }),
+      ).resolves.toStrictEqual(rows);
+      expect(mockCacheService.getInvalidationTimeMs).toHaveBeenCalledWith(
+        cacheKey(safe),
+      );
       expect(mockCacheService.hSet).not.toHaveBeenCalled();
     });
 

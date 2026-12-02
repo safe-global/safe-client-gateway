@@ -20,6 +20,7 @@ import { NetworkResponseError } from '#/datasources/network/entities/network.err
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
+import { getMalformedSignature } from '#/domain/common/utils/__tests__/signatures.builder';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import {
   type ILoggingService,
@@ -39,6 +40,8 @@ import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.build
 import { safeAppBuilder } from '#/modules/safe-apps/domain/entities/__tests__/safe-app.builder';
 import type { SafeApp } from '#/modules/safe-apps/routes/entities/safe-app.entity';
 import { parseOrigin } from '#/modules/safe-queue/helpers/origin.helper';
+import { declaredAttributionBuilder } from '#/modules/transactions/domain/entities/__tests__/declared-attribution.builder';
+import { DECLARED_APP_URL_MAX_LENGTH } from '#/modules/transactions/domain/entities/declared-attribution.entity';
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -1153,6 +1156,67 @@ describe('Messages controller', () => {
         });
     });
 
+    it('should forward the declared attribution, truncating it instead of rejecting the message', async () => {
+      const chain = chainBuilder().build();
+      const privateKey = generatePrivateKey();
+      const signer = privateKeyToAccount(privateKey);
+      const safe = safeBuilder().with('owners', [signer.address]).build();
+      const message = await messageBuilder()
+        .with('safe', safe.address)
+        .buildWithConfirmations({
+          chainId: chain.chainId,
+          safe,
+          signers: [signer],
+        });
+      networkService.post.mockImplementation(({ url }) =>
+        url === `${queueBaseUri}/api/v1/safes/${safe.address}/messages`
+          ? Promise.resolve({
+              data: rawify(messageToJson(message)),
+              status: 200,
+            })
+          : Promise.reject(`No matching rule for url: ${url}`),
+      );
+      networkService.get.mockImplementation(({ url }) => {
+        switch (url) {
+          case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+            return Promise.resolve({ data: rawify(chain), status: 200 });
+          case `${chain.transactionService}/api/v1/safes/${safe.address}/`:
+            return Promise.resolve({ data: rawify(safe), status: 200 });
+          default:
+            return Promise.reject(new Error(`Could not match ${url}`));
+        }
+      });
+      const appUrl = faker.string.alpha({
+        length: DECLARED_APP_URL_MAX_LENGTH + 1,
+      });
+      const declared = declaredAttributionBuilder()
+        .with('channel', faker.string.alpha({ length: { min: 1, max: 20 } }))
+        .with('appUrl', appUrl)
+        .build();
+      const createMessageDto = createMessageDtoBuilder()
+        .with('message', message.message)
+        .with('signature', message.confirmations[0].signature)
+        .with('declared', declared)
+        .build();
+
+      await request(app.getHttpServer())
+        .post(`/v1/chains/${chain.chainId}/safes/${safe.address}/messages`)
+        .send(createMessageDto)
+        .expect(202);
+
+      expect(networkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: `${queueBaseUri}/api/v1/safes/${safe.address}/messages`,
+          data: expect.objectContaining({
+            declared: {
+              ...declared,
+              appUrl: appUrl.slice(0, DECLARED_APP_URL_MAX_LENGTH),
+            },
+          }),
+        }),
+      );
+    });
+
     it('should not log the message or its signature when proposing', async () => {
       const chain = chainBuilder().build();
       const privateKey = generatePrivateKey();
@@ -1365,6 +1429,53 @@ describe('Messages controller', () => {
           expect(loggingService.error).not.toHaveBeenCalled();
         },
       );
+
+      it('should return 422 for a malformed signature', async () => {
+        const chain = chainBuilder().build();
+        const privateKey = generatePrivateKey();
+        const signer = privateKeyToAccount(privateKey);
+        const safe = safeBuilder().with('owners', [signer.address]).build();
+        const message = await messageBuilder()
+          .with('safe', safe.address)
+          .buildWithConfirmations({
+            chainId: chain.chainId,
+            safe,
+            signers: [signer],
+          });
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safe.address}/`:
+              return Promise.resolve({
+                data: rawify(safe),
+                status: 200,
+              });
+            default:
+              return Promise.reject(new Error(`Could not match ${url}`));
+          }
+        });
+
+        await request(app.getHttpServer())
+          .post(`/v1/chains/${chain.chainId}/safes/${safe.address}/messages`)
+          .send(
+            createMessageDtoBuilder()
+              .with('message', message.message)
+              .with(
+                'signature',
+                getMalformedSignature('Insufficient length for dynamic part'),
+              )
+              .build(),
+          )
+          .expect(422)
+          .expect({
+            message: 'Invalid signature',
+            statusCode: 422,
+          });
+
+        expect(networkService.post).not.toHaveBeenCalled();
+        expect(loggingService.error).not.toHaveBeenCalled();
+      });
 
       it('should disable eth_sign', async () => {
         const defaultConfiguration = configuration();
@@ -1858,6 +1969,60 @@ describe('Messages controller', () => {
           expect(loggingService.error).not.toHaveBeenCalled();
         },
       );
+
+      it('should return 422 for a malformed signature', async () => {
+        const chain = chainBuilder().build();
+        const privateKey = generatePrivateKey();
+        const signer = privateKeyToAccount(privateKey);
+        const safe = safeBuilder().with('owners', [signer.address]).build();
+        const message = await messageBuilder()
+          .with('safe', safe.address)
+          .with('created', faker.date.recent())
+          .buildWithConfirmations({
+            chainId: chain.chainId,
+            safe,
+            signers: [signer],
+          });
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safe.address}/`:
+              return Promise.resolve({
+                data: rawify(safe),
+                status: 200,
+              });
+            case `${queueBaseUri}/api/v1/messages/${message.messageHash}`:
+              return Promise.resolve({
+                data: rawify(toQueueMessageJson(message, chain.chainId)),
+                status: 200,
+              });
+            default:
+              return Promise.reject(new Error(`Could not match ${url}`));
+          }
+        });
+
+        await request(app.getHttpServer())
+          .post(
+            `/v1/chains/${chain.chainId}/messages/${message.messageHash}/signatures`,
+          )
+          .send(
+            updateMessageSignatureDtoBuilder()
+              .with(
+                'signature',
+                getMalformedSignature('Insufficient length for dynamic part'),
+              )
+              .build(),
+          )
+          .expect(422)
+          .expect({
+            message: 'Invalid signature',
+            statusCode: 422,
+          });
+
+        expect(networkService.post).not.toHaveBeenCalled();
+        expect(loggingService.error).not.toHaveBeenCalled();
+      });
 
       it('should disable eth_sign', async () => {
         const defaultConfiguration = configuration();

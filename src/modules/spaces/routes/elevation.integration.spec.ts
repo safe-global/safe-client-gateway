@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:net';
 import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
+import type postgres from 'postgres';
 import request from 'supertest';
 import { getAddress } from 'viem';
+import { TestDbFactory } from '#/__tests__/db.factory';
 import {
   initTestApplication,
   TestAppProvider,
@@ -109,31 +112,6 @@ const GATED_ROUTES: Array<Route> = [
     method: 'delete',
     path: (id) =>
       `/v1/spaces/${id}/address-book/${getAddress(faker.finance.ethereumAddress())}`,
-  },
-  // Tags are shared by the whole Workspace, so any member's tag edit is gated
-  // even though members (not only admins) may make it.
-  {
-    name: 'POST /v1/spaces/:spaceId/address-book/tags',
-    method: 'post',
-    path: (id) => `/v1/spaces/${id}/address-book/tags`,
-    body: { name: faker.word.noun() },
-  },
-  {
-    name: 'PUT /v1/spaces/:spaceId/address-book/tags',
-    method: 'put',
-    path: (id) => `/v1/spaces/${id}/address-book/tags`,
-    body: { items: [] },
-  },
-  {
-    name: 'PATCH /v1/spaces/:spaceId/address-book/tags/:tagId',
-    method: 'patch',
-    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
-    body: { name: faker.word.noun() },
-  },
-  {
-    name: 'DELETE /v1/spaces/:spaceId/address-book/tags/:tagId',
-    method: 'delete',
-    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
   },
   {
     name: 'PUT /v1/spaces/:spaceId/address-book/requests/:requestId/approve',
@@ -294,6 +272,13 @@ const UNGATED_ROUTES: Array<Route> = [
       `/v1/spaces/${id}/chains/11155111/safes/${getAddress(faker.finance.ethereumAddress())}/policies/requests`,
     body: {},
   },
+  // Deleting one only removes the stored proposal; nothing changes on-chain.
+  {
+    name: 'DELETE /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root',
+    method: 'delete',
+    path: (id) =>
+      `/v1/spaces/${id}/chains/11155111/safes/${getAddress(faker.finance.ethereumAddress())}/policies/requests/${faker.string.hexadecimal({ length: 64, casing: 'lower' })}`,
+  },
   {
     name: 'POST /v1/spaces/:spaceId/address-book/requests (propose contact)',
     method: 'post',
@@ -304,6 +289,30 @@ const UNGATED_ROUTES: Array<Route> = [
     name: 'PUT /v1/spaces/:spaceId/address-book/requests/:requestId/reject',
     method: 'put',
     path: (id) => `/v1/spaces/${id}/address-book/requests/1/reject`,
+  },
+  // Tags only label existing contacts and change no address, so no step-up.
+  {
+    name: 'POST /v1/spaces/:spaceId/address-book/tags',
+    method: 'post',
+    path: (id) => `/v1/spaces/${id}/address-book/tags`,
+    body: { name: faker.word.noun() },
+  },
+  {
+    name: 'PUT /v1/spaces/:spaceId/address-book/tags',
+    method: 'put',
+    path: (id) => `/v1/spaces/${id}/address-book/tags`,
+    body: { items: [] },
+  },
+  {
+    name: 'PATCH /v1/spaces/:spaceId/address-book/tags/:tagId',
+    method: 'patch',
+    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
+    body: { name: faker.word.noun() },
+  },
+  {
+    name: 'DELETE /v1/spaces/:spaceId/address-book/tags/:tagId',
+    method: 'delete',
+    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
   },
 ];
 
@@ -316,11 +325,26 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
 
   const defaultConfiguration = configuration();
 
+  const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
+  const testDbFactory = new TestDbFactory();
+  let testDatabase: postgres.Sql;
+
   beforeAll(async () => {
     vi.resetAllMocks();
+    testDatabase = await testDbFactory.createTestDatabase(testDatabaseName);
 
     const testConfiguration = (): typeof defaultConfiguration => ({
       ...defaultConfiguration,
+      db: {
+        ...defaultConfiguration.db,
+        connection: {
+          ...defaultConfiguration.db.connection,
+          postgres: {
+            ...defaultConfiguration.db.connection.postgres,
+            database: testDatabaseName,
+          },
+        },
+      },
       auth: {
         ...defaultConfiguration.auth,
         elevationWindowSeconds: ELEVATION_WINDOW_SECONDS,
@@ -377,7 +401,13 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    try {
+      await app?.close();
+    } finally {
+      if (testDatabase) {
+        await testDbFactory.destroyTestDatabase(testDatabase);
+      }
+    }
   });
 
   const nowSeconds = (): number => Math.floor(Date.now() / 1_000);

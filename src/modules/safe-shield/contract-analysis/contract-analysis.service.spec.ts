@@ -8,7 +8,10 @@ import type { IConfigurationService } from '#/config/configuration.service.inter
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import { LogType } from '#/domain/common/entities/log-type.entity';
-import { getExtensibleFallbackHandlerDeployments } from '#/domain/common/utils/deployments';
+import {
+  getExtensibleFallbackHandlerDeployments,
+  getTokenCallbackHandlerDeployments,
+} from '#/domain/common/utils/deployments';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import type { IDataDecoderApi } from '#/domain/interfaces/data-decoder-api.interface';
 import type { ITransactionApi } from '#/domain/interfaces/transaction-api.interface';
@@ -117,6 +120,7 @@ describe('ContractAnalysisService', () => {
       // Verify that no caching occurs
       const cacheDir = CacheRouter.getContractAnalysisCacheDir({
         chainId,
+        safeAddress,
         contracts: [],
       });
       const cacheContent = await fakeCacheService.hGet(cacheDir);
@@ -146,6 +150,7 @@ describe('ContractAnalysisService', () => {
       };
       const cacheDir = CacheRouter.getContractAnalysisCacheDir({
         chainId,
+        safeAddress,
         contracts,
       });
 
@@ -185,6 +190,7 @@ describe('ContractAnalysisService', () => {
 
       const cacheDir = CacheRouter.getContractAnalysisCacheDir({
         chainId,
+        safeAddress,
         contracts,
       });
 
@@ -240,6 +246,7 @@ describe('ContractAnalysisService', () => {
 
       const cacheDir = CacheRouter.getContractAnalysisCacheDir({
         chainId,
+        safeAddress,
         contracts,
       });
 
@@ -349,6 +356,58 @@ describe('ContractAnalysisService', () => {
         field: cacheDir.field,
       });
     });
+
+    it.each([
+      { first: 'the Safe that used the contract' },
+      { first: 'the Safe that never used the contract' },
+    ])(
+      'should analyze interactions per Safe when $first asks first',
+      async ({ first }) => {
+        const knownSafe = getAddress(faker.finance.ethereumAddress());
+        const unknownSafe = getAddress(faker.finance.ethereumAddress());
+        const contractAddress = getAddress(faker.finance.ethereumAddress());
+        mockExtractContracts.mockImplementation(() => [
+          { address: contractAddress, isDelegateCall: false },
+        ]);
+        mockDataDecoderApi.getContracts.mockResolvedValue(
+          rawify(
+            pageBuilder()
+              .with('results', [contractBuilder().build()])
+              .with('count', 1)
+              .build(),
+          ),
+        );
+        mockTransactionApi.getMultisigTransactions.mockImplementation((args) =>
+          Promise.resolve(
+            rawify(
+              pageBuilder()
+                .with('results', [])
+                .with('count', args.safeAddress === knownSafe ? 1 : 0)
+                .build(),
+            ),
+          ),
+        );
+        const safes =
+          first === 'the Safe that used the contract'
+            ? [knownSafe, unknownSafe]
+            : [unknownSafe, knownSafe];
+
+        const results = new Map<string, ContractAnalysisResponse>();
+        for (const safe of safes) {
+          results.set(
+            safe,
+            await service.analyze({ chainId, safeAddress: safe, transactions }),
+          );
+        }
+
+        expect(
+          results.get(knownSafe)?.[contractAddress].CONTRACT_INTERACTION,
+        ).toEqual([expect.objectContaining({ type: 'KNOWN_CONTRACT' })]);
+        expect(
+          results.get(unknownSafe)?.[contractAddress].CONTRACT_INTERACTION,
+        ).toBeUndefined();
+      },
+    );
 
     it('should throw error if any of the downstream contract analysis fails', async () => {
       const contracts: Array<ExtractedContract> = [
@@ -1315,6 +1374,60 @@ describe('ContractAnalysisService', () => {
             address: contractAddress,
             isDelegateCall: false,
             fallbackHandler: extensibleHandler,
+          },
+        });
+
+        expect(result).toEqual({
+          logoUrl,
+          name,
+          CONTRACT_VERIFICATION: [
+            {
+              severity: SEVERITY_MAPPING.VERIFIED,
+              type: 'VERIFIED',
+              title: TITLE_MAPPING.VERIFIED,
+              description: DESCRIPTION_MAPPING.VERIFIED({ name }),
+            },
+          ],
+        });
+
+        expect(mockDataDecoderApi.getContracts).toHaveBeenCalledTimes(1);
+      });
+
+      it('should return VERIFIED when the handler is the TokenCallbackHandler that a recipient allowlist sets', async () => {
+        const mainnetChainId = '1';
+        const tokenCallbackHandler = faker.helpers.arrayElement(
+          getTokenCallbackHandlerDeployments({
+            chainId: mainnetChainId,
+            version: '1.5.0',
+          }),
+        );
+
+        const mockContractPage = pageBuilder()
+          .with('count', 1)
+          .with('results', [
+            contractBuilder()
+              .with('address', contractAddress)
+              .with('abi', {
+                abiJson: [{ type: 'function', name: 'test' }],
+                abiHash: faker.string.hexadecimal() as Hex,
+                modified: faker.date.recent(),
+              })
+              .with('displayName', name)
+              .with('logoUrl', logoUrl)
+              .build(),
+          ])
+          .build();
+
+        mockDataDecoderApi.getContracts.mockResolvedValue(
+          rawify(mockContractPage),
+        );
+
+        const result = await service.verifyContract({
+          chainId: mainnetChainId,
+          contract: {
+            address: contractAddress,
+            isDelegateCall: false,
+            fallbackHandler: tokenCallbackHandler,
           },
         });
 

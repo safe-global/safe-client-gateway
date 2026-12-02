@@ -660,9 +660,6 @@ export default () => ({
     },
   },
   locking: {
-    baseUri:
-      process.env.LOCKING_PROVIDER_API_BASE_URI ||
-      'https://safe-locking.safe.global',
     eligibility: {
       fingerprintEncryptionKey: process.env.FINGERPRINT_ENCRYPTION_KEY,
       nonEligibleCountryCodes:
@@ -677,9 +674,9 @@ export default () => ({
     prettyColorize: process.env.LOG_PRETTY_COLORIZE?.toLowerCase() === 'true',
   },
   owners: {
-    // There is no hook to invalidate the owners, so defaulting 0 disables the cache
+    // SAFE_CONFIG_UPDATED and SAFE_CREATED events clear it; the TTL bounds what they miss, such as a reorg
     ownersTtlSeconds: Number.parseInt(
-      process.env.OWNERS_TTL_SECONDS ?? `${0}`,
+      process.env.OWNERS_TTL_SECONDS ?? `${60}`,
       10,
     ),
   },
@@ -892,6 +889,7 @@ export default () => ({
     ),
     indexer: {
       baseUri: process.env.POLICY_INDEXER_BASE_URI || 'POLICY_INDEXER_BASE_URI',
+      apiKey: process.env.POLICY_INDEXER_API_KEY,
     },
     batchSize: Number.parseInt(process.env.POLICY_BATCH_SIZE ?? `${1}`, 10),
   },
@@ -1092,6 +1090,7 @@ export default () => ({
       59144: 'https://api.cow.fi/linea',
       9745: 'https://api.cow.fi/plasma',
       57073: 'https://api.cow.fi/ink',
+      4663: 'https://api.cow.fi/robinhood',
     },
     explorerBaseUri:
       process.env.SWAPS_EXPLORER_URI || 'https://explorer.cow.fi/',
