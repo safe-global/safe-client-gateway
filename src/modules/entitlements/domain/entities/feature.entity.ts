@@ -16,6 +16,7 @@ export const FEATURE_KEYS = [
   'sponsored_transactions',
   'policies',
   'safenet_checks',
+  'workspace_notes',
 ] as const;
 
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
