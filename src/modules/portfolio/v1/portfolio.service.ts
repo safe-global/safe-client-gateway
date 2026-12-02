@@ -46,9 +46,10 @@ export class PortfolioApiService {
   /**
    * Returns the portfolio of a Safe. The address must be a Safe on at least
    * one requested chain, checked before Zerion is called, so the paid
-   * portfolio cannot be read for an arbitrary address. Both checks read only
-   * the first {@link MAX_SAFE_LOOKUP_CHAINS} chains, so a long list costs no
-   * more upstream lookups than a short one.
+   * portfolio cannot be read for an arbitrary address. The Safe check reads
+   * only the first {@link MAX_SAFE_LOOKUP_CHAINS} chains and the testnet check
+   * reads one cached chain list, so a long list costs no more upstream lookups
+   * than a short one.
    *
    * @param args - The Safe, its chains and the portfolio filters
    * @returns The portfolio of the Safe on the requested chains
@@ -62,12 +63,11 @@ export class PortfolioApiService {
     excludeDust?: boolean;
     sync?: boolean;
   }): Promise<Portfolio> {
-    const checkedChainIds = args.chainIds.slice(0, MAX_SAFE_LOOKUP_CHAINS);
     await this._assertSafeOnAnyChain({
       address: args.address,
-      chainIds: checkedChainIds,
+      chainIds: args.chainIds.slice(0, MAX_SAFE_LOOKUP_CHAINS),
     });
-    const isTestnet = await this._areTestnetChains(checkedChainIds);
+    const isTestnet = await this._areTestnetChains(args.chainIds);
     const domainPortfolio = await this.domainPortfolioService.getPortfolio({
       ...args,
       isTestnet,
@@ -144,21 +144,22 @@ export class PortfolioApiService {
   }
 
   /**
-   * Determines if the provided chainIds are testnet chains.
-   * Returns true if ALL of them are testnets, false if any is not.
+   * Whether every known chain in the list is a testnet. Reads the cached list
+   * of all chains once, so the cost does not grow with the list; unknown
+   * chain IDs are ignored, and a list with none known counts as mainnet.
+   *
+   * @param chainIds - The requested chains, all of them
+   * @returns True if all known chains are testnets, false otherwise
    */
   private async _areTestnetChains(chainIds: Array<string>): Promise<boolean> {
-    const chains = await Promise.all(
-      chainIds.map((chainId) =>
-        this.chainsRepository.getChain(chainId).catch(() => null),
-      ),
+    const chains = await this.chainsRepository.getAllChains().catch(() => []);
+    const isTestnetById = new Map(
+      chains.map((chain) => [chain.chainId, chain.isTestnet]),
     );
-
-    const validChains = chains.filter((chain) => chain !== null);
-    if (validChains.length === 0) {
+    const known = chainIds.filter((chainId) => isTestnetById.has(chainId));
+    if (known.length === 0) {
       return false;
     }
-
-    return validChains.every((chain) => chain.isTestnet);
+    return known.every((chainId) => isTestnetById.get(chainId));
   }
 }

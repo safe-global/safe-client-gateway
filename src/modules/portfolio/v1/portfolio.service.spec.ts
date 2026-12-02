@@ -83,9 +83,7 @@ describe('PortfolioApiService', () => {
   describe('getPortfolio', () => {
     beforeEach(() => {
       mockSafeRepository.isSafe.mockResolvedValue(true);
-      mockChainsRepository.getChain.mockResolvedValue(
-        chainBuilder().with('isTestnet', false).build(),
-      );
+      mockChainsRepository.getAllChains.mockResolvedValue([]);
     });
 
     it('should call domain service and map result', async () => {
@@ -154,8 +152,14 @@ describe('PortfolioApiService', () => {
       const trusted = true;
       const excludeDust = true;
 
-      const mainnetChain = chainBuilder().with('isTestnet', false).build();
-      mockChainsRepository.getChain.mockResolvedValue(mainnetChain);
+      mockChainsRepository.getAllChains.mockResolvedValue(
+        chainIds.map((chainId) =>
+          chainBuilder()
+            .with('chainId', chainId)
+            .with('isTestnet', false)
+            .build(),
+        ),
+      );
 
       const domainPortfolio = portfolioBuilder().build();
       mockDomainService.getPortfolio.mockResolvedValue(domainPortfolio);
@@ -183,8 +187,12 @@ describe('PortfolioApiService', () => {
       const fiatCode = 'USD';
       const chainIds = ['11155111']; // Sepolia
 
-      const testnetChain = chainBuilder().with('isTestnet', true).build();
-      mockChainsRepository.getChain.mockResolvedValue(testnetChain);
+      mockChainsRepository.getAllChains.mockResolvedValue([
+        chainBuilder()
+          .with('chainId', chainIds[0])
+          .with('isTestnet', true)
+          .build(),
+      ]);
 
       const domainPortfolio = portfolioBuilder().build();
       mockDomainService.getPortfolio.mockResolvedValue(domainPortfolio);
@@ -210,11 +218,13 @@ describe('PortfolioApiService', () => {
       const fiatCode = 'USD';
       const chainIds = ['1', '11155111']; // Mainnet and Sepolia
 
-      const mainnetChain = chainBuilder().with('isTestnet', false).build();
-      const testnetChain = chainBuilder().with('isTestnet', true).build();
-      mockChainsRepository.getChain
-        .mockResolvedValueOnce(mainnetChain)
-        .mockResolvedValueOnce(testnetChain);
+      mockChainsRepository.getAllChains.mockResolvedValue([
+        chainBuilder().with('chainId', '1').with('isTestnet', false).build(),
+        chainBuilder()
+          .with('chainId', '11155111')
+          .with('isTestnet', true)
+          .build(),
+      ]);
 
       const domainPortfolio = portfolioBuilder().build();
       mockDomainService.getPortfolio.mockResolvedValue(domainPortfolio);
@@ -333,11 +343,19 @@ describe('PortfolioApiService', () => {
       });
     });
 
-    it('should look up the chain configs of the first chains only, however many are sent', async () => {
+    it('should decide testnet from every chain with one chain list read, however many are sent', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const chainIds = faker.helpers.uniqueArray(
         () => faker.string.numeric(6),
-        MAX_SAFE_LOOKUP_CHAINS + 3,
+        MAX_SAFE_LOOKUP_CHAINS + 1,
+      );
+      mockChainsRepository.getAllChains.mockResolvedValue(
+        chainIds.map((chainId, i) =>
+          chainBuilder()
+            .with('chainId', chainId)
+            .with('isTestnet', i < MAX_SAFE_LOOKUP_CHAINS)
+            .build(),
+        ),
       );
       mockDomainService.getPortfolio.mockResolvedValue(
         portfolioBuilder().build(),
@@ -345,14 +363,10 @@ describe('PortfolioApiService', () => {
 
       await service.getPortfolio({ address, fiatCode: 'USD', chainIds });
 
-      expect(mockChainsRepository.getChain).toHaveBeenCalledTimes(
-        MAX_SAFE_LOOKUP_CHAINS,
-      );
-      chainIds.slice(MAX_SAFE_LOOKUP_CHAINS).forEach((chainId) => {
-        expect(mockChainsRepository.getChain).not.toHaveBeenCalledWith(chainId);
-      });
+      expect(mockChainsRepository.getAllChains).toHaveBeenCalledTimes(1);
+      expect(mockChainsRepository.getChain).not.toHaveBeenCalled();
       expect(mockDomainService.getPortfolio).toHaveBeenCalledWith(
-        expect.objectContaining({ chainIds }),
+        expect.objectContaining({ chainIds, isTestnet: false }),
       );
     });
 

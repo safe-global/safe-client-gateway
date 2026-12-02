@@ -17,6 +17,7 @@ import {
   type INetworkService,
   NetworkService,
 } from '#/datasources/network/network.service.interface';
+import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -85,6 +86,16 @@ describe('Portfolio Controller', () => {
           return Promise.resolve({ data: rawify(otherChain), status: 200 });
         }
         switch (url) {
+          case `${safeConfigUrl}/api/v1/chains`:
+            return Promise.resolve({
+              data: rawify(
+                pageBuilder()
+                  .with('results', [args.chain, ...(args.otherChains ?? [])])
+                  .with('next', null)
+                  .build(),
+              ),
+              status: 200,
+            });
           case `${safeConfigUrl}/api/v1/chains/${args.chain.chainId}`:
             return Promise.resolve({ data: rawify(args.chain), status: 200 });
           case `${args.chain.transactionService}/api/v1/safes/${args.address}/`:
