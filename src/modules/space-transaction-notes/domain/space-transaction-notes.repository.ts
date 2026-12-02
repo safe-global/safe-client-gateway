@@ -2,28 +2,23 @@
 import type { UUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { type FindOptionsWhere, IsNull } from 'typeorm';
-import type { Address, Hex } from 'viem';
+import type { Hex } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { SpaceTransactionNote as DbSpaceTransactionNote } from '#/modules/space-transaction-notes/datasources/entities/space-transaction-note.entity.db';
 import {
+  DeletedSpaceTransactionNoteRowsSchema,
   type FoundSpaceTransactionNote,
   FoundSpaceTransactionNoteSchema,
   type SpaceTransactionNote,
   SpaceTransactionNoteSchema,
   type SpaceTransactionNoteTarget,
+  SpaceTransactionNoteTargetSchema,
 } from '#/modules/space-transaction-notes/domain/entities/space-transaction-note.entity';
 import type { ISpaceTransactionNotesRepository } from '#/modules/space-transaction-notes/domain/space-transaction-notes.repository.interface';
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
 import { HexSchema } from '#/validation/entities/schemas/hex.schema';
-
-/** The transaction fields of a note, as its audit events carry them. */
-const NoteTargetSchema = SpaceTransactionNoteSchema.pick({
-  chainId: true,
-  safeAddress: true,
-  safeTxHash: true,
-});
 
 @Injectable()
 export class SpaceTransactionNotesRepository
@@ -64,10 +59,8 @@ export class SpaceTransactionNotesRepository
       } = await manager.getRepository(DbSpaceTransactionNote).insert({
         spaceId: args.spaceId,
         chainId: target.chainId,
-        // Ciphertext when encryption is enabled; the column types name the
-        // decrypted value.
-        safeAddress: encrypted.safeAddress as Address,
-        safeTxHash: encrypted.safeTxHash as Hex,
+        safeAddress: encrypted.safeAddress,
+        safeTxHash: encrypted.safeTxHash,
         safeTxHashIndex: encrypted.safeTxHashIndex,
         note: encrypted.note,
         createdBy: args.createdBy,
@@ -88,7 +81,7 @@ export class SpaceTransactionNotesRepository
         spaceUuid: args.spaceUuid,
         actorUserId: args.createdBy,
         eventType: SpaceAuditEventType.TRANSACTION_NOTE_CREATED,
-        payload: NoteTargetSchema.parse(note),
+        payload: SpaceTransactionNoteTargetSchema.parse(note),
       });
       return note;
     });
@@ -155,25 +148,28 @@ export class SpaceTransactionNotesRepository
     id: SpaceTransactionNote['id'];
   }): Promise<void> {
     await this.db.transaction(async (manager) => {
-      const repository = manager.getRepository(DbSpaceTransactionNote);
-      const where = { spaceId: args.spaceId, id: args.id };
-      const row = await repository.findOne({
-        select: { chainId: true, safeAddress: true, safeTxHash: true },
-        where,
-      });
+      // TypeORM types `raw` as `any`; it is read as `unknown` and parsed.
+      const { raw }: { raw: unknown } = await manager
+        .createQueryBuilder()
+        .delete()
+        .from(DbSpaceTransactionNote)
+        .where({ spaceId: args.spaceId, id: args.id })
+        .returning(['chainId', 'safeAddress', 'safeTxHash'])
+        .execute();
+      // `id` is the primary key, so at most one row; none if nothing matched.
+      const [row] = DeletedSpaceTransactionNoteRowsSchema.parse(raw);
       if (!row) {
         return;
       }
-      await repository.delete(where);
 
       const [safeAddress, safeTxHash] = await Promise.all([
         this.spaceEncryptionService.decryptTransactionNoteSafeAddress(
           args.spaceId,
-          row.safeAddress,
+          row.safe_address,
         ),
         this.spaceEncryptionService.decryptTransactionNoteHash(
           args.spaceId,
-          row.safeTxHash,
+          row.safe_tx_hash,
         ),
       ]);
       await this.spaceAuditRepository.record(manager, {
@@ -181,8 +177,8 @@ export class SpaceTransactionNotesRepository
         spaceUuid: args.spaceUuid,
         actorUserId: args.actorUserId,
         eventType: SpaceAuditEventType.TRANSACTION_NOTE_DELETED,
-        payload: NoteTargetSchema.parse({
-          chainId: row.chainId,
+        payload: SpaceTransactionNoteTargetSchema.parse({
+          chainId: row.chain_id,
           safeAddress,
           safeTxHash,
         }),

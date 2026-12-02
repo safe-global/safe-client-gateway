@@ -42,6 +42,8 @@ The migrator that runs these files on startup — its retry behaviour, and the `
 
 **Canonical example:** `src/modules/users/datasources/entities/users.entity.db.ts`'s `class User implements DomainUser` pairs with `UserSchema = RowSchema.extend({ ... })` in `src/modules/users/domain/entities/user.entity.ts`, so the `id`/`createdAt`/`updatedAt` triple is defined once, in `RowSchema`, and inherited rather than repeated per entity. See `docs/agents/module-structure.md`'s File naming rule for the `.entity.db.ts` suffix convention itself.
 
+A column that holds KMS ciphertext is typed `string`, because that is what it holds, and omitted from the `implements` clause. Otherwise the repository has to cast the ciphertext to the decrypted type to write it. `src/modules/space-transaction-notes/datasources/entities/space-transaction-note.entity.db.ts` is the example: it `implements Omit<DomainSpaceTransactionNote, 'safeAddress' | 'safeTxHash'>`. The older encrypted entities, such as `space-safes.entity.db.ts`, type ciphertext as `Address` and their repositories cast it. Don't imitate them.
+
 An `@Index()` decorator on an entity column, such as the same file's `idx_user_status`, is metadata only: with `synchronize` always `false` (see Raw SQL migrations only, above), decorating a column does not create the index, so the migration that adds the column still needs its own `CREATE INDEX` to match (see Index in the same migration, above).
 
 ### No `SELECT *`

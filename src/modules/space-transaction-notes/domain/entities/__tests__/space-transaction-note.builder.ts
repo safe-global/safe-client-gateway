@@ -6,6 +6,7 @@ import type {
   SpaceTransactionNote,
   SpaceTransactionNoteTarget,
 } from '#/modules/space-transaction-notes/domain/entities/space-transaction-note.entity';
+import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
 /** A lowercase 32-byte safeTxHash, as the notes repository stores and returns it. */
 export function safeTxHashBuilder(): Hex {
@@ -21,7 +22,7 @@ export function spaceTransactionNoteTargetBuilder(): IBuilder<SpaceTransactionNo
 
 export function spaceTransactionNoteBuilder(): IBuilder<SpaceTransactionNote> {
   return new Builder<SpaceTransactionNote>()
-    .with('id', faker.string.uuid() as SpaceTransactionNote['id'])
+    .with('id', fakeUuid())
     .with('spaceId', faker.number.int({ min: 1, max: 1_000_000 }))
     .with('chainId', faker.string.numeric({ length: { min: 1, max: 6 } }))
     .with('safeAddress', getAddress(faker.finance.ethereumAddress()))

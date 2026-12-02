@@ -74,3 +74,24 @@ export type SpaceTransactionNoteTarget = {
   safeAddress: Address;
   safeTxHash: Hex;
 };
+
+/** The transaction fields of a note, as its audit events carry them. */
+export const SpaceTransactionNoteTargetSchema = SpaceTransactionNoteSchema.pick(
+  {
+    chainId: true,
+    safeAddress: true,
+    safeTxHash: true,
+  },
+);
+
+/**
+ * The rows a note delete's `RETURNING` hands back, untyped and under their
+ * column names. The address and hash are still encrypted.
+ */
+export const DeletedSpaceTransactionNoteRowsSchema = z.array(
+  z.object({
+    chain_id: z.string(),
+    safe_address: z.string(),
+    safe_tx_hash: z.string(),
+  }),
+);

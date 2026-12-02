@@ -414,6 +414,12 @@ describe('SpaceTransactionNotesRepository', () => {
     });
 
     await expect(dbRepository.count()).resolves.toBe(1);
+    expect(auditRepository.record).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        eventType: SpaceAuditEventType.TRANSACTION_NOTE_DELETED,
+      }),
+    );
   });
 
   it('create records a TRANSACTION_NOTE_CREATED audit event, without the note text', async () => {

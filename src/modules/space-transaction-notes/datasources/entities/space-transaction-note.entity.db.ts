@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { UUID } from 'node:crypto';
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
-import type { Address, Hex } from 'viem';
 import { databaseAddressTransformer } from '#/domain/common/transformers/database-address.transformer';
 import type { SpaceTransactionNote as DomainSpaceTransactionNote } from '#/modules/space-transaction-notes/domain/entities/space-transaction-note.entity';
 import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
@@ -24,7 +23,10 @@ import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
   { unique: true, where: 'safe_tx_hash_index IS NOT NULL' },
 )
 @Index('IDX_STN_space_id', ['spaceId'])
-export class SpaceTransactionNote implements DomainSpaceTransactionNote {
+export class SpaceTransactionNote
+  // `safeAddress` and `safeTxHash` hold ciphertext, not the decrypted types.
+  implements Omit<DomainSpaceTransactionNote, 'safeAddress' | 'safeTxHash'>
+{
   @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'PK_STN_id' })
   public readonly id!: UUID;
 
@@ -47,11 +49,11 @@ export class SpaceTransactionNote implements DomainSpaceTransactionNote {
     transformer: databaseAddressTransformer,
     update: false,
   })
-  public readonly safeAddress!: Address;
+  public readonly safeAddress!: string;
 
   /** KMS ciphertext when encryption is enabled, else the lowercase hash. */
   @Column({ name: 'safe_tx_hash', type: 'text', update: false })
-  public readonly safeTxHash!: Hex;
+  public readonly safeTxHash!: string;
 
   /** Blind index of the lowercase hash; NULL when encryption is disabled. */
   @Column({
