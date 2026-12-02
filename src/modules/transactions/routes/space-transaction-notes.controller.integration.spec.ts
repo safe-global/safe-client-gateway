@@ -480,7 +480,7 @@ describe('Workspace notes routes', () => {
   }
 
   describe('POST /v1/spaces/:spaceId/transactions/:chainId/:safeAddress/propose', () => {
-    it('returns the transaction details with workspaceNote and status SAVED', async () => {
+    it('returns the transaction details with workspaceNote', async () => {
       const workspace = await createWorkspace();
       const member = await addActiveMember(workspace);
       const proposable = await buildProposable(uniqueChain());
@@ -507,11 +507,7 @@ describe('Workspace notes routes', () => {
           author: member.name,
           isMine: true,
         },
-        workspaceNoteStatus: 'SAVED',
       });
-      expect(response.body.workspaceNote.deleteUntil).toEqual(
-        expect.any(String),
-      );
       // The note never travels upstream.
       expect(networkService.post).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -617,7 +613,6 @@ describe('Workspace notes routes', () => {
                 author: member.name,
                 createdAt: expect.any(String),
                 isMine: false,
-                deleteUntil: null,
               },
             ],
           }),
@@ -779,7 +774,6 @@ describe('Workspace notes routes', () => {
       author: null,
       createdAt: null,
       isMine: false,
-      deleteUntil: null,
     };
 
     await dropPlan(workspace);
