@@ -591,6 +591,7 @@ export default (): ReturnType<typeof configuration> => ({
       59144: faker.internet.url({ appendSlash: false }),
       9745: faker.internet.url({ appendSlash: false }),
       57073: faker.internet.url({ appendSlash: false }),
+      4663: faker.internet.url({ appendSlash: false }),
     },
     explorerBaseUri: faker.internet.url({ appendSlash: true }),
     restrictApps: false,
