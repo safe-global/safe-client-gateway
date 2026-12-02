@@ -1006,6 +1006,13 @@ export default () => ({
         10,
       ),
     },
+    transactionNotes: {
+      /** How long after writing it the author may delete a Workspace note. */
+      deleteWindowSeconds: Number.parseInt(
+        process.env.SPACES_TRANSACTION_NOTES_DELETE_WINDOW_SECONDS ?? `${600}`,
+        10,
+      ),
+    },
     maxSpaceCreationsPerUser: Number.parseInt(
       process.env.MAX_SPACE_CREATIONS_PER_USER ?? `${3}`,
       10,

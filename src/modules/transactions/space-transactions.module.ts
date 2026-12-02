@@ -2,10 +2,15 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '#/modules/auth/auth.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
+import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { EntitlementsModule } from '#/modules/entitlements/entitlements.module';
+import { SpaceTransactionNotesModule } from '#/modules/space-transaction-notes/space-transaction-notes.module';
 import { SpacesModule } from '#/modules/spaces/spaces.module';
+import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import { SpaceTransactionsController } from '#/modules/transactions/routes/space-transactions.controller';
 import { SpaceTransactionsService } from '#/modules/transactions/routes/space-transactions.service';
 import { TransactionsModule } from '#/modules/transactions/transactions.module';
+import { MemberEncryptionModule } from '#/modules/users/domain/members/member-encryption.module';
 import { UsersModule } from '#/modules/users/users.module';
 import { WalletsModule } from '#/modules/wallets/wallets.module';
 
@@ -20,17 +25,28 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
  * `ISpacesRepository`, `assertMember` `IMembersRepository`, and the "sign"
  * count the caller's wallets from `IWalletsRepository`. The search reads names
  * from `IAddressBookItemsRepository` and `IChainsRepository`.
+ *
+ * Workspace notes live here too, next to the queue that carries them: their
+ * storage comes from `SpaceTransactionNotesModule`, the plan check from
+ * `EntitlementsModule` and the author names from `MemberEncryptionModule`.
  */
 @Module({
   imports: [
     TransactionsModule,
     AuthModule,
     ChainsModule,
+    EntitlementsModule,
+    MemberEncryptionModule,
+    SpaceTransactionNotesModule,
     SpacesModule,
     UsersModule,
     WalletsModule,
   ],
   controllers: [SpaceTransactionsController],
-  providers: [SpaceTransactionsService],
+  providers: [
+    SafeDecoder,
+    SpaceTransactionNotesService,
+    SpaceTransactionsService,
+  ],
 })
 export class SpaceTransactionsModule {}
