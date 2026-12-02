@@ -2,7 +2,6 @@
 import { Injectable } from '@nestjs/common';
 import sanitizeHtml from 'sanitize-html';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
-import type { ProposeTransactionDto } from '#/modules/transactions/domain/entities/propose-transaction.dto.entity';
 
 @Injectable()
 export class MultisigTransactionNoteMapper {
@@ -13,12 +12,10 @@ export class MultisigTransactionNoteMapper {
    * Instead, if present, the note is encoded within the JSON `origin` string.
    * This helper parses that string and returns the note, or `null` if absent.
    *
-   * @param {MultisigTransaction | ProposeTransactionDto} transaction - The transaction object, either a `MultisigTransaction` or `ProposeTransactionDto`.
+   * @param {MultisigTransaction} transaction - The transaction to read the note of.
    * @returns {string | null} The extracted note string if available, otherwise `null`.
    */
-  mapTxNote(
-    transaction: MultisigTransaction | ProposeTransactionDto,
-  ): string | null {
+  mapTxNote(transaction: MultisigTransaction): string | null {
     if (transaction.origin) {
       try {
         const origin = JSON.parse(transaction.origin);

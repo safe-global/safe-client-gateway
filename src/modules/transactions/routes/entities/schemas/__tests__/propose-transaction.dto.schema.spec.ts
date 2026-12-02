@@ -8,7 +8,10 @@ import {
   proposeTransactionDtoBuilder,
 } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import type { NestedTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
-import { ProposeTransactionDtoSchema } from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
+import {
+  ProposeTransactionDtoSchema,
+  PUBLIC_NOTES_READ_ONLY_MESSAGE,
+} from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
 
 describe('ProposeTransactionDtoSchema', () => {
   it('should validate a valid ProposeTransactionDto', () => {
@@ -228,6 +231,51 @@ describe('ProposeTransactionDtoSchema', () => {
         }),
       ]);
     });
+
+    it('should reject an origin whose note has text', () => {
+      const proposeTransactionDto = proposeTransactionDtoBuilder()
+        .with(
+          'origin',
+          JSON.stringify({
+            name: faker.company.name(),
+            url: faker.internet.url({ appendSlash: false }),
+            note: faker.lorem.sentence(),
+          }),
+        )
+        .build();
+
+      const result = ProposeTransactionDtoSchema.safeParse(
+        proposeTransactionDto,
+      );
+
+      expect(!result.success && result.error.issues).toEqual([
+        expect.objectContaining({
+          code: 'custom',
+          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+          path: ['origin'],
+        }),
+      ]);
+    });
+
+    it.each([
+      ['a blank note', { note: ' ' }],
+      ['no note', {}],
+    ])('should accept an origin with %s', (_, fields) => {
+      const origin = JSON.stringify({
+        name: faker.company.name(),
+        url: faker.internet.url({ appendSlash: false }),
+        ...fields,
+      });
+      const proposeTransactionDto = proposeTransactionDtoBuilder()
+        .with('origin', origin)
+        .build();
+
+      const result = ProposeTransactionDtoSchema.safeParse(
+        proposeTransactionDto,
+      );
+
+      expect(result.success && result.data.origin).toBe(origin);
+    });
   });
 
   describe('nestedTransaction', () => {
@@ -323,9 +371,9 @@ describe('ProposeTransactionDtoSchema', () => {
       ]);
     });
 
-    it('should accept notes within the size bound', () => {
+    it('should accept blank notes within the size bound', () => {
       const nestedTransaction = nestedTransactionDtoBuilder()
-        .with('notes', 'a'.repeat(200))
+        .with('notes', ' '.repeat(200))
         .build();
       const proposeTransactionDto = proposeTransactionDtoBuilder()
         .with('nestedTransaction', nestedTransaction)
@@ -340,7 +388,7 @@ describe('ProposeTransactionDtoSchema', () => {
 
     it('should reject notes exceeding 200 chars', () => {
       const nestedTransaction = nestedTransactionDtoBuilder()
-        .with('notes', 'a'.repeat(201))
+        .with('notes', ' '.repeat(201))
         .build();
       const proposeTransactionDto = proposeTransactionDtoBuilder()
         .with('nestedTransaction', nestedTransaction)
@@ -354,6 +402,27 @@ describe('ProposeTransactionDtoSchema', () => {
         expect.objectContaining({
           code: 'too_big',
           maximum: 200,
+          path: ['nestedTransaction', 'notes'],
+        }),
+      ]);
+    });
+
+    it('should reject notes with text', () => {
+      const nestedTransaction = nestedTransactionDtoBuilder()
+        .with('notes', faker.lorem.words(3))
+        .build();
+      const proposeTransactionDto = proposeTransactionDtoBuilder()
+        .with('nestedTransaction', nestedTransaction)
+        .build();
+
+      const result = ProposeTransactionDtoSchema.safeParse(
+        proposeTransactionDto,
+      );
+
+      expect(!result.success && result.error.issues).toEqual([
+        expect.objectContaining({
+          code: 'custom',
+          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
           path: ['nestedTransaction', 'notes'],
         }),
       ]);
