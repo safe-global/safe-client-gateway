@@ -551,7 +551,9 @@ describe('SpaceTransactionNotesService', () => {
       vi.useFakeTimers({ now });
       const chainId = faker.string.numeric();
       const otherUserId = userId + 1;
-      const recently = new Date(now.getTime() - 100_000);
+      const recently = new Date(
+        now.getTime() - faker.number.int({ min: 0, max: DELETE_WINDOW_MS - 1 }),
+      );
       const longAgo = new Date(now.getTime() - DELETE_WINDOW_MS - 1_000);
       const [mine, theirs, mineExpired] = [
         { createdBy: userId, createdAt: recently },
