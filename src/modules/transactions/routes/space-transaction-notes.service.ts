@@ -306,6 +306,9 @@ export class SpaceTransactionNotesService {
             chainId,
             safeTxHashes,
             withText,
+            // Every queued transaction is of a Safe of the space, and its
+            // hash already names that Safe: no need to decrypt it per note.
+            withSafeAddress: false,
           }),
         ),
       );

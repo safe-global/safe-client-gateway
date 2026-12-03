@@ -1033,6 +1033,7 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         safeTxHashes: [hash, otherHash],
         withText: true,
+        withSafeAddress: false,
       });
       expect(results[safeAddress][chainId]).toStrictEqual([
         new SpaceTransactionQueuedItem(
@@ -1102,12 +1103,14 @@ describe('SpaceTransactionNotesService', () => {
         chainId: chainA,
         safeTxHashes: [hashA1, hashA2],
         withText: true,
+        withSafeAddress: false,
       });
       expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
         spaceId,
         chainId: chainB,
         safeTxHashes: [hashB],
         withText: true,
+        withSafeAddress: false,
       });
       const [first, second, third, fourth] = results[safeAddress][chainA];
       expect(first).toBe(label);
