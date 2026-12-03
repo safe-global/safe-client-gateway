@@ -485,7 +485,7 @@ describe('OidcAuthController', () => {
         networkService.postForm.mockRejectedValueOnce(
           new NetworkResponseError(
             new URL(`https://${auth0Config.domain}/oauth/token`),
-            { status: 400 } as Response,
+            new Response(null, { status: 400 }),
             {
               error: 'invalid_grant',
               error_description: 'Failed to verify code verifier',
@@ -501,7 +501,7 @@ describe('OidcAuthController', () => {
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
           .set('Cookie', cookie)
-          .query({ code: 'auth-code', state });
+          .query({ code: faker.string.alphanumeric(32), state });
 
         expectErrorRedirect(response, 'authentication_failed');
       });
@@ -516,7 +516,22 @@ describe('OidcAuthController', () => {
         // cookie that holds the PKCE verifier.
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .query({ code: 'auth-code', state });
+          .query({ code: faker.string.alphanumeric(32), state });
+
+        expectErrorRedirect(response, 'invalid_request');
+        expect(networkService.postForm).not.toHaveBeenCalled();
+      });
+
+      it('should redirect with error when the state cookie has no PKCE verifier', async () => {
+        const authorizeResponse = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+        const { state } = getStateCookie(authorizeResponse);
+
+        const response = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/callback')
+          .set('Cookie', `auth_state=${state}`)
+          .query({ code: faker.string.alphanumeric(32), state });
 
         expectErrorRedirect(response, 'invalid_request');
         expect(networkService.postForm).not.toHaveBeenCalled();
