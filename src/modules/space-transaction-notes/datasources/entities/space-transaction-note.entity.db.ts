@@ -6,11 +6,9 @@ import type { SpaceTransactionNote as DomainSpaceTransactionNote } from '#/modul
 import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
 
 /**
- * A Workspace note on one Safe transaction, one row per Space, chain and
- * safeTxHash.
- *
- * Uniqueness is split by encryption mode, as in `space_safes`. Rows are
- * immutable; a database trigger rejects every `UPDATE`.
+ * A Workspace note on one Safe transaction. The table's design (uniqueness,
+ * encryption, immutability, foreign keys) is documented in its migration,
+ * `CreateSpaceTransactionNotes1796169600001`.
  */
 @Entity('space_transaction_notes')
 @Index('UQ_STN_space_chain_hash_plain', ['spaceId', 'chainId', 'safeTxHash'], {
@@ -68,7 +66,7 @@ export class SpaceTransactionNote
   @Column({ type: 'text', update: false })
   public readonly note!: string;
 
-  /** Author. No FK: the row outlives user deletion. */
+  /** Author. */
   @Column({ name: 'created_by', type: 'integer', update: false })
   public readonly createdBy!: number;
 
