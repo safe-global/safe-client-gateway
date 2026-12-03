@@ -86,7 +86,7 @@
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "sanitize-html": "2.18.2",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "typeorm": "1.1.3",
     "undici": "8.13.0",
     "viem": "2.57.17",
