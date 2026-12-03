@@ -122,6 +122,11 @@ const FEATURE_FIXTURES = [
     .with('freeEnabled', false)
     .build(),
   featureBuilder()
+    .with('key', 'workspace_notes')
+    .with('type', FeatureType.Binary)
+    .with('freeEnabled', false)
+    .build(),
+  featureBuilder()
     .with('key', 'swap_fee_tier')
     .with('type', FeatureType.Value)
     .with('freeEnabled', true)
@@ -1572,6 +1577,22 @@ describe('EntitlementsService', () => {
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         `Feature 'copilot_scans' has no catalog row; space ${spaceId} is denied`,
       );
+    });
+
+    it('throws FeatureNotGrantedError for workspace_notes when not granted', async () => {
+      const spaceId = await createSpace();
+
+      await expect(
+        enforcingService.assertFeatureGranted({
+          spaceId,
+          featureKey: 'workspace_notes',
+        }),
+      ).rejects.toMatchObject({
+        response: {
+          code: FEATURE_NOT_GRANTED_ERROR_CODE,
+          feature: 'workspace_notes',
+        },
+      });
     });
   });
 

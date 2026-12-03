@@ -140,6 +140,8 @@ export class EntitlementsService implements IEntitlementEnforcement {
       policies: null,
       // NULL: Safenet checks were never sponsored before now, so the plan decides from the start.
       safenet_checks: null,
+      // NULL: Workspace notes never existed before now, so the plan decides from the start.
+      workspace_notes: null,
     };
   }
 
