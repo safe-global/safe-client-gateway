@@ -3,9 +3,8 @@
 import { faker } from '@faker-js/faker';
 import { getAddress, type Hex } from 'viem';
 import type { MockedObject } from 'vitest';
-import type { IConfigApi } from '#/domain/interfaces/config-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
-import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
+import type { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { dataDecodedBuilder } from '#/modules/data-decoder/domain/v2/entities/__tests__/data-decoded.builder';
 import type { DataDecoded } from '#/modules/data-decoder/routes/entities/data-decoded.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
@@ -41,7 +40,6 @@ import {
 import { NativeCoinTransfer } from '#/modules/transactions/routes/entities/transfers/native-coin-transfer.entity';
 import type { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { AddressInfo } from '#/routes/common/entities/address-info.entity';
-import { rawify } from '#/validation/entities/raw.entity';
 import type { ContractAnalysisService } from './contract-analysis/contract-analysis.service';
 import type { DeadlockAnalysisService } from './deadlock-analysis/deadlock-analysis.service';
 import {
@@ -162,9 +160,9 @@ describe('SafeShieldService', () => {
     error: vi.fn(),
   } as MockedObject<ILoggingService>;
 
-  const mockConfigApi = {
-    getChain: vi.fn(),
-  } as MockedObject<IConfigApi>;
+  const mockFeatureFlagService = {
+    isFeatureEnabled: vi.fn(),
+  } as MockedObject<IFeatureFlagService>;
 
   const service = new SafeShieldService(
     mockRecipientAnalysisService,
@@ -173,7 +171,7 @@ describe('SafeShieldService', () => {
     mockThreatAnalysisService,
     mockLoggingService,
     mockTransactionsService,
-    mockConfigApi,
+    mockFeatureFlagService,
   );
 
   const mockChainId = faker.number.int({ min: 1, max: 999999 }).toString();
@@ -1562,12 +1560,7 @@ describe('SafeShieldService', () => {
 
     it('should analyze threats when Blockaid is enabled for the chain', async () => {
       const mockThreatResponse = threatAnalysisResponseBuilder().build();
-      const mockChain = chainBuilder()
-        .with('chainId', mockChainId)
-        .with('features', [FF_RISK_MITIGATION])
-        .build();
-
-      mockConfigApi.getChain.mockResolvedValue(rawify(mockChain));
+      mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(true);
       mockThreatAnalysisService.analyze.mockResolvedValue(mockThreatResponse);
 
       const result = await service.analyzeThreats({
@@ -1579,7 +1572,10 @@ describe('SafeShieldService', () => {
       expect(result).toEqual(mockThreatResponse);
       expect(result.THREAT).toBeDefined();
       expect(result.BALANCE_CHANGE).toBeDefined();
-      expect(mockConfigApi.getChain).toHaveBeenCalledWith(mockChainId);
+      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        mockChainId,
+        FF_RISK_MITIGATION,
+      );
       expect(mockThreatAnalysisService.analyze).toHaveBeenCalledWith({
         chainId: mockChainId,
         safeAddress: mockSafeAddress,
@@ -1588,12 +1584,7 @@ describe('SafeShieldService', () => {
     });
 
     it('should return empty response when Blockaid is disabled for the chain', async () => {
-      const mockChain = chainBuilder()
-        .with('chainId', mockChainId)
-        .with('features', ['OTHER_FEATURE'])
-        .build();
-
-      mockConfigApi.getChain.mockResolvedValue(rawify(mockChain));
+      mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(false);
 
       const result = await service.analyzeThreats({
         chainId: mockChainId,
@@ -1602,7 +1593,10 @@ describe('SafeShieldService', () => {
       });
 
       expect(result).toEqual({});
-      expect(mockConfigApi.getChain).toHaveBeenCalledWith(mockChainId);
+      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        mockChainId,
+        FF_RISK_MITIGATION,
+      );
       expect(mockThreatAnalysisService.analyze).not.toHaveBeenCalled();
     });
 
@@ -1629,12 +1623,7 @@ describe('SafeShieldService', () => {
         ],
         request_id: faker.string.uuid(),
       };
-      const mockChain = chainBuilder()
-        .with('chainId', mockChainId)
-        .with('features', [FF_RISK_MITIGATION])
-        .build();
-
-      mockConfigApi.getChain.mockResolvedValue(rawify(mockChain));
+      mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(true);
       mockThreatAnalysisService.analyze.mockResolvedValue(
         mockMultipleThreatsResponse,
       );
@@ -1651,7 +1640,10 @@ describe('SafeShieldService', () => {
       expect(result.BALANCE_CHANGE).toHaveLength(1);
       expect(result.BALANCE_CHANGE?.[0]?.asset?.type).toBe('ERC20');
 
-      expect(mockConfigApi.getChain).toHaveBeenCalledWith(mockChainId);
+      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        mockChainId,
+        FF_RISK_MITIGATION,
+      );
       expect(mockThreatAnalysisService.analyze).toHaveBeenCalledWith({
         chainId: mockChainId,
         safeAddress: mockSafeAddress,
@@ -1661,11 +1653,6 @@ describe('SafeShieldService', () => {
 
     it('should handle threat analysis service failure', async () => {
       const error = new Error('Threat analysis failed');
-      const mockChain = chainBuilder()
-        .with('chainId', mockChainId)
-        .with('features', [FF_RISK_MITIGATION])
-        .build();
-
       const expectedResult = {
         [ThreatStatusGroup.THREAT]: [
           {
@@ -1677,7 +1664,7 @@ describe('SafeShieldService', () => {
         ],
       } as ThreatAnalysisResponse;
 
-      mockConfigApi.getChain.mockResolvedValue(rawify(mockChain));
+      mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(true);
       mockThreatAnalysisService.analyze.mockRejectedValue(error);
       mockThreatAnalysisService.failedAnalysisResponse.mockReturnValue(
         expectedResult,
@@ -1697,7 +1684,10 @@ describe('SafeShieldService', () => {
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         'The threat analysis failed. Error: Threat analysis failed',
       );
-      expect(mockConfigApi.getChain).toHaveBeenCalledWith(mockChainId);
+      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        mockChainId,
+        FF_RISK_MITIGATION,
+      );
       expect(mockThreatAnalysisService.analyze).toHaveBeenCalledWith({
         chainId: mockChainId,
         safeAddress: mockSafeAddress,
@@ -1705,7 +1695,7 @@ describe('SafeShieldService', () => {
       });
     });
 
-    it('should handle config API failure gracefully when checking if Blockaid is enabled', async () => {
+    it('should handle feature flag lookup failure gracefully when checking if Blockaid is enabled', async () => {
       const error = new Error('Failed to fetch chain config');
       const expectedResult = {
         [ThreatStatusGroup.THREAT]: [
@@ -1718,7 +1708,7 @@ describe('SafeShieldService', () => {
         ],
       } as ThreatAnalysisResponse;
 
-      mockConfigApi.getChain.mockRejectedValue(error);
+      mockFeatureFlagService.isFeatureEnabled.mockRejectedValue(error);
       mockThreatAnalysisService.failedAnalysisResponse.mockReturnValue(
         expectedResult,
       );
@@ -1736,7 +1726,10 @@ describe('SafeShieldService', () => {
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         'The threat analysis failed. Error: Failed to fetch chain config',
       );
-      expect(mockConfigApi.getChain).toHaveBeenCalledWith(mockChainId);
+      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        mockChainId,
+        FF_RISK_MITIGATION,
+      );
       expect(mockThreatAnalysisService.analyze).not.toHaveBeenCalled();
     });
   });
