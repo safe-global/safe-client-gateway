@@ -19,7 +19,7 @@ export interface ISpaceTransactionNotesRepository {
   /**
    * Writes the note on its transaction, with a `TRANSACTION_NOTE_CREATED`
    * audit event, in one transaction. A transaction already holding a note in
-   * this space fails the write with the database's unique violation.
+   * this space fails the write with a `UniqueConstraintError`.
    */
   create(args: {
     spaceId: number;
@@ -31,14 +31,17 @@ export interface ISpaceTransactionNotesRepository {
 
   /**
    * The notes on these transactions in one space and chain, matched in any
-   * casing and returned with the lowercased hash. The text is decrypted only
-   * when {@link args.withText}; otherwise `note` is null.
+   * casing and returned with the lowercased hash. Each encrypted field costs
+   * a KMS call, so only what is asked for is decrypted: the text when
+   * {@link args.withText}, otherwise `note` is null; the Safe when
+   * {@link args.withSafeAddress}, otherwise `safeAddress` is null.
    */
   findByTransactions(args: {
     spaceId: number;
     chainId: string;
     safeTxHashes: ReadonlyArray<Hex>;
     withText: boolean;
+    withSafeAddress: boolean;
   }): Promise<Array<FoundSpaceTransactionNote>>;
 
   /**

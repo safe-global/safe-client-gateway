@@ -3,7 +3,9 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
 import { type Address, getAddress, type Hex } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { getSafeTxHash } from '#/domain/common/utils/safe';
 import {
   type ILoggingService,
   LoggingService,
@@ -14,6 +16,8 @@ import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authen
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
+import { getChainSafeKey } from '#/modules/safe/domain/helpers/chain-safe-key.helper';
+import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type {
   FoundSpaceTransactionNote,
   SpaceTransactionNote,
@@ -28,6 +32,7 @@ import {
 } from '#/modules/spaces/domain/space-assert.utils';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { WORKSPACE_NOTES_FEATURE } from '#/modules/transactions/routes/constants';
+import type { ProposeTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-item.entity';
 import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
 import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
@@ -42,7 +47,6 @@ import { getWorkspaceNoteTarget } from '#/modules/transactions/routes/helpers/wo
 import {
   getQueuedSafeTxHash,
   getQueuedSafeTxHashesByChain,
-  getSafeKey,
   getTransactionKey,
 } from '#/modules/transactions/routes/helpers/workspace-notes.helper';
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
@@ -71,6 +75,8 @@ export class SpaceTransactionNotesService {
     @Inject(ISpaceTransactionNotesRepository)
     private readonly notesRepository: ISpaceTransactionNotesRepository,
     private readonly transactionsService: TransactionsService,
+    @Inject(ISafeRepository)
+    private readonly safeRepository: ISafeRepository,
     private readonly safeDecoder: SafeDecoder,
     private readonly memberEncryptionService: MemberEncryptionService,
     @Inject(IConfigurationService)
@@ -89,7 +95,8 @@ export class SpaceTransactionNotesService {
   /**
    * Proposes a transaction and saves its Workspace note. Every check runs
    * before the proposal; once it is proposed, a note that fails to save is
-   * returned as a null `workspaceNote`, not as an error.
+   * returned as a null `workspaceNote`, not as an error, and a saved note
+   * whose author cannot be read comes back with a null `author`.
    */
   public async propose(args: {
     spaceId: Space['id'];
@@ -114,6 +121,10 @@ export class SpaceTransactionNotesService {
     });
     if (workspaceNote) {
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
+      await this.assertNestedTargetProposed({
+        target,
+        proposal: proposeTransactionDto,
+      });
     }
 
     await this.transactionsService.submitProposal({
@@ -150,22 +161,18 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<WorkspaceNotesDto> {
     const userId = await this.assertActiveMember(args);
-    const [withText, spaceSafes] = await Promise.all([
-      this.isNotesGranted(args.spaceId),
-      this.spaceSafesRepository.findBySpaceId(args.spaceId),
-    ]);
+    const withText = await this.isNotesGranted(args.spaceId);
     const found = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
       chainId: args.chainId,
       safeTxHashes: args.safeTxHashes,
       withText,
+      withSafeAddress: true,
     });
-    const safesInSpace = new Set(
-      spaceSafes.map(({ chainId, address }) => getSafeKey(chainId, address)),
-    );
-    const notes = found.filter((note) =>
-      safesInSpace.has(getSafeKey(note.chainId, note.safeAddress)),
-    );
+    const notes = await this.filterSafesInSpace({
+      spaceId: args.spaceId,
+      notes: found,
+    });
     return {
       notes: await this.toNoteDtos({ spaceId: args.spaceId, userId, notes }),
     };
@@ -187,8 +194,10 @@ export class SpaceTransactionNotesService {
       chainId: args.chainId,
       safeTxHashes: [args.safeTxHash],
       withText: false,
+      withSafeAddress: true,
     });
-    if (!note) {
+    // Read with its Safe: `safeAddress` is only null when not asked for.
+    if (!note || note.safeAddress === null) {
       throw new HttpExceptionNoLog(
         'This transaction has no Workspace note',
         HttpStatus.NOT_FOUND,
@@ -347,6 +356,85 @@ export class SpaceTransactionNotesService {
     }
   }
 
+  /**
+   * The notes whose Safe is still in the Workspace, checked once per Safe by
+   * blind index, without decrypting the Workspace's Safes.
+   */
+  private async filterSafesInSpace(args: {
+    spaceId: Space['id'];
+    notes: Array<FoundSpaceTransactionNote>;
+  }): Promise<Array<FoundSpaceTransactionNote>> {
+    const safes = new Map<string, { chainId: string; address: Address }>();
+    for (const { chainId, safeAddress } of args.notes) {
+      if (safeAddress === null) {
+        continue;
+      }
+      const key = getChainSafeKey(chainId, safeAddress);
+      if (!safes.has(key)) {
+        safes.set(key, { chainId, address: safeAddress });
+      }
+    }
+    const inSpace = await Promise.all(
+      Array.from(safes, async ([key, safe]) => {
+        const exists = await this.spaceSafesRepository.existsInSpace({
+          spaceId: args.spaceId,
+          ...safe,
+        });
+        return exists ? [key] : [];
+      }),
+    );
+    const safesInSpace = new Set(inSpace.flat());
+    return args.notes.filter(
+      ({ chainId, safeAddress }) =>
+        safeAddress !== null &&
+        safesInSpace.has(getChainSafeKey(chainId, safeAddress)),
+    );
+  }
+
+  /**
+   * A nested proposal's note goes on the hash its `approveHash` call names.
+   * That hash must be the nested transaction the proposal carries, hashed on
+   * the child Safe; otherwise the note could go on any hash of any Workspace
+   * Safe.
+   */
+  private async assertNestedTargetProposed(args: {
+    target: SpaceTransactionNoteTarget;
+    proposal: ProposeTransactionDto;
+  }): Promise<void> {
+    const nested = args.proposal.nestedTransaction;
+    if (!nested) {
+      return;
+    }
+    const safe = await this.safeRepository.getSafe({
+      chainId: args.target.chainId,
+      address: args.target.safeAddress,
+    });
+    let safeTxHash: Hex | null = null;
+    if (nested.to) {
+      try {
+        safeTxHash = getSafeTxHash({
+          chainId: args.target.chainId,
+          safe,
+          transaction: {
+            ...nested,
+            to: nested.to,
+            nonce: Number(nested.nonce),
+            safeTxGas: Number(nested.safeTxGas),
+            baseGas: Number(nested.baseGas),
+          },
+        });
+      } catch {
+        // A transaction that cannot be hashed matches no hash.
+      }
+    }
+    if (safeTxHash?.toLowerCase() !== args.target.safeTxHash.toLowerCase()) {
+      throw new HttpExceptionNoLog(
+        'Nested transaction does not match the hash it approves',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+  }
+
   /** Rejects a plan without notes, and a transaction that already has one. */
   private async assertNoteWritable(args: {
     spaceId: Space['id'];
@@ -361,6 +449,7 @@ export class SpaceTransactionNotesService {
       chainId: args.target.chainId,
       safeTxHashes: [args.target.safeTxHash],
       withText: false,
+      withSafeAddress: false,
     });
     if (existing.length > 0) {
       throw new HttpExceptionNoLog(
@@ -371,9 +460,10 @@ export class SpaceTransactionNotesService {
   }
 
   /**
-   * Saves the note of a transaction already proposed: a failure, such as
+   * Saves the note of a transaction already proposed. A failure, such as
    * another note written meanwhile, is logged without the note's text and
-   * returned as null.
+   * returned as null. A note saved but whose author cannot be read is
+   * returned with a null `author`.
    */
   private async saveNote(args: {
     spaceId: Space['id'];
@@ -381,6 +471,11 @@ export class SpaceTransactionNotesService {
     note: string;
     target: SpaceTransactionNoteTarget;
   }): Promise<WorkspaceNoteDto | null> {
+    const logContext = {
+      spaceId: args.spaceId,
+      chainId: args.target.chainId,
+      safeTxHash: args.target.safeTxHash,
+    };
     let saved: SpaceTransactionNote;
     try {
       const spaceUuid = await this.spacesRepository.findUuidById(args.spaceId);
@@ -392,22 +487,38 @@ export class SpaceTransactionNotesService {
         target: args.target,
       });
     } catch (error) {
-      this.loggingService.error({
-        message: 'Workspace note not saved after its proposal',
-        spaceId: args.spaceId,
-        chainId: args.target.chainId,
-        safeTxHash: args.target.safeTxHash,
-        error: asError(error).message,
-      });
+      if (error instanceof UniqueConstraintError) {
+        this.loggingService.warn({
+          message:
+            'Workspace note not saved after its proposal: another note was written meanwhile',
+          conflict: true,
+          ...logContext,
+        });
+      } else {
+        this.loggingService.error({
+          message: 'Workspace note not saved after its proposal',
+          ...logContext,
+          error: asError(error).message,
+        });
+      }
       return null;
     }
 
-    const [workspaceNote] = await this.toNoteDtos({
-      spaceId: args.spaceId,
-      userId: args.userId,
-      notes: [saved],
-    });
-    return workspaceNote;
+    let authorNames: Map<number, string>;
+    try {
+      authorNames = await this.getAuthorNames({
+        spaceId: args.spaceId,
+        userIds: [args.userId],
+      });
+    } catch (error) {
+      this.loggingService.error({
+        message: 'Workspace note author not read after saving the note',
+        ...logContext,
+        error: asError(error).message,
+      });
+      authorNames = new Map();
+    }
+    return this.toNoteDto({ note: saved, userId: args.userId, authorNames });
   }
 
   private async toNoteDtos(args: {
@@ -442,13 +553,18 @@ export class SpaceTransactionNotesService {
         status: 'ACTIVE',
       },
       relations: { user: true },
-      select: { id: true, name: true, alias: true, user: { id: true } },
+      // Only the name is shown, so only the name is read and decrypted.
+      select: { id: true, name: true, user: { id: true } },
     });
-    const decrypted = await this.memberEncryptionService.decryptMembers(
-      args.spaceId,
-      members,
+    const names = await Promise.all(
+      members.map(
+        async ({ user, name }): Promise<[number, string]> => [
+          user.id,
+          await this.memberEncryptionService.decryptName(args.spaceId, name),
+        ],
+      ),
     );
-    return new Map(decrypted.map(({ user, name }) => [user.id, name]));
+    return new Map(names);
   }
 
   private toNoteDto(args: {

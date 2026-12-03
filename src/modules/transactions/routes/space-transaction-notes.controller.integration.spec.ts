@@ -25,6 +25,11 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import configuration from '#/config/entities/__tests__/configuration';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
+import {
+  TEST_WRAPPED_INDEX_KEY,
+  TestKmsModule,
+} from '#/datasources/kms/__tests__/test.kms.module';
+import { KmsModule } from '#/datasources/kms/kms.module';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
@@ -144,7 +149,12 @@ function lowerCase(hash: Hex): Hex {
   return hash.toLowerCase() as Hex;
 }
 
-describe('Workspace notes routes', () => {
+/**
+ * Run with field encryption off and on: KMS is doubled at the AWS boundary
+ * (`TestKmsModule`), while the envelope encryption, the blind index and the
+ * repository are real, so every lookup below also runs on ciphertext.
+ */
+describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
   let postgresDatabaseService: PostgresDatabaseService;
@@ -179,6 +189,15 @@ describe('Workspace notes routes', () => {
         users: true,
         workspaceNotes: true,
       },
+      encryption: {
+        ...defaultConfiguration.encryption,
+        enabled: encryption,
+        indexKey: encryption ? TEST_WRAPPED_INDEX_KEY : undefined,
+        kms: {
+          ...defaultConfiguration.encryption.kms,
+          keyId: encryption ? 'test-key' : undefined,
+        },
+      },
     });
 
     const moduleFixture = await createTestModule({
@@ -196,6 +215,7 @@ describe('Workspace notes routes', () => {
           originalModule: NotificationsRepositoryV2Module,
           testModule: TestNotificationsRepositoryV2Module,
         },
+        { originalModule: KmsModule, testModule: TestKmsModule },
       ],
     });
 
@@ -754,7 +774,13 @@ describe('Workspace notes routes', () => {
         workspace,
         accessToken: workspace.adminAccessToken,
         proposable,
-      }).expect(HttpStatus.FORBIDDEN);
+      })
+        .expect(HttpStatus.FORBIDDEN)
+        .expect(({ body }) =>
+          expect(body.message).toBe(
+            'Only its author can delete a Workspace note',
+          ),
+        );
     });
 
     it('returns 404 for a transaction with no note', async () => {
@@ -773,6 +799,72 @@ describe('Workspace notes routes', () => {
           expect(body.message).toBe('This transaction has no Workspace note'),
         );
     });
+  });
+
+  it.runIf(encryption)(
+    'stores the Safe, the hash and the text as ciphertext, with a blind index, and returns them in plaintext',
+    async () => {
+      const { workspace, member, proposable, note } = await setUpNote();
+
+      const rows: Array<Record<string, string | null>> =
+        await postgresDatabaseService
+          .getDataSource()
+          .query(
+            `SELECT "safe_address", "safe_tx_hash", "safe_tx_hash_index", "note" FROM "space_transaction_notes" WHERE "space_id" = $1`,
+            [workspace.spaceId],
+          );
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      for (const [column, plaintext] of [
+        ['safe_address', proposable.safe.address],
+        ['safe_tx_hash', proposable.transaction.safeTxHash],
+        ['note', note],
+      ]) {
+        expect(row[column]).toMatch(/^kms:v1:/);
+        expect(row[column]?.toLowerCase()).not.toContain(
+          plaintext.toLowerCase(),
+        );
+      }
+      expect(row.safe_tx_hash_index).not.toBeNull();
+
+      await getNotes({
+        workspace,
+        accessToken: member.accessToken,
+        chainId: proposable.chain.chainId,
+        safeTxHashes: [proposable.transaction.safeTxHash],
+      })
+        .expect(HttpStatus.OK)
+        .expect(({ body }) =>
+          expect(body.notes).toMatchObject([
+            {
+              safeTxHash: lowerCase(proposable.transaction.safeTxHash),
+              text: note,
+              isMine: true,
+            },
+          ]),
+        );
+    },
+  );
+
+  it('keeps a note to its Workspace, even when another Workspace holds the same Safe', async () => {
+    const { proposable } = await setUpNote();
+    const otherWorkspace = await createWorkspace();
+    await addSafe(otherWorkspace, proposable);
+    await grantNotes(otherWorkspace);
+
+    await getNotes({
+      workspace: otherWorkspace,
+      accessToken: otherWorkspace.adminAccessToken,
+      chainId: proposable.chain.chainId,
+      safeTxHashes: [proposable.transaction.safeTxHash],
+    })
+      .expect(HttpStatus.OK)
+      .expect({ notes: [] });
+    await deleteNote({
+      workspace: otherWorkspace,
+      accessToken: otherWorkspace.adminAccessToken,
+      proposable,
+    }).expect(HttpStatus.NOT_FOUND);
   });
 
   it('returns 403 to a non-member on propose, GET notes and DELETE', async () => {
@@ -932,5 +1024,108 @@ describe('Workspace notes routes with features.workspaceNotes off', () => {
       .set('Cookie', [`access_token=${accessToken}`])
       .expect(HttpStatus.FORBIDDEN)
       .expect(isRouteGuardRejection);
+  });
+});
+
+describe('Workspace notes rate limit', () => {
+  let app: INestApplication<Server>;
+  let jwtService: IJwtService;
+  let postgresDatabaseService: PostgresDatabaseService;
+
+  const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
+  const testDbFactory = new TestDbFactory();
+  let testDatabase: postgres.Sql;
+
+  beforeAll(async () => {
+    testDatabase = await testDbFactory.createTestDatabase(testDatabaseName);
+
+    const defaultConfiguration = configuration();
+    const testConfiguration = (): typeof defaultConfiguration => ({
+      ...defaultConfiguration,
+      db: {
+        ...defaultConfiguration.db,
+        connection: {
+          ...defaultConfiguration.db.connection,
+          postgres: {
+            ...defaultConfiguration.db.connection.postgres,
+            database: testDatabaseName,
+          },
+        },
+      },
+      features: {
+        ...defaultConfiguration.features,
+        auth: true,
+        users: true,
+        workspaceNotes: true,
+      },
+      spaces: {
+        ...defaultConfiguration.spaces,
+        rateLimit: {
+          ...defaultConfiguration.spaces.rateLimit,
+          transactionNotes: { max: 1, windowSeconds: 60 },
+        },
+      },
+    });
+
+    const moduleFixture = await createTestModule({
+      config: testConfiguration,
+      overridePostgresV2: false,
+      cacheKeyPrefix: testDatabaseName,
+      guards: [
+        {
+          originalGuard: SpacesCreationRateLimitGuard,
+          testGuard: { canActivate: (): true => true },
+        },
+      ],
+      modules: [
+        {
+          originalModule: NotificationsRepositoryV2Module,
+          testModule: TestNotificationsRepositoryV2Module,
+        },
+      ],
+    });
+
+    jwtService = moduleFixture.get<IJwtService>(IJwtService);
+    postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+
+    app = await new TestAppProvider().provide(moduleFixture);
+    await initTestApplication(app);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await testDbFactory.destroyTestDatabase(testDatabase);
+  });
+
+  it('returns 429 once the limit is reached, counting propose and DELETE apart', async () => {
+    const { accessToken, spaceUuid } = await createSpaceForSignerFixture({
+      app,
+      jwtService,
+      postgresDatabaseService,
+    });
+    const { chain, safe, proposal, transaction } = await buildProposable(
+      uniqueChain(),
+    );
+    const propose = (): request.Test =>
+      request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${spaceUuid}/transactions/${chain.chainId}/${safe.address}/propose`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(proposal);
+    const deleteNote = (): request.Test =>
+      request(app.getHttpServer())
+        .delete(
+          `/v1/spaces/${spaceUuid}/transactions/notes/${chain.chainId}/${transaction.safeTxHash}`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`]);
+
+    // A proposal counts with or without a note; this one is then refused
+    // because its Safe is not in the Workspace.
+    await propose().expect(HttpStatus.FORBIDDEN);
+    await propose().expect(HttpStatus.TOO_MANY_REQUESTS);
+    // DELETE has its own budget.
+    await deleteNote().expect(HttpStatus.NOT_FOUND);
+    await deleteNote().expect(HttpStatus.TOO_MANY_REQUESTS);
   });
 });

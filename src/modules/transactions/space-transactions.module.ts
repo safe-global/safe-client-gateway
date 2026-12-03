@@ -4,6 +4,7 @@ import { AuthModule } from '#/modules/auth/auth.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { EntitlementsModule } from '#/modules/entitlements/entitlements.module';
+import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 import { SpaceTransactionNotesModule } from '#/modules/space-transaction-notes/space-transaction-notes.module';
 import { SpacesModule } from '#/modules/spaces/spaces.module';
 import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
@@ -28,7 +29,8 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
  *
  * Workspace notes live here too, next to the queue that carries them: their
  * storage comes from `SpaceTransactionNotesModule`, the plan check from
- * `EntitlementsModule` and the author names from `MemberEncryptionModule`.
+ * `EntitlementsModule`, the author names from `MemberEncryptionModule` and
+ * the child Safe of a nested proposal from `SafeRepositoryModule`.
  */
 @Module({
   imports: [
@@ -37,6 +39,7 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
     ChainsModule,
     EntitlementsModule,
     MemberEncryptionModule,
+    SafeRepositoryModule,
     SpaceTransactionNotesModule,
     SpacesModule,
     UsersModule,

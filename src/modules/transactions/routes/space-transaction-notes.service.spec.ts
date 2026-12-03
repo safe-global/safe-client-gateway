@@ -12,13 +12,17 @@ import {
 } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { getSafeTxHash } from '#/domain/common/utils/safe';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
+import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
   safeTxHashBuilder,
   spaceTransactionNoteBuilder,
@@ -72,6 +76,7 @@ describe('SpaceTransactionNotesService', () => {
   let entitlements: MockedObject<IEntitlementEnforcement>;
   let notesRepository: MockedObject<ISpaceTransactionNotesRepository>;
   let transactionsService: MockedObject<TransactionsService>;
+  let safeRepository: MockedObject<ISafeRepository>;
   let loggingService: MockedObject<ILoggingService>;
   let configurationService: FakeConfigurationService;
   let target: SpaceTransactionNotesService;
@@ -84,6 +89,7 @@ describe('SpaceTransactionNotesService', () => {
       entitlements,
       notesRepository,
       transactionsService,
+      safeRepository,
       new SafeDecoder(),
       createMockMemberEncryptionService(),
       configurationService,
@@ -91,21 +97,49 @@ describe('SpaceTransactionNotesService', () => {
     );
   }
 
-  /** A proposal on the route Safe whose parent call approves `childHash`. */
-  function nestedProposal(childHash: Hex): SpaceProposeTransactionDto {
+  /**
+   * A proposal on the route Safe whose parent call approves its nested
+   * transaction, hashed on the child Safe (the parent call's `to`), which
+   * `getSafe` returns. `approvedHash` makes the call approve another hash.
+   */
+  function nestedProposal(args: { chainId: string; approvedHash?: Hex }): {
+    dto: SpaceProposeTransactionDto;
+    childHash: Hex;
+  } {
+    const childSafe = safeBuilder().with('version', '1.3.0').build();
+    const nestedTo = getAddress(faker.finance.ethereumAddress());
+    const nestedTransaction = nestedTransactionDtoBuilder()
+      .with('to', nestedTo)
+      .build();
+    const childHash = getSafeTxHash({
+      chainId: args.chainId,
+      safe: childSafe,
+      transaction: {
+        ...nestedTransaction,
+        to: nestedTo,
+        nonce: Number(nestedTransaction.nonce),
+        safeTxGas: Number(nestedTransaction.safeTxGas),
+        baseGas: Number(nestedTransaction.baseGas),
+      },
+    });
+    safeRepository.getSafe.mockResolvedValue(childSafe);
     return {
-      ...proposeTransactionDtoBuilder()
-        .with(
-          'data',
-          encodeFunctionData({
-            abi: APPROVE_HASH_ABI,
-            functionName: 'approveHash',
-            args: [childHash],
-          }),
-        )
-        .with('nestedTransaction', nestedTransactionDtoBuilder().build())
-        .build(),
-      workspaceNote: faker.lorem.sentence(),
+      childHash,
+      dto: {
+        ...proposeTransactionDtoBuilder()
+          .with('to', childSafe.address)
+          .with(
+            'data',
+            encodeFunctionData({
+              abi: APPROVE_HASH_ABI,
+              functionName: 'approveHash',
+              args: [args.approvedHash ?? childHash],
+            }),
+          )
+          .with('nestedTransaction', nestedTransaction)
+          .build(),
+        workspaceNote: faker.lorem.sentence(),
+      },
     };
   }
 
@@ -134,7 +168,6 @@ describe('SpaceTransactionNotesService', () => {
     } as MockedObject<IMembersRepository>;
     spaceSafesRepository = {
       existsInSpace: vi.fn().mockResolvedValue(true),
-      findBySpaceId: vi.fn().mockResolvedValue([]),
     } as MockedObject<ISpaceSafesRepository>;
     spacesRepository = {
       findUuidById: vi.fn().mockResolvedValue(spaceUuid),
@@ -151,6 +184,9 @@ describe('SpaceTransactionNotesService', () => {
       submitProposal: vi.fn().mockResolvedValue(undefined),
       getProposedTransactionDetails: vi.fn(),
     } as MockedObject<TransactionsService>;
+    safeRepository = {
+      getSafe: vi.fn(),
+    } as MockedObject<ISafeRepository>;
     loggingService = {
       debug: vi.fn(),
       error: vi.fn(),
@@ -196,7 +232,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('checks the child Safe for a nested proposal', async () => {
-      const dto = nestedProposal(safeTxHashBuilder());
+      const { dto } = nestedProposal({ chainId });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
@@ -211,7 +247,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('rejects a nested proposal whose child Safe is not in the Workspace, before proposing', async () => {
-      const dto = nestedProposal(safeTxHashBuilder());
+      const { dto } = nestedProposal({ chainId });
       spaceSafesRepository.existsInSpace.mockResolvedValue(false);
 
       await expect(
@@ -265,6 +301,7 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         safeTxHashes: [dto.safeTxHash],
         withText: false,
+        withSafeAddress: false,
       });
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
     });
@@ -305,19 +342,23 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('saves the note on the child transaction only for a nested proposal', async () => {
-      const childHash = safeTxHashBuilder();
-      const dto = nestedProposal(childHash);
+      const { dto, childHash } = nestedProposal({ chainId });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
 
       await target.propose({ spaceId, chainId, safeAddress, dto, authPayload });
 
+      expect(safeRepository.getSafe).toHaveBeenCalledWith({
+        chainId,
+        address: dto.to,
+      });
       expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
         spaceId,
         chainId,
         safeTxHashes: [childHash],
         withText: false,
+        withSafeAddress: false,
       });
       expect(notesRepository.create).toHaveBeenCalledWith({
         spaceId,
@@ -327,6 +368,45 @@ describe('SpaceTransactionNotesService', () => {
         target: { chainId, safeAddress: dto.to, safeTxHash: childHash },
       });
       expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a nested proposal whose approveHash call names a hash other than its nested transaction, before proposing', async () => {
+      const { dto } = nestedProposal({
+        chainId,
+        approvedHash: safeTxHashBuilder(),
+      });
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('does not check the nested transaction when there is no note', async () => {
+      const { dto } = nestedProposal({
+        chainId,
+        approvedHash: safeTxHashBuilder(),
+      });
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        transactionDetails(safeAddress),
+      );
+
+      await target.propose({
+        spaceId,
+        chainId,
+        safeAddress,
+        dto: { ...dto, workspaceNote: null },
+        authPayload,
+      });
+
+      expect(safeRepository.getSafe).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
     });
 
     it('returns the details with the saved note', async () => {
@@ -364,13 +444,90 @@ describe('SpaceTransactionNotesService', () => {
           isMine: true,
         },
       });
+      expect(membersRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: { id: true, name: true, user: { id: true } },
+        }),
+      );
     });
 
-    it('returns a null workspaceNote, not an error, when create throws a unique violation after a successful proposal', async () => {
+    it('returns the saved note with a null author, not an error, when its author cannot be read', async () => {
+      const now = faker.date.recent();
+      vi.useFakeTimers({ now });
+      const dto = proposal();
+      const details = transactionDetails(safeAddress);
+      const saved = spaceTransactionNoteBuilder()
+        .with('spaceId', spaceId)
+        .with('chainId', chainId)
+        .with('safeAddress', safeAddress)
+        .with('note', dto.workspaceNote ?? '')
+        .with('createdBy', userId)
+        .with('createdAt', now)
+        .build();
+      const error = new Error(faker.lorem.sentence());
+      notesRepository.create.mockResolvedValue(saved);
+      membersRepository.find.mockRejectedValue(error);
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        details,
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).resolves.toStrictEqual({
+        ...details,
+        workspaceNote: {
+          chainId,
+          safeTxHash: saved.safeTxHash,
+          hidden: false,
+          text: saved.note,
+          author: null,
+          createdAt: now,
+          isMine: true,
+        },
+      });
+      expect(loggingService.error).toHaveBeenCalledWith({
+        message: 'Workspace note author not read after saving the note',
+        spaceId,
+        chainId,
+        safeTxHash: dto.safeTxHash,
+        error: error.message,
+      });
+    });
+
+    it('returns a null workspaceNote and logs a conflict when another note was written meanwhile', async () => {
+      const dto = proposal();
+      const details = transactionDetails(safeAddress);
+      notesRepository.create.mockRejectedValue(
+        new UniqueConstraintError(
+          'This transaction already has a Workspace note',
+        ),
+      );
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        details,
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).resolves.toStrictEqual({
+        ...details,
+        workspaceNote: null,
+      });
+      expect(loggingService.warn).toHaveBeenCalledWith({
+        message:
+          'Workspace note not saved after its proposal: another note was written meanwhile',
+        conflict: true,
+        spaceId,
+        chainId,
+        safeTxHash: dto.safeTxHash,
+      });
+      expect(loggingService.error).not.toHaveBeenCalled();
+    });
+
+    it('returns a null workspaceNote, not an error, when create fails otherwise after a successful proposal', async () => {
       const dto = proposal();
       const details = transactionDetails(safeAddress);
       const driverError = Object.assign(new Error(faker.lorem.sentence()), {
-        code: '23505',
+        code: '08006',
       });
       // The failed query carries its parameters, the note text among them.
       notesRepository.create.mockRejectedValue(
@@ -443,15 +600,6 @@ describe('SpaceTransactionNotesService', () => {
   });
 
   describe('findNotes', () => {
-    function inWorkspace(notes: Array<FoundSpaceTransactionNote>): void {
-      spaceSafesRepository.findBySpaceId.mockResolvedValue(
-        notes.map(({ chainId, safeAddress }) => ({
-          chainId,
-          address: safeAddress,
-        })),
-      );
-    }
-
     it('returns hidden notes and asks the repository withText false when the plan is not granted', async () => {
       const note: FoundSpaceTransactionNote = {
         ...spaceTransactionNoteBuilder()
@@ -464,7 +612,6 @@ describe('SpaceTransactionNotesService', () => {
         new FeatureNotGrantedError('workspace_notes'),
       );
       notesRepository.findByTransactions.mockResolvedValue([note]);
-      inWorkspace([note]);
 
       await expect(
         target.findNotes({
@@ -495,6 +642,7 @@ describe('SpaceTransactionNotesService', () => {
         chainId: note.chainId,
         safeTxHashes: [note.safeTxHash],
         withText: false,
+        withSafeAddress: true,
       });
     });
 
@@ -537,12 +685,7 @@ describe('SpaceTransactionNotesService', () => {
         .with('spaceId', spaceId)
         .build();
       notesRepository.findByTransactions.mockResolvedValue([note]);
-      spaceSafesRepository.findBySpaceId.mockResolvedValue([
-        {
-          chainId: note.chainId,
-          address: getAddress(faker.finance.ethereumAddress()),
-        },
-      ]);
+      spaceSafesRepository.existsInSpace.mockResolvedValue(false);
 
       await expect(
         target.findNotes({
@@ -552,6 +695,45 @@ describe('SpaceTransactionNotesService', () => {
           authPayload,
         }),
       ).resolves.toStrictEqual({ notes: [] });
+      expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledWith({
+        spaceId,
+        chainId: note.chainId,
+        address: note.safeAddress,
+      });
+    });
+
+    it('checks each Safe once, whatever its number of notes and the casing of its address', async () => {
+      const chainId = faker.string.numeric();
+      const [safe, otherSafe] = Array.from({ length: 2 }, () =>
+        getAddress(faker.finance.ethereumAddress()),
+      );
+      const notes = [
+        safe,
+        `0x${safe.slice(2).toLowerCase()}` as const,
+        otherSafe,
+      ].map((safeAddress) =>
+        spaceTransactionNoteBuilder()
+          .with('spaceId', spaceId)
+          .with('chainId', chainId)
+          .with('safeAddress', safeAddress)
+          .build(),
+      );
+      notesRepository.findByTransactions.mockResolvedValue(notes);
+      spaceSafesRepository.existsInSpace.mockImplementation(({ address }) =>
+        Promise.resolve(address === safe),
+      );
+
+      const result = await target.findNotes({
+        spaceId,
+        chainId,
+        safeTxHashes: notes.map(({ safeTxHash }) => safeTxHash),
+        authPayload,
+      });
+
+      expect(result.notes.map(({ safeTxHash }) => safeTxHash)).toStrictEqual(
+        notes.slice(0, 2).map(({ safeTxHash }) => safeTxHash),
+      );
+      expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledTimes(2);
     });
 
     it('sets isMine only on the caller’s own note', async () => {
@@ -564,7 +746,6 @@ describe('SpaceTransactionNotesService', () => {
           .build(),
       );
       notesRepository.findByTransactions.mockResolvedValue([mine, theirs]);
-      inWorkspace([mine, theirs]);
 
       const { notes } = await target.findNotes({
         spaceId,
@@ -593,7 +774,6 @@ describe('SpaceTransactionNotesService', () => {
         byMember,
         byFormerMember,
       ]);
-      inWorkspace([byMember, byFormerMember]);
       membersRepository.find.mockResolvedValue([member]);
 
       const { notes } = await target.findNotes({
@@ -649,7 +829,10 @@ describe('SpaceTransactionNotesService', () => {
       notesRepository.findByTransactions.mockResolvedValue([note]);
 
       await expect(target.deleteNote(deleteArgs(note))).rejects.toThrow(
-        expect.objectContaining({ status: HttpStatus.FORBIDDEN }),
+        new HttpExceptionNoLog(
+          'Only its author can delete a Workspace note',
+          HttpStatus.FORBIDDEN,
+        ),
       );
       expect(notesRepository.delete).not.toHaveBeenCalled();
     });
@@ -662,7 +845,10 @@ describe('SpaceTransactionNotesService', () => {
       notesRepository.findByTransactions.mockResolvedValue([note]);
 
       await expect(target.deleteNote(deleteArgs(note))).rejects.toThrow(
-        expect.objectContaining({ status: HttpStatus.FORBIDDEN }),
+        new HttpExceptionNoLog(
+          'This Workspace note can no longer be deleted',
+          HttpStatus.FORBIDDEN,
+        ),
       );
       expect(notesRepository.delete).not.toHaveBeenCalled();
     });
@@ -681,6 +867,7 @@ describe('SpaceTransactionNotesService', () => {
         chainId: note.chainId,
         safeTxHashes: [note.safeTxHash],
         withText: false,
+        withSafeAddress: true,
       });
       expect(notesRepository.delete).toHaveBeenCalledWith({
         spaceId,
