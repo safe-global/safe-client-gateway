@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { createHash } from 'node:crypto';
 import type { Server } from 'node:net';
 import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { createTestModule } from '#/__tests__/testing-module';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
+import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import {
   type INetworkService,
   NetworkService,
@@ -27,6 +29,7 @@ import {
   mockAuth0Jwks,
   signAuth0Jwt,
 } from '#/modules/auth/oidc/auth0/__tests__/auth0-jwks.helper';
+import { OidcStateCookieSchema } from '#/modules/auth/oidc/routes/entities/oidc-state-cookie.entity';
 import { TestUsersModule } from '#/modules/users/__tests__/test.users.module';
 import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
 import { UsersModule } from '#/modules/users/users.module';
@@ -75,6 +78,24 @@ describe('OidcAuthController', () => {
       privateKey: auth0JwksFixture.privateKey,
       payload: claims,
     });
+  }
+
+  function getStateCookie(response: request.Response): {
+    cookie: string;
+    state: string;
+    codeVerifier: string;
+  } {
+    const cookie = (response.headers['set-cookie'] as unknown as Array<string>)
+      .find((header) => header.startsWith('auth_state='))
+      ?.split(';')[0];
+    const { state, codeVerifier } = OidcStateCookieSchema.parse(
+      cookie!.slice('auth_state='.length),
+    );
+    return { cookie: cookie!, state, codeVerifier };
+  }
+
+  function getS256CodeChallenge(codeVerifier: string): string {
+    return createHash('sha256').update(codeVerifier).digest('base64url');
   }
 
   async function initApp(config: typeof configuration): Promise<void> {
@@ -223,6 +244,37 @@ describe('OidcAuthController', () => {
               ),
             ),
           ]),
+        );
+      });
+
+      it('should send the PKCE S256 challenge and keep the verifier in the state cookie only', async () => {
+        const response = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+
+        const location = new URL(response.headers.location);
+        const { state, codeVerifier } = getStateCookie(response);
+
+        expect(state).toBe(location.searchParams.get('state'));
+        expect(codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(location.searchParams.get('code_challenge_method')).toBe('S256');
+        expect(location.searchParams.get('code_challenge')).toBe(
+          getS256CodeChallenge(codeVerifier),
+        );
+        expect(response.headers.location).not.toContain(codeVerifier);
+      });
+
+      it('should generate a unique PKCE verifier on each call', async () => {
+        const first = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+
+        const second = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+
+        expect(getStateCookie(first).codeVerifier).not.toBe(
+          getStateCookie(second).codeVerifier,
         );
       });
 
@@ -376,15 +428,12 @@ describe('OidcAuthController', () => {
         const state = new URL(
           authorizeResponse.headers.location,
         ).searchParams.get('state');
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie, codeVerifier } =
+          getStateCookie(authorizeResponse);
 
         await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             code: 'auth-code',
             state,
@@ -426,9 +475,51 @@ describe('OidcAuthController', () => {
             client_id: auth0Config.clientId,
             client_secret: auth0Config.clientSecret,
             code: 'auth-code',
+            code_verifier: codeVerifier,
             redirect_uri: auth0Config.redirectUri,
           },
         });
+      });
+
+      it('should redirect with authentication_failed when Auth0 rejects the PKCE verifier', async () => {
+        networkService.postForm.mockRejectedValueOnce(
+          new NetworkResponseError(
+            new URL(`https://${auth0Config.domain}/oauth/token`),
+            { status: 400 } as Response,
+            {
+              error: 'invalid_grant',
+              error_description: 'Failed to verify code verifier',
+            },
+          ),
+        );
+
+        const authorizeResponse = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+        const { cookie, state } = getStateCookie(authorizeResponse);
+
+        const response = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/callback')
+          .set('Cookie', cookie)
+          .query({ code: 'auth-code', state });
+
+        expectErrorRedirect(response, 'authentication_failed');
+      });
+
+      it('should redirect with error when there is no state cookie', async () => {
+        const authorizeResponse = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+        const { state } = getStateCookie(authorizeResponse);
+
+        // A valid code and state replayed from another browser, without the
+        // cookie that holds the PKCE verifier.
+        const response = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/callback')
+          .query({ code: 'auth-code', state });
+
+        expectErrorRedirect(response, 'invalid_request');
+        expect(networkService.postForm).not.toHaveBeenCalled();
       });
 
       it('should redirect with authentication_failed when the token verification fails', async () => {
@@ -455,15 +546,11 @@ describe('OidcAuthController', () => {
         const state = new URL(
           authorizeResponse.headers.location,
         ).searchParams.get('state');
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             code: 'auth-code',
             state,
@@ -477,15 +564,11 @@ describe('OidcAuthController', () => {
           .get('/v1/auth/oidc/authorize')
           .expect(302);
 
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             code: 'auth-code',
             state: 'wrong-state',
@@ -500,11 +583,7 @@ describe('OidcAuthController', () => {
           .get('/v1/auth/oidc/authorize')
           .expect(302);
 
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         const state = new URL(
           authorizeResponse.headers.location,
@@ -512,7 +591,7 @@ describe('OidcAuthController', () => {
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({ state });
 
         expectErrorRedirect(response, 'invalid_request');
@@ -563,15 +642,11 @@ describe('OidcAuthController', () => {
         const state = new URL(
           authorizeResponse.headers.location,
         ).searchParams.get('state');
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             code: 'auth-code',
             state,
@@ -618,15 +693,11 @@ describe('OidcAuthController', () => {
         const state = new URL(
           authorizeResponse.headers.location,
         ).searchParams.get('state');
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             code: 'auth-code',
             state,
@@ -648,15 +719,11 @@ describe('OidcAuthController', () => {
           .query({ redirect_url: customRedirectUrl })
           .expect(302);
 
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', stateCookie!)
+          .set('Cookie', stateCookie)
           .query({
             error: 'access_denied',
             error_description: 'User denied access',
@@ -721,13 +788,9 @@ describe('OidcAuthController', () => {
         const state = new URL(
           authorizeResponse.headers.location,
         ).searchParams.get('state');
-        const stateCookie = (
-          authorizeResponse.headers['set-cookie'] as unknown as Array<string>
-        )
-          .find((cookie) => cookie.startsWith('auth_state='))
-          ?.split(';')[0];
+        const { cookie: stateCookie } = getStateCookie(authorizeResponse);
 
-        const cookies = [stateCookie!];
+        const cookies = [stateCookie];
         if (priorSessionExp) {
           const priorToken = jwtService.sign({
             ...oidcAuthPayloadDtoBuilder().build(),

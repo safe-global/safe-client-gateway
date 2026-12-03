@@ -26,6 +26,8 @@ describe('Auth0Api', () => {
   let redirectUri: string;
   let audience: string;
   let scope: string;
+  let codeVerifier: string;
+  let codeChallenge: string;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -37,6 +39,8 @@ describe('Auth0Api', () => {
     redirectUri = faker.internet.url();
     audience = faker.internet.url({ appendSlash: false });
     scope = 'openid';
+    codeVerifier = faker.string.alphanumeric(43);
+    codeChallenge = faker.string.alphanumeric(43);
 
     const fakeConfigurationService = new FakeConfigurationService();
     fakeConfigurationService.set('auth.auth0.domain', domain);
@@ -63,7 +67,7 @@ describe('Auth0Api', () => {
     it('should build the Auth0 authorize URL', () => {
       const state = faker.string.alphanumeric(32);
 
-      const url = new URL(target.getAuthorizationUrl(state));
+      const url = new URL(target.getAuthorizationUrl(state, codeChallenge));
 
       expect(url.origin).toBe(new URL(baseUri).origin);
       expect(url.pathname).toBe('/authorize');
@@ -74,13 +78,32 @@ describe('Auth0Api', () => {
       expect(url.searchParams.get('state')).toBe(state);
       expect(url.searchParams.get('audience')).toBe(audience);
       expect(url.searchParams.has('connection')).toBe(false);
+      expect(url.searchParams.get('code_challenge')).toBe(codeChallenge);
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    });
+
+    it.each([
+      ['connection', { connection: 'google-oauth2' as const }],
+      ['enroll', { enroll: true }],
+      ['elevate', { elevate: true }],
+    ])('should send the PKCE challenge with %s', (_, options) => {
+      const state = faker.string.alphanumeric(32);
+
+      const url = new URL(
+        target.getAuthorizationUrl(state, codeChallenge, options),
+      );
+
+      expect(url.searchParams.get('code_challenge')).toBe(codeChallenge);
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     });
 
     it('should append the connection parameter when provided', () => {
       const state = faker.string.alphanumeric(32);
 
       const url = new URL(
-        target.getAuthorizationUrl(state, { connection: 'google-oauth2' }),
+        target.getAuthorizationUrl(state, codeChallenge, {
+          connection: 'google-oauth2',
+        }),
       );
       expect(url.searchParams.get('connection')).toBe('google-oauth2');
     });
@@ -88,7 +111,9 @@ describe('Auth0Api', () => {
     it('should append ext-enroll-otp when enrolling', () => {
       const state = faker.string.alphanumeric(32);
 
-      const url = new URL(target.getAuthorizationUrl(state, { enroll: true }));
+      const url = new URL(
+        target.getAuthorizationUrl(state, codeChallenge, { enroll: true }),
+      );
 
       expect(url.searchParams.get('ext-enroll-otp')).toBe('true');
       expect(url.searchParams.has('acr_values')).toBe(false);
@@ -97,7 +122,9 @@ describe('Auth0Api', () => {
     it('should append the multi-factor acr_values when elevating', () => {
       const state = faker.string.alphanumeric(32);
 
-      const url = new URL(target.getAuthorizationUrl(state, { elevate: true }));
+      const url = new URL(
+        target.getAuthorizationUrl(state, codeChallenge, { elevate: true }),
+      );
 
       expect(url.searchParams.get('acr_values')).toBe(
         'http://schemas.openid.net/pape/policies/2007/06/multi-factor',
@@ -108,7 +135,7 @@ describe('Auth0Api', () => {
     it('should not append acr_values or ext-enroll-otp by default', () => {
       const state = faker.string.alphanumeric(32);
 
-      const url = new URL(target.getAuthorizationUrl(state));
+      const url = new URL(target.getAuthorizationUrl(state, codeChallenge));
 
       expect(url.searchParams.has('acr_values')).toBe(false);
       expect(url.searchParams.has('ext-enroll-otp')).toBe(false);
@@ -130,9 +157,9 @@ describe('Auth0Api', () => {
         data: rawify(tokenResponse),
       });
 
-      await expect(target.exchangeAuthorizationCode(code)).resolves.toBe(
-        tokenResponse,
-      );
+      await expect(
+        target.exchangeAuthorizationCode(code, codeVerifier),
+      ).resolves.toBe(tokenResponse);
 
       expect(networkService.postForm).toHaveBeenCalledWith({
         url: new URL('/oauth/token', baseUri).toString(),
@@ -141,6 +168,7 @@ describe('Auth0Api', () => {
           client_id: clientId,
           client_secret: clientSecret,
           code,
+          code_verifier: codeVerifier,
           redirect_uri: redirectUri,
         },
       });
@@ -158,7 +186,10 @@ describe('Auth0Api', () => {
       );
 
       await expect(
-        target.exchangeAuthorizationCode(faker.string.alphanumeric(32)),
+        target.exchangeAuthorizationCode(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow('Unauthorized');
     });
   });

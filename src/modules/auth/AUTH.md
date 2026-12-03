@@ -64,8 +64,10 @@ Client                          Gateway
 Client                          Gateway                        Auth0
   │                                │                              │
   ├─ GET /v1/auth/oidc/authorize ─►│ generate CSRF token          │
+  │                                │ generate PKCE code_verifier  │
   │                                │ encode state cookie          │
-  │                                │ build authorize URL ────────►│
+  │                                │ build authorize URL          │
+  │                                │  (state, code_challenge) ───►│
   │◄──── 302 redirect to Auth0 ────┤                              │
   │                                │                              │
   │  (user authenticates at Auth0) │                              │
@@ -74,7 +76,8 @@ Client                          Gateway                        Auth0
   │                                │   ?code=...&state=...        │
   ├─ GET /v1/auth/oidc/callback ──►│ validate state vs cookie     │
   │                                │ clear state cookie           │
-  │                                │ exchange code for token ────►│
+  │                                │ exchange code + code_verifier│
+  │                                │  for token ─────────────────►│
   │                                │◄──── Auth0 JWT ──────────────┤
   │                                │ verify JWT signature + claims│
   │                                │ resolve/create user by sub   │
@@ -98,7 +101,7 @@ The Auth0 `sub` (external user ID) is mapped to the internal user ID at login. S
 
 `/v1/auth/oidc/authorize` accepts an optional `redirect_url` query parameter. It is validated to be same-origin with `AUTH_POST_LOGIN_REDIRECT_URI`, then embedded in the state blob so it can be recovered after the Auth0 round-trip.
 
-### CSRF protection
+### CSRF and PKCE protection
 
 The `state` parameter passed through Auth0 is a base64url-encoded JSON blob:
 
@@ -106,18 +109,21 @@ The `state` parameter passed through Auth0 is a base64url-encoded JSON blob:
 { "csrf": "<64-char hex>", "redirectUrl": "https://..." }
 ```
 
-It is stored in a short-lived HTTP-only cookie (`auth_state`, 5 min TTL). On callback, the gateway compares the full state string from the query param against the cookie value before proceeding. The state cookie is always cleared at the start of the callback handler, regardless of outcome.
+The login also uses PKCE ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)). The authorize route generates a random `code_verifier` (32 bytes, base64url) and sends only its S256 `code_challenge` to Auth0. The callback sends the `code_verifier` with the code in the token exchange (form body, never a URL), so a stolen authorization code cannot be redeemed without it.
+
+Both values are stored in a short-lived HTTP-only cookie (`auth_state`, 5 min TTL) as `<state>.<code_verifier>`. The verifier is never part of `state`, which travels through the browser URL. On callback, the gateway compares the `state` query param against the cookie's state before proceeding. A cookie that is missing, or that has no valid verifier (e.g. one set before PKCE was introduced), is rejected. The state cookie is always cleared at the start of the callback handler, regardless of outcome.
 
 ### Callback error handling
 
 The callback **never returns an HTTP error response**. All failures redirect the browser back to the app with an `?error=<code>` query parameter:
 
-| Scenario                                  | `error` value                          |
-| ----------------------------------------- | -------------------------------------- |
-| Auth0 reports an error (e.g. user denied) | forwarded as-is (e.g. `access_denied`) |
-| Missing `code` or `state` in callback     | `invalid_request`                      |
-| State cookie mismatch                     | `invalid_request`                      |
-| Code exchange or JWT verification failed  | `authentication_failed`                |
+| Scenario                                                                  | `error` value                          |
+| ------------------------------------------------------------------------- | -------------------------------------- |
+| Auth0 reports an error (e.g. user denied)                                 | forwarded as-is (e.g. `access_denied`) |
+| Missing `code` or `state` in callback                                     | `invalid_request`                      |
+| State cookie missing or without a PKCE verifier                           | `invalid_request`                      |
+| State cookie mismatch                                                     | `invalid_request`                      |
+| Code exchange (incl. a rejected PKCE verifier) or JWT verification failed | `authentication_failed`                |
 
 The redirect target is resolved from the state cookie's `redirectUrl` when available, or falls back to `AUTH_POST_LOGIN_REDIRECT_URI`.
 
@@ -159,10 +165,10 @@ If omitted, Auth0 shows its default login page.
 
 ## Cookies
 
-| Cookie         | Content                       | Flags                                       |
-| -------------- | ----------------------------- | ------------------------------------------- |
-| `access_token` | Signed internal JWT           | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
-| `auth_state`   | CSRF state (OIDC only, 5 min) | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
+| Cookie         | Content                                            | Flags                                       |
+| -------------- | -------------------------------------------------- | ------------------------------------------- |
+| `access_token` | Signed internal JWT                                | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
+| `auth_state`   | CSRF state + PKCE code verifier (OIDC only, 5 min) | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
 
 In non-production environments `SameSite` is set to `none` to support cross-origin development setups.
 
