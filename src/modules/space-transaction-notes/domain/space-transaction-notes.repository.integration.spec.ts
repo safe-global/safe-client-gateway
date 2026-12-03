@@ -10,6 +10,7 @@ import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
 import { DatabaseMigrator } from '#/datasources/db/v2/database-migrator.service';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { SpaceTransactionNote } from '#/modules/space-transaction-notes/datasources/entities/space-transaction-note.entity.db';
 import { spaceTransactionNoteTargetBuilder } from '#/modules/space-transaction-notes/domain/entities/__tests__/space-transaction-note.builder';
@@ -25,7 +26,6 @@ const mockLoggingService = {
   warn: vi.fn(),
 } as MockedObject<ILoggingService>;
 
-const UNIQUE_VIOLATION = '23505';
 const CIPHERTEXT_PREFIX = 'kms:v1:';
 
 describe('SpaceTransactionNotesRepository', () => {
@@ -203,6 +203,7 @@ describe('SpaceTransactionNotesRepository', () => {
       chainId: target.chainId,
       safeTxHashes: [target.safeTxHash],
       withText: true,
+      withSafeAddress: true,
     });
 
     expect(found).toStrictEqual([
@@ -235,12 +236,99 @@ describe('SpaceTransactionNotesRepository', () => {
       chainId: target.chainId,
       safeTxHashes: [target.safeTxHash],
       withText: false,
+      withSafeAddress: true,
     });
 
     expect(found).toHaveLength(1);
     expect(found[0].note).toBeNull();
     expect(encryptionService.decryptTransactionNoteText).not.toHaveBeenCalled();
   });
+
+  it('findByTransactions returns safeAddress: null and never calls decryptTransactionNoteSafeAddress when withSafeAddress is false', async () => {
+    const target = spaceTransactionNoteTargetBuilder().build();
+    const note = faker.lorem.sentence();
+    await repository.create({
+      spaceId: space.id,
+      spaceUuid: space.uuid,
+      createdBy: faker.number.int({ min: 1, max: 1000 }),
+      note,
+      target,
+    });
+
+    const found = await repository.findByTransactions({
+      spaceId: space.id,
+      chainId: target.chainId,
+      safeTxHashes: [target.safeTxHash],
+      withText: true,
+      withSafeAddress: false,
+    });
+
+    expect(found).toMatchObject([
+      { safeAddress: null, safeTxHash: target.safeTxHash, note },
+    ]);
+    expect(
+      encryptionService.decryptTransactionNoteSafeAddress,
+    ).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['disabled', false],
+    ['enabled', true],
+  ])(
+    'findByTransactions returns the note on each of several hashes, and none from another chain, with encryption %s',
+    async (_, encrypted) => {
+      if (encrypted) {
+        simulateEncryption();
+      }
+      const first = spaceTransactionNoteTargetBuilder().build();
+      const second = spaceTransactionNoteTargetBuilder()
+        .with('chainId', first.chainId)
+        .build();
+      // The first hash again, but on another chain.
+      const otherChain = { ...first, chainId: `${first.chainId}0` };
+      const notes = new Map<Hex, string>();
+      for (const target of [first, second, otherChain]) {
+        const note = faker.lorem.sentence();
+        await repository.create({
+          spaceId: space.id,
+          spaceUuid: space.uuid,
+          createdBy: faker.number.int({ min: 1, max: 1000 }),
+          note,
+          target,
+        });
+        if (target.chainId === first.chainId) {
+          notes.set(target.safeTxHash, note);
+        }
+      }
+
+      const found = await repository.findByTransactions({
+        spaceId: space.id,
+        chainId: first.chainId,
+        safeTxHashes: [first.safeTxHash, upperCaseHash(second.safeTxHash)],
+        withText: true,
+        withSafeAddress: true,
+      });
+
+      expect(
+        found
+          .map(({ chainId, safeAddress, safeTxHash, note }) => ({
+            chainId,
+            safeAddress,
+            safeTxHash,
+            note,
+          }))
+          .sort((a, b) => a.safeTxHash.localeCompare(b.safeTxHash)),
+      ).toStrictEqual(
+        [first, second]
+          .map((target) => ({
+            ...target,
+            note: notes.get(target.safeTxHash),
+          }))
+          .sort((a, b) => a.safeTxHash.localeCompare(b.safeTxHash)),
+      );
+      await expect(dbRepository.count()).resolves.toBe(3);
+    },
+  );
 
   it('findByTransactions returns nothing for an empty list of hashes, rather than every note', async () => {
     await repository.create({
@@ -256,6 +344,7 @@ describe('SpaceTransactionNotesRepository', () => {
       chainId: faker.string.numeric(),
       safeTxHashes: [],
       withText: true,
+      withSafeAddress: true,
     });
 
     expect(found).toStrictEqual([]);
@@ -276,6 +365,7 @@ describe('SpaceTransactionNotesRepository', () => {
       chainId: target.chainId,
       safeTxHashes: [target.safeTxHash],
       withText: false,
+      withSafeAddress: true,
     });
 
     expect(found.map(({ safeTxHash }) => safeTxHash)).toStrictEqual([
@@ -300,6 +390,7 @@ describe('SpaceTransactionNotesRepository', () => {
       chainId: target.chainId,
       safeTxHashes: [target.safeTxHash],
       withText: true,
+      withSafeAddress: true,
     });
 
     expect(found).toMatchObject([
@@ -333,7 +424,11 @@ describe('SpaceTransactionNotesRepository', () => {
         note: faker.lorem.sentence(),
         target: { ...target, safeTxHash: upperCaseHash(target.safeTxHash) },
       }),
-    ).rejects.toMatchObject({ code: UNIQUE_VIOLATION });
+    ).rejects.toThrow(
+      new UniqueConstraintError(
+        'This transaction already has a Workspace note',
+      ),
+    );
     await expect(dbRepository.count()).resolves.toBe(1);
   });
 
@@ -358,6 +453,7 @@ describe('SpaceTransactionNotesRepository', () => {
           chainId: target.chainId,
           safeTxHashes: [target.safeTxHash],
           withText: false,
+          withSafeAddress: true,
         }),
       ).resolves.toMatchObject([{ spaceId: id }]);
     }
