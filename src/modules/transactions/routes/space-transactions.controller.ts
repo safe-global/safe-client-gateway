@@ -237,7 +237,10 @@ export class SpaceTransactionsController {
     description:
       'Invalid proposal, note or address, or a nested proposal not approved with `approveHash`',
   })
-  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Rate limit reached. Every Workspace proposal counts, with or without a note, per client IP',
+  })
   @HttpCode(HttpStatus.OK)
   @UseGuards(WorkspaceNotesRouteGuard, WorkspaceNotesRateLimitGuard)
   @UseFilters(FeatureNotGrantedExceptionFilter)
@@ -326,7 +329,10 @@ export class SpaceTransactionsController {
   @ApiUnprocessableEntityResponse({
     description: 'Invalid chain ID or safeTxHash',
   })
-  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Rate limit reached. Note deletions are counted per client IP, apart from proposals',
+  })
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(WorkspaceNotesRouteGuard, WorkspaceNotesRateLimitGuard)
   @UseFilters(FeatureNotGrantedExceptionFilter)

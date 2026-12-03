@@ -58,9 +58,13 @@ export const SpaceTransactionNoteSchema = RowSchema.omit({
 
 export type SpaceTransactionNote = z.infer<typeof SpaceTransactionNoteSchema>;
 
-/** A note as a lookup returns it: `note` is null when its text was not read. */
+/**
+ * A note as a lookup returns it: `note` is null when its text was not read,
+ * `safeAddress` when its Safe was not.
+ */
 export const FoundSpaceTransactionNoteSchema =
   SpaceTransactionNoteSchema.extend({
+    safeAddress: AddressSchema.nullable(),
     note: z.string().nullable(),
   });
 

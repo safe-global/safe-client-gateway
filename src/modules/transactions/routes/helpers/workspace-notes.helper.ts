@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import type { Address, Hex } from 'viem';
+import type { Hex } from 'viem';
 import {
   MULTISIG_TRANSACTION_PREFIX,
   TRANSACTION_ID_SEPARATOR,
@@ -8,10 +8,6 @@ import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-i
 import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
 import { WorkspaceNoteSafeTxHashSchema } from '#/modules/transactions/routes/entities/schemas/workspace-notes-query.schema';
 import type { SpaceQueueItems } from '#/modules/transactions/routes/entities/space-queued-item-page.entity';
-
-export function getSafeKey(chainId: string, address: Address): string {
-  return `${chainId}:${address.toLowerCase()}`;
-}
 
 export function getTransactionKey(chainId: string, safeTxHash: Hex): string {
   return `${chainId}:${safeTxHash}`;
