@@ -1673,10 +1673,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@safe-global/safe-modules-deployments@npm:3.0.13":
-  version: 3.0.13
-  resolution: "@safe-global/safe-modules-deployments@npm:3.0.13"
-  checksum: 10/7c83b17ad0a1b073fe8a7ba36b79e4ebb71f151b8216e42bf0aba5ea6b3d7c3884655812c6e371c9e52596da0053b6063123538fbb4b8498a494748f5f85bf3e
+"@safe-global/safe-modules-deployments@npm:3.0.14":
+  version: 3.0.14
+  resolution: "@safe-global/safe-modules-deployments@npm:3.0.14"
+  checksum: 10/cbb19e32673632601526bc61a494b9db65fe621b05712657a85e08ed78bda034be567fd738a1c6cb267acd9e97f2577172f7068dc15752cea44ddb3546965fa4
   languageName: node
   linkType: hard
 
@@ -5011,7 +5011,7 @@ __metadata:
     "@nestjs/testing": "npm:12.5.1"
     "@nestjs/typeorm": "npm:12.0.3"
     "@safe-global/safe-deployments": "npm:1.37.67"
-    "@safe-global/safe-modules-deployments": "npm:3.0.13"
+    "@safe-global/safe-modules-deployments": "npm:3.0.14"
     "@smithy/util-stream": "npm:4.8.2"
     "@swc/core": "npm:1.16.22"
     "@types/amqplib": "npm:0"
