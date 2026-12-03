@@ -5045,7 +5045,7 @@ __metadata:
     redis: "npm:6.3.1"
     reflect-metadata: "npm:0.2.2"
     rxjs: "npm:7.8.2"
-    sanitize-html: "npm:2.18.1"
+    sanitize-html: "npm:2.18.2"
     semver: "npm:7.8.5"
     supertest: "npm:7.3.2"
     typeorm: "npm:1.1.2"
@@ -5077,9 +5077,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sanitize-html@npm:2.18.1":
-  version: 2.18.1
-  resolution: "sanitize-html@npm:2.18.1"
+"sanitize-html@npm:2.18.2":
+  version: 2.18.2
+  resolution: "sanitize-html@npm:2.18.2"
   dependencies:
     escape-string-regexp: "npm:^4.0.0"
     htmlparser2: "npm:^12.0.0"
@@ -5087,7 +5087,7 @@ __metadata:
     launder: "npm:^1.7.2"
     parse-srcset: "npm:^1.0.2"
     postcss: "npm:^8.5.27"
-  checksum: 10/930635fcd66ac043edbe327dcd9379cf55d2cb0f80eda572ffc2bee6770b91429db45a8fdab15d1958c576cb153e978e1a3b53e93212782e4ca5b152fa55064c
+  checksum: 10/0afc705026188bc23c6dcb0cd89b7f16bc0154ebba9eab8b9ff93c91d5f9c52ff56dc5b568bcd3c4784c41fdbc47c67fcd5ec766f3aa91bf80b848c6bc8e5141
   languageName: node
   linkType: hard
 
