@@ -4,6 +4,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type FindOptionsWhere, IsNull } from 'typeorm';
 import type { Hex } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { SpaceTransactionNote as DbSpaceTransactionNote } from '#/modules/space-transaction-notes/datasources/entities/space-transaction-note.entity.db';
 import {
   DeletedSpaceTransactionNoteRowsSchema,
@@ -56,15 +58,26 @@ export class SpaceTransactionNotesRepository
     return await this.db.transaction(async (manager) => {
       const {
         generatedMaps: [generated],
-      } = await manager.getRepository(DbSpaceTransactionNote).insert({
-        spaceId: args.spaceId,
-        chainId: target.chainId,
-        safeAddress: encrypted.safeAddress,
-        safeTxHash: encrypted.safeTxHash,
-        safeTxHashIndex: encrypted.safeTxHashIndex,
-        note: encrypted.note,
-        createdBy: args.createdBy,
-      });
+      } = await manager
+        .getRepository(DbSpaceTransactionNote)
+        .insert({
+          spaceId: args.spaceId,
+          chainId: target.chainId,
+          safeAddress: encrypted.safeAddress,
+          safeTxHash: encrypted.safeTxHash,
+          safeTxHashIndex: encrypted.safeTxHashIndex,
+          note: encrypted.note,
+          createdBy: args.createdBy,
+        })
+        .catch((error: unknown) => {
+          // The detail names the hash or its index, so it is left out.
+          if (isUniqueConstraintError(error)) {
+            throw new UniqueConstraintError(
+              'This transaction already has a Workspace note',
+            );
+          }
+          throw error;
+        });
 
       const note = SpaceTransactionNoteSchema.parse({
         id: generated.id,
@@ -92,6 +105,7 @@ export class SpaceTransactionNotesRepository
     chainId: string;
     safeTxHashes: ReadonlyArray<Hex>;
     withText: boolean;
+    withSafeAddress: boolean;
   }): Promise<Array<FoundSpaceTransactionNote>> {
     // Keyed by blind index (or plaintext hash), as rows store it.
     const requested = new Map(
@@ -113,10 +127,10 @@ export class SpaceTransactionNotesRepository
         id: true,
         spaceId: true,
         chainId: true,
-        safeAddress: true,
         safeTxHash: true,
         safeTxHashIndex: true,
-        // Not even loaded when it will not be shown.
+        // Neither is even loaded when it will not be read.
+        safeAddress: args.withSafeAddress,
         note: args.withText,
         createdBy: true,
         createdAt: true,
@@ -190,13 +204,16 @@ export class SpaceTransactionNotesRepository
     row: DbSpaceTransactionNote;
     safeTxHash: Hex;
     withText: boolean;
+    withSafeAddress: boolean;
   }): Promise<FoundSpaceTransactionNote> {
     const { row } = args;
     const [safeAddress, note] = await Promise.all([
-      this.spaceEncryptionService.decryptTransactionNoteSafeAddress(
-        row.spaceId,
-        row.safeAddress,
-      ),
+      args.withSafeAddress
+        ? this.spaceEncryptionService.decryptTransactionNoteSafeAddress(
+            row.spaceId,
+            row.safeAddress,
+          )
+        : null,
       args.withText
         ? this.spaceEncryptionService.decryptTransactionNoteText(
             row.spaceId,
