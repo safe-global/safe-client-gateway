@@ -11,7 +11,11 @@ import {
 } from '#/logging/logging.interface';
 import { RateLimitGuard } from '#/routes/common/guards/rate-limit.guard';
 
-/** Limits writing and deleting Workspace notes. */
+/**
+ * Limits Workspace proposals, with or without a note, and note deletions.
+ * Like every {@link RateLimitGuard}, it counts per client IP and per route,
+ * so proposals and deletions each have their own budget.
+ */
 @Injectable()
 export class WorkspaceNotesRateLimitGuard extends RateLimitGuard {
   constructor(
