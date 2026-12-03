@@ -31,6 +31,7 @@ import { BlockaidApiModule } from './threat-analysis/blockaid/blockaid-api.modul
 describe('SafeShieldController', () => {
   let app: INestApplication<Server>;
   let safeConfigUrl: string;
+  let cgwServiceKey: string;
   let networkService: MockedObject<INetworkService>;
   let blockaidApi: MockedObject<IBlockaidApi>;
 
@@ -51,6 +52,7 @@ describe('SafeShieldController', () => {
       IConfigurationService,
     );
     safeConfigUrl = configurationService.getOrThrow('safeConfig.baseUri');
+    cgwServiceKey = configurationService.getOrThrow('safeConfig.cgwServiceKey');
     networkService = moduleFixture.get(NetworkService);
     blockaidApi = moduleFixture.get(IBlockaidApi);
 
@@ -115,7 +117,10 @@ describe('SafeShieldController', () => {
       const requestBody = threatAnalysisRequestBuilder().build();
 
       networkService.get.mockImplementation(({ url }) => {
-        if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        if (
+          url ===
+          `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chain.chainId}`
+        ) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         return Promise.reject(new Error(`No matching rule for url: ${url}`));
@@ -153,7 +158,10 @@ describe('SafeShieldController', () => {
       };
 
       networkService.get.mockImplementation(({ url }) => {
-        if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        if (
+          url ===
+          `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chain.chainId}`
+        ) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         return Promise.reject(new Error(`No matching rule for url: ${url}`));
@@ -183,7 +191,10 @@ describe('SafeShieldController', () => {
       const requestBody = threatAnalysisRequestBuilder().build();
 
       networkService.get.mockImplementation(({ url }) => {
-        if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        if (
+          url ===
+          `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chain.chainId}`
+        ) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         return Promise.reject(new Error(`No matching rule for url: ${url}`));
@@ -206,6 +217,26 @@ describe('SafeShieldController', () => {
       expect(blockaidApi.scanTransaction).toHaveBeenCalled();
     });
 
+    it('should return FAILED status when the Config Service errors', async () => {
+      const chainId = faker.string.numeric();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const requestBody = threatAnalysisRequestBuilder().build();
+      rejectAllNetworkCalls();
+
+      const response = await request(app.getHttpServer())
+        .post(`/v1/chains/${chainId}/security/${safeAddress}/threat-analysis`)
+        .send(requestBody)
+        .expect(200);
+
+      expect(response.body.THREAT[0]).toHaveProperty('type', 'FAILED');
+      expect(networkService.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chainId}`,
+        }),
+      );
+      expect(blockaidApi.scanTransaction).not.toHaveBeenCalled();
+    });
+
     it('should still return 200 when Safe Shield is disabled on Core', async () => {
       const defaultConfiguration = configuration();
       await initApp(() => ({
@@ -220,7 +251,10 @@ describe('SafeShieldController', () => {
       const requestBody = threatAnalysisRequestBuilder().build();
 
       networkService.get.mockImplementation(({ url }) => {
-        if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        if (
+          url ===
+          `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chain.chainId}`
+        ) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         return Promise.reject(new Error(`No matching rule for url: ${url}`));
