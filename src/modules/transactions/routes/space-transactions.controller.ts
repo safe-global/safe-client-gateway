@@ -303,7 +303,7 @@ export class SpaceTransactionsController {
   @ApiOperation({
     summary: 'Delete a Workspace note',
     description:
-      'Deletes the Workspace note on this transaction, and the note written with it on the other transaction of a nested proposal. Only its author may, and only within the delete window after writing it. The transaction cannot get a new note afterwards.',
+      'Deletes the Workspace note on this transaction. For a nested proposal, that is the note on the child transaction. Only its author may, and only within the delete window after writing it. The transaction cannot get a new note afterwards.',
   })
   @ApiParam({ name: 'spaceId', type: 'string', description: 'Space UUID' })
   @ApiParam({ name: 'chainId', type: 'string' })
