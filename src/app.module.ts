@@ -52,6 +52,7 @@ import { FeesModule } from '#/modules/fees/fees.module';
 import { HealthModule } from '#/modules/health/health.module';
 import { HooksModule } from '#/modules/hooks/hooks.module';
 import { MessagesModule } from '#/modules/messages/messages.module';
+import { MonthEndCaptureModule } from '#/modules/month-end-balances/month-end-capture.module';
 import { NotificationsModule } from '#/modules/notifications/notifications.module';
 import { OwnersModule } from '#/modules/owners/owners.module';
 import { PoliciesModule } from '#/modules/policies/policies.module';
@@ -92,6 +93,7 @@ export class AppModule implements NestModule {
       billingService: isBillingServiceFeatureEnabled,
       safenet: isSafenetFeatureEnabled,
       sesEmail: isSesEmailFeatureEnabled,
+      monthEndCapture: isMonthEndCaptureFeatureEnabled,
     } = configFactory().features;
 
     return {
@@ -135,6 +137,9 @@ export class AppModule implements NestModule {
               SpaceTransactionsModule,
               PoliciesModule,
               SurveysModule,
+              ...(isMonthEndCaptureFeatureEnabled
+                ? [MonthEndCaptureModule]
+                : []),
             ]
           : []),
         ...(isBillingServiceFeatureEnabled && isUsersFeatureEnabled

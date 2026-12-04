@@ -150,6 +150,17 @@ export const RootConfigurationSchema = z
     FF_SAFE_SHIELD_CORE_DISABLED: z.string().optional(),
     FF_SAFENET: z.string().optional(),
     FF_GUARD_POLICIES: z.string().optional(),
+    FF_MONTH_END_CAPTURE: z.string().optional(),
+    MONTH_END_CAPTURE_ZERION_REQUESTS_PER_SECOND: z.coerce
+      .number()
+      .positive()
+      .optional(),
+    MONTH_END_CAPTURE_QUEUE_ATTEMPTS: z.coerce.number().int().min(1).optional(),
+    MONTH_END_CAPTURE_QUEUE_BACKOFF_DELAY: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
     FF_WORKSPACE_NOTES: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),

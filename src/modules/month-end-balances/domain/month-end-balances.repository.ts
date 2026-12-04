@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
+import { LessThan } from 'typeorm';
 import { z } from 'zod';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { SpaceMonthEndBalance } from '#/modules/month-end-balances/datasources/entities/space-month-end-balance.entity.db';
@@ -90,6 +91,18 @@ export class MonthEndBalancesRepository implements IMonthEndBalancesRepository {
     return InsertedRowsSchema.parse(result.raw).length === 1;
   }
 
+  public async findSpaceIdsByPeriod(
+    periodEnd: MonthEndBalanceRow['periodEnd'],
+  ): Promise<Array<MonthEndBalanceRow['spaceId']>> {
+    const repository =
+      await this.postgresDatabaseService.getRepository(SpaceMonthEndBalance);
+    const rows = await repository.find({
+      select: { spaceId: true },
+      where: { periodEnd },
+    });
+    return rows.map((row) => row.spaceId);
+  }
+
   public async findInProgressIds(
     periodEnd: MonthEndBalanceRow['periodEnd'],
   ): Promise<Array<MonthEndBalanceRow['id']>> {
@@ -98,6 +111,22 @@ export class MonthEndBalancesRepository implements IMonthEndBalancesRepository {
     const rows = await repository.find({
       select: { id: true },
       where: { periodEnd, state: MonthEndBalanceState.InProgress },
+      order: { id: 'ASC' },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  public async findInProgressIdsBefore(
+    periodEnd: MonthEndBalanceRow['periodEnd'],
+  ): Promise<Array<MonthEndBalanceRow['id']>> {
+    const repository =
+      await this.postgresDatabaseService.getRepository(SpaceMonthEndBalance);
+    const rows = await repository.find({
+      select: { id: true },
+      where: {
+        periodEnd: LessThan(periodEnd),
+        state: MonthEndBalanceState.InProgress,
+      },
       order: { id: 'ASC' },
     });
     return rows.map((row) => row.id);

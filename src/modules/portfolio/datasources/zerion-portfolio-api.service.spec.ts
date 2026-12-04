@@ -12,7 +12,16 @@ import type { INetworkService } from '#/datasources/network/network.service.inte
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
+import {
+  zerionAttributesBuilder,
+  zerionBalanceBuilder,
+  zerionFungibleInfoBuilder,
+  zerionImplementationBuilder,
+} from '#/modules/balances/datasources/entities/__tests__/zerion-balance.entity.builder';
+import type { ZerionBalance } from '#/modules/balances/datasources/entities/zerion-balance.entity';
 import { ZerionPortfolioApi } from '#/modules/portfolio/datasources/zerion-portfolio-api.service';
+import { PortfolioSchema } from '#/modules/portfolio/domain/entities/portfolio.entity';
+import { PositionType } from '#/modules/positions/domain/entities/position-type.entity';
 import type { ZerionChainMappingService } from '#/modules/zerion/datasources/zerion-chain-mapping.service';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -170,6 +179,93 @@ describe('ZerionPortfolioApi', () => {
       expect(
         JSON.stringify(mockLoggingService.error.mock.calls[0][0]),
       ).not.toContain('Authorization');
+    });
+
+    describe('fungible ID', () => {
+      const network = faker.string.alpha(8);
+      const chainId = faker.string.numeric(3);
+
+      function zerionPosition(args: {
+        type: ZerionBalance['attributes']['position_type'];
+        fungibleId: string | null;
+      }): ZerionBalance {
+        return zerionBalanceBuilder()
+          .with(
+            'attributes',
+            zerionAttributesBuilder()
+              .with('position_type', args.type)
+              .with('flags', { displayable: true, is_trash: false })
+              .with(
+                'fungible_info',
+                zerionFungibleInfoBuilder()
+                  .with('implementations', [
+                    zerionImplementationBuilder()
+                      .with('chain_id', network)
+                      .build(),
+                  ])
+                  .build(),
+              )
+              .build(),
+          )
+          .with('relationships', {
+            chain: { data: { type: 'chains', id: network } },
+            ...(args.fungibleId !== null && {
+              fungible: { data: { id: args.fungibleId } },
+            }),
+          })
+          .build();
+      }
+
+      async function getPortfolio(positions: Array<ZerionBalance>) {
+        mockChainMappingService.getChainIdFromNetwork.mockResolvedValue(
+          chainId,
+        );
+        mockNetworkService.get.mockResolvedValue({
+          data: rawify({ data: positions }),
+          status: 200,
+        });
+        return PortfolioSchema.parse(
+          await service.getPortfolio({
+            address: getAddress(faker.finance.ethereumAddress()),
+            fiatCode: 'USD',
+          }),
+        );
+      }
+
+      it('takes the fungible ID of a token from its fungible relationship', async () => {
+        const fungibleId = faker.finance.ethereumAddress().toLowerCase();
+
+        const portfolio = await getPortfolio([
+          zerionPosition({ type: PositionType.wallet, fungibleId }),
+        ]);
+
+        expect(portfolio.tokenBalances).toHaveLength(1);
+        expect(portfolio.tokenBalances[0].tokenInfo.fungibleId).toBe(
+          fungibleId,
+        );
+      });
+
+      it('takes the fungible ID of a position from its fungible relationship', async () => {
+        const fungibleId = faker.finance.ethereumAddress().toLowerCase();
+
+        const portfolio = await getPortfolio([
+          zerionPosition({ type: PositionType.deposit, fungibleId }),
+        ]);
+
+        const [item] = portfolio.positionBalances.flatMap((app) =>
+          app.groups.flatMap(({ items }) => items),
+        );
+        expect(item.tokenInfo.fungibleId).toBe(fungibleId);
+      });
+
+      it('leaves the fungible ID null when Zerion sends no fungible relationship', async () => {
+        const portfolio = await getPortfolio([
+          zerionPosition({ type: PositionType.wallet, fungibleId: null }),
+        ]);
+
+        expect(portfolio.tokenBalances).toHaveLength(1);
+        expect(portfolio.tokenBalances[0].tokenInfo.fungibleId).toBeNull();
+      });
     });
 
     it('always asks Zerion for non-trash positions only', async () => {

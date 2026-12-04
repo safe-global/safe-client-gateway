@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
 import { getAddress } from 'viem';
 import { appBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__/app-balance.builder';
 import { appPositionBuilder } from '#/modules/portfolio/domain/entities/__tests__/app-position.builder';
@@ -292,6 +293,37 @@ describe('PortfolioRouteMapper', () => {
       expect(result.tokenBalances[0].tokenInfo.type).toBe('ERC20');
       expect(result.tokenBalances[1].tokenInfo.type).toBe('NATIVE_TOKEN');
       expect(result.tokenBalances[1].tokenInfo.address).toBe(NULL_ADDRESS);
+    });
+
+    it('does not serve the fungible ID of tokens or positions', () => {
+      const tokenInfo = tokenInfoBuilder()
+        .with('fungibleId', faker.finance.ethereumAddress().toLowerCase())
+        .build();
+      const domainPortfolio = portfolioBuilder()
+        .with('tokenBalances', [
+          tokenBalanceBuilder().with('tokenInfo', tokenInfo).build(),
+        ])
+        .with('positionBalances', [
+          appBalanceBuilder()
+            .with('groups', [
+              appPositionGroupBuilder()
+                .with('items', [
+                  appPositionBuilder().with('tokenInfo', tokenInfo).build(),
+                ])
+                .build(),
+            ])
+            .build(),
+        ])
+        .build();
+
+      const result = mapper.mapDomainToRoute(domainPortfolio);
+
+      expect(result.tokenBalances[0].tokenInfo).not.toHaveProperty(
+        'fungibleId',
+      );
+      expect(
+        result.positionBalances[0].groups[0].items[0].tokenInfo,
+      ).not.toHaveProperty('fungibleId');
     });
   });
 });

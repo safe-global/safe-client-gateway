@@ -290,6 +290,7 @@ export class ZerionPortfolioApi implements IPortfolioApi {
               address === '0x0000000000000000000000000000000000000000'
                 ? 'NATIVE_TOKEN'
                 : 'ERC20',
+            fungibleId: position.relationships?.fungible?.data.id ?? null,
           },
           balance: position.attributes.quantity.int,
           balanceFiat:
@@ -449,6 +450,7 @@ export class ZerionPortfolioApi implements IPortfolioApi {
               address === '0x0000000000000000000000000000000000000000'
                 ? 'NATIVE_TOKEN'
                 : 'ERC20',
+            fungibleId: position.relationships?.fungible?.data.id ?? null,
           },
           receiptTokenAddress,
           balance: position.attributes.quantity.int,

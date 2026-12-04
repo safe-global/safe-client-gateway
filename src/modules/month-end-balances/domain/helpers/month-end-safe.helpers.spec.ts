@@ -7,9 +7,11 @@ import {
 } from '#/modules/month-end-balances/domain/entities/__tests__/month-end-balance.builder';
 import { MonthEndSafeStatus } from '#/modules/month-end-balances/domain/entities/month-end-balance.entity';
 import {
+  findSafeName,
   isFetchedSafe,
   summarizeSafes,
 } from '#/modules/month-end-balances/domain/helpers/month-end-safe.helpers';
+import { addressBookItemBuilder } from '#/modules/spaces/domain/address-books/entities/__tests__/address-book-item.db.builder';
 
 describe('month-end Safe helpers', () => {
   const pending = {
@@ -46,5 +48,20 @@ describe('month-end Safe helpers', () => {
 
   it('is complete at 0 without Safes', () => {
     expect(summarizeSafes([])).toEqual({ isComplete: true, total: '0' });
+  });
+
+  it('names a Safe after its address book entry on the same chain', () => {
+    const safe = monthEndSafeIdentityBuilder().build();
+    const item = addressBookItemBuilder()
+      .with('address', safe.address)
+      .with('chainIds', [safe.chainId])
+      .build();
+    const otherChainItem = addressBookItemBuilder()
+      .with('address', safe.address)
+      .with('chainIds', [`${safe.chainId}0`])
+      .build();
+
+    expect(findSafeName([otherChainItem, item], safe)).toBe(item.name);
+    expect(findSafeName([otherChainItem], safe)).toBeNull();
   });
 });
