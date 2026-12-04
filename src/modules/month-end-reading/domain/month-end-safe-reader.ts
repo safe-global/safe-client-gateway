@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { MonthEndReadSources } from '#/modules/month-end-reading/domain/entities/month-end-read.entity';
+import { ConcurrencyLimit } from '#/modules/month-end-reading/domain/concurrency-limit';
+import {
+  MonthEndReadSources,
+  UNTHROTTLED,
+} from '#/modules/month-end-reading/domain/entities/month-end-read.entity';
 import { MonthEndReadSession } from '#/modules/month-end-reading/domain/month-end-read-session';
 import { RequestPacer } from '#/modules/month-end-reading/domain/request-pacer';
 import { IZerionRepository } from '#/modules/zerion/domain/zerion.repository.interface';
-import { fetchZerionChainIds } from '#/modules/zerion/domain/zerion-chain-ids.helper';
+import {
+  fetchZerionChainIds,
+  getZerionChainIds,
+} from '#/modules/zerion/domain/zerion-chain-ids.helper';
 
 /** Starts the sessions that read the Safes of a Workspace as a month end stores them. */
 @Injectable()
@@ -39,7 +46,34 @@ export class MonthEndSafeReader {
       zerionChainIds: await this.fetchChainIdsOrThrow(),
       isFresh: true,
       retriesRateLimited: true,
+      isMissingZerionChains: false,
       zerionThrottle: new RequestPacer(this.zerionRequestsPerSecond),
+      txServiceThrottle: UNTHROTTLED,
+    });
+  }
+
+  /**
+   * A session for one live report: cached Zerion data, at most
+   * `maxConcurrentRequests` upstream requests at once, Zerion and the
+   * Transaction Service together, and no retry of a 429 response, so a page
+   * view cannot drain the upstream quotas. Without the Zerion chain list it
+   * reads every Safe from the Transaction Service, as the Assets page does,
+   * and says so in {@link MonthEndReadSession.isMissingZerionChains}.
+   *
+   * @param args.maxConcurrentRequests - At least 1
+   */
+  public async startLiveSession(args: {
+    maxConcurrentRequests: number;
+  }): Promise<MonthEndReadSession> {
+    const throttle = new ConcurrencyLimit(args.maxConcurrentRequests);
+    const chainIds = await this.getChainIdsOrNone();
+    return new MonthEndReadSession(this.sources, {
+      zerionChainIds: chainIds ?? new Set(),
+      isMissingZerionChains: chainIds === null,
+      isFresh: false,
+      retriesRateLimited: false,
+      zerionThrottle: throttle,
+      txServiceThrottle: throttle,
     });
   }
 
@@ -56,5 +90,22 @@ export class MonthEndSafeReader {
       throw new Error('Zerion lists no chain with positions');
     }
     return chainIds;
+  }
+
+  /**
+   * No chains when Zerion is off. Null when Zerion is on and lists no chains
+   * or cannot list them; the lookup logs the failure.
+   */
+  private async getChainIdsOrNone(): Promise<Set<string> | null> {
+    if (!this.isZerionEnabled) {
+      return new Set();
+    }
+    const chainIds = await getZerionChainIds({
+      zerionRepository: this.zerionRepository,
+      loggingService: this.sources.loggingService,
+      isTestnet: false,
+      source: MonthEndSafeReader.name,
+    });
+    return chainIds.size === 0 ? null : chainIds;
   }
 }

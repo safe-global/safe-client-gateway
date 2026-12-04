@@ -3,6 +3,27 @@ import type { RelayRules } from '#/modules/relay/domain/entities/relay.configura
 
 // Custom configuration for the application
 
+// Tokens that are one asset on several networks in the Workspace reports.
+const BRIDGED_ASSETS: Record<string, Record<string, string>> = {
+  '1': {
+    USDC: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    USDT: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+  },
+  '10': {
+    USDC: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
+    USDT: '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58',
+  },
+  '137': {
+    USDC: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+    USDT: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F',
+  },
+  '8453': { USDC: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' },
+  '42161': {
+    USDC: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    USDT: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9',
+  },
+};
+
 export default () => ({
   about: {
     name: 'safe-client-gateway',
@@ -199,6 +220,26 @@ export default () => ({
         ),
       },
     },
+  },
+  reports: {
+    rateLimit: {
+      max: Number.parseInt(process.env.REPORTS_RATE_LIMIT_MAX ?? `${30}`, 10),
+      windowSeconds: Number.parseInt(
+        process.env.REPORTS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        10,
+      ),
+    },
+    live: {
+      cacheTtlSeconds: Number.parseInt(
+        process.env.REPORTS_LIVE_CACHE_TTL_SECONDS ?? `${60}`,
+        10,
+      ),
+      maxConcurrentRequests: Number.parseInt(
+        process.env.REPORTS_LIVE_MAX_CONCURRENT_REQUESTS ?? `${2}`,
+        10,
+      ),
+    },
+    bridgedAssets: BRIDGED_ASSETS,
   },
   portfolio: {
     cache: {
@@ -560,6 +601,10 @@ export default () => ({
     // Owner: Workspace Reports. Loads MonthEndCaptureModule. Remove the flag
     // after the first complete month end in production.
     monthEndCapture: process.env.FF_MONTH_END_CAPTURE?.toLowerCase() === 'true',
+    // Owner: Workspace Reports. Loads ReportsModule. Remove the flag after the
+    // Reports page is released to all users.
+    workspaceReports:
+      process.env.FF_WORKSPACE_REPORTS?.toLowerCase() === 'true',
   },
   httpClient: {
     // Timeout in milliseconds to be used for the HTTP client.
