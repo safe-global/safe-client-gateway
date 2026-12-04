@@ -14,6 +14,7 @@ import {
   In,
   IsNull,
 } from 'typeorm';
+import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { getEnumKey } from '#/domain/common/utils/enum';
@@ -24,6 +25,11 @@ import {
 } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import type { SpaceStatus } from '#/modules/spaces/domain/entities/space.entity';
+import {
+  type SpaceSettings,
+  SpaceSettingsSchema,
+  type SpaceSettingsUpdate,
+} from '#/modules/spaces/domain/entities/space-settings.entity';
 import { isSameFeatureSet } from '#/modules/spaces/domain/experimental-features.utils';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
 import type { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
@@ -34,6 +40,10 @@ import {
   MemberStatus,
 } from '#/modules/users/domain/entities/member.entity';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
+
+const SettingsRowSchema = z
+  .tuple([z.object({ settings: SpaceSettingsSchema })])
+  .transform(([row]) => row);
 
 @Injectable()
 export class SpacesRepository implements ISpacesRepository {
@@ -303,25 +313,41 @@ export class SpacesRepository implements ISpacesRepository {
         .where({ id: args.id })
         .execute();
 
-      const diff = this.diffSpaceUpdate({
-        current,
-        currentName,
-        updatePayload: args.updatePayload,
+      await this.recordSpaceUpdated(entityManager, {
+        space: current,
+        actorUserId: args.actorUserId,
+        diff: this.diffSpaceUpdate({
+          current,
+          currentName,
+          updatePayload: args.updatePayload,
+        }),
       });
-      if (diff) {
-        await this.spaceAuditRepository.record(entityManager, {
-          spaceId: current.id,
-          spaceUuid: current.uuid,
-          eventType: SpaceAuditEventType.SPACE_UPDATED,
-          actorUserId: args.actorUserId,
-          payload: diff,
-        });
-      }
 
       return { uuid: current.uuid };
     };
 
     return await this.inTransaction(args.entityManager, run);
+  }
+
+  /** Records SPACE_UPDATED with the changed fields; a null diff records nothing. */
+  private async recordSpaceUpdated(
+    entityManager: EntityManager,
+    args: {
+      space: Pick<Space, 'id' | 'uuid'>;
+      actorUserId: number;
+      diff: SpaceUpdatedPayload | null;
+    },
+  ): Promise<void> {
+    if (!args.diff) {
+      return;
+    }
+    await this.spaceAuditRepository.record(entityManager, {
+      spaceId: args.space.id,
+      spaceUuid: args.space.uuid,
+      eventType: SpaceAuditEventType.SPACE_UPDATED,
+      actorUserId: args.actorUserId,
+      payload: args.diff,
+    });
   }
 
   /**
@@ -361,6 +387,59 @@ export class SpacesRepository implements ISpacesRepository {
     return Object.keys(newFields).length > 0
       ? { old: oldFields, new: newFields }
       : null;
+  }
+
+  public async findSettingsById(id: Space['id']): Promise<SpaceSettings> {
+    const space = await this.findOneOrFail({
+      where: { id },
+      select: { settings: true },
+    });
+    return space.settings;
+  }
+
+  public async updateSettings(args: {
+    id: Space['id'];
+    settings: SpaceSettingsUpdate;
+    actorUserId: number;
+  }): Promise<SpaceSettings> {
+    return await this.postgresDatabaseService.transaction(
+      async (entityManager) => {
+        // Locked, so two concurrent changes each record the value they replaced.
+        const current = await entityManager.findOne(Space, {
+          where: { id: args.id },
+          select: { id: true, uuid: true, settings: true },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!current) {
+          throw new NotFoundException('Workspace not found.');
+        }
+
+        // Merged in SQL, so a concurrent write of another key is not lost.
+        const result = await entityManager
+          .createQueryBuilder()
+          .update(Space)
+          .set({ settings: () => `"settings" || CAST(:settings AS jsonb)` })
+          .setParameter('settings', JSON.stringify(args.settings))
+          .where({ id: args.id })
+          .returning(['settings'])
+          .execute();
+        const updated = SettingsRowSchema.parse(result.raw).settings;
+
+        await this.recordSpaceUpdated(entityManager, {
+          space: current,
+          actorUserId: args.actorUserId,
+          diff:
+            updated.currency === current.settings.currency
+              ? null
+              : {
+                  old: { currency: current.settings.currency },
+                  new: { currency: updated.currency },
+                },
+        });
+
+        return updated;
+      },
+    );
   }
 
   public async findIdByUuid(uuid: Space['uuid']): Promise<Space['id']> {

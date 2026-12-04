@@ -43,6 +43,7 @@ const SpaceStatusKeys = getStringEnumKeys(SpaceStatus);
 describe('SpacesRepository', () => {
   let postgresDatabaseService: PostgresDatabaseService;
   let spacesRepository: SpacesRepository;
+  const spaceAuditRepository = createMockSpaceAuditRepository();
 
   const testDatabaseName = faker.string.alpha({
     length: 10,
@@ -115,7 +116,7 @@ describe('SpacesRepository', () => {
     spacesRepository = new SpacesRepository(
       postgresDatabaseService,
       mockConfigurationService,
-      createMockSpaceAuditRepository(),
+      spaceAuditRepository,
       createMockSpaceEncryptionService(),
       createMockMemberEncryptionService(),
     );
@@ -260,6 +261,7 @@ describe('SpacesRepository', () => {
           name,
           status: spaceStatus,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
         },
@@ -418,6 +420,7 @@ describe('SpacesRepository', () => {
           name: spaceName,
           status: spaceStatus,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
         },
@@ -487,6 +490,7 @@ describe('SpacesRepository', () => {
         name,
         status: spaceStatus,
         experimentalFeatures: [],
+        settings: { currency: 'USD' },
         createdAt: expect.any(Date),
         updatedAt: expect.any(Date),
       });
@@ -576,6 +580,7 @@ describe('SpacesRepository', () => {
         name,
         status: spaceStatus,
         experimentalFeatures: [],
+        settings: { currency: 'USD' },
         createdAt: expect.any(Date),
         updatedAt: expect.any(Date),
         members: undefined,
@@ -630,6 +635,7 @@ describe('SpacesRepository', () => {
           name: spaceName1,
           status: spaceStatus1,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
           members: undefined,
@@ -641,6 +647,7 @@ describe('SpacesRepository', () => {
           name: spaceName2,
           status: spaceStatus2,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
           members: undefined,
@@ -698,6 +705,7 @@ describe('SpacesRepository', () => {
           name: spaceName1,
           status: spaceStatus1,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
           members: undefined,
@@ -709,6 +717,7 @@ describe('SpacesRepository', () => {
           name: spaceName2,
           status: spaceStatus2,
           experimentalFeatures: [],
+          settings: { currency: 'USD' },
           createdAt: expect.any(Date),
           updatedAt: expect.any(Date),
           members: undefined,
@@ -756,6 +765,7 @@ describe('SpacesRepository', () => {
         name: spaceName,
         status: spaceStatus,
         experimentalFeatures: [],
+        settings: { currency: 'USD' },
         createdAt: expect.any(Date),
         updatedAt: expect.any(Date),
         members: undefined,
@@ -802,6 +812,7 @@ describe('SpacesRepository', () => {
         name: spaceName,
         status: spaceStatus,
         experimentalFeatures: [],
+        settings: { currency: 'USD' },
         createdAt: expect.any(Date),
         updatedAt: expect.any(Date),
         members: undefined,
@@ -857,6 +868,7 @@ describe('SpacesRepository', () => {
         name: newName,
         status: newStatus,
         experimentalFeatures: [],
+        settings: { currency: 'USD' },
         createdAt: expect.any(Date),
         updatedAt: expect.any(Date),
         members: undefined,
@@ -887,6 +899,159 @@ describe('SpacesRepository', () => {
       await expect(
         dbSpacesRepository.findOneOrFail({ where: { id: spaceId } }),
       ).rejects.toBeInstanceOf(EntityNotFoundError);
+    });
+  });
+
+  describe('settings', () => {
+    const createSpace = async (): Promise<{
+      spaceId: Space['id'];
+      userId: User['id'];
+    }> => {
+      const user = await dbUserRepo.insert({
+        status: faker.helpers.arrayElement(UserStatusKeys),
+      });
+      const userId = user.identifiers[0].id as User['id'];
+      const space = await spacesRepository.create({
+        userId,
+        name: nameBuilder(),
+        status: faker.helpers.arrayElement(SpaceStatusKeys),
+      });
+      return {
+        spaceId: await spacesRepository.findIdByUuid(space.uuid),
+        userId,
+      };
+    };
+
+    const readStoredSettings = async (
+      spaceId: Space['id'],
+    ): Promise<unknown> => {
+      const [row] = await dataSource.query(
+        'SELECT settings FROM spaces WHERE id = $1',
+        [spaceId],
+      );
+      return row.settings;
+    };
+
+    it('defaults the currency to USD without a stored value', async () => {
+      const { spaceId } = await createSpace();
+
+      await expect(readStoredSettings(spaceId)).resolves.toStrictEqual({});
+      await expect(
+        spacesRepository.findSettingsById(spaceId),
+      ).resolves.toStrictEqual({ currency: 'USD' });
+    });
+
+    it('stores and returns a new currency', async () => {
+      const { spaceId, userId } = await createSpace();
+
+      const result = await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: { currency: 'EUR' },
+        actorUserId: userId,
+      });
+
+      expect(result).toStrictEqual({ currency: 'EUR' });
+      await expect(
+        spacesRepository.findSettingsById(spaceId),
+      ).resolves.toStrictEqual({ currency: 'EUR' });
+    });
+
+    it('merges into the stored settings and keeps keys it does not send', async () => {
+      const { spaceId, userId } = await createSpace();
+      const otherKey = faker.string.alpha({ length: 8, casing: 'lower' });
+      const otherValue = faker.word.noun();
+      await dataSource.query('UPDATE spaces SET settings = $1 WHERE id = $2', [
+        JSON.stringify({ currency: 'GBP', [otherKey]: otherValue }),
+        spaceId,
+      ]);
+
+      await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: { currency: 'CHF' },
+        actorUserId: userId,
+      });
+
+      await expect(readStoredSettings(spaceId)).resolves.toStrictEqual({
+        currency: 'CHF',
+        [otherKey]: otherValue,
+      });
+    });
+
+    it('keeps the currency when the update does not send it', async () => {
+      const { spaceId, userId } = await createSpace();
+      await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: { currency: 'JPY' },
+        actorUserId: userId,
+      });
+
+      const result = await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: {},
+        actorUserId: userId,
+      });
+
+      expect(result).toStrictEqual({ currency: 'JPY' });
+    });
+
+    it('records the changed currency as SPACE_UPDATED with the admin as actor', async () => {
+      const { spaceId, userId } = await createSpace();
+      spaceAuditRepository.record.mockClear();
+
+      await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: { currency: 'EUR' },
+        actorUserId: userId,
+      });
+
+      expect(spaceAuditRepository.record).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({
+          spaceId,
+          eventType: 'SPACE_UPDATED',
+          actorUserId: userId,
+          payload: { old: { currency: 'USD' }, new: { currency: 'EUR' } },
+        }),
+      );
+    });
+
+    it('records no audit event when the currency does not change', async () => {
+      const { spaceId, userId } = await createSpace();
+      spaceAuditRepository.record.mockClear();
+
+      await spacesRepository.updateSettings({
+        id: spaceId,
+        settings: { currency: 'USD' },
+        actorUserId: userId,
+      });
+
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('rolls back the change when the audit event cannot be written', async () => {
+      const { spaceId, userId } = await createSpace();
+      const auditError = new Error(faker.lorem.sentence());
+      spaceAuditRepository.record.mockRejectedValueOnce(auditError);
+
+      await expect(
+        spacesRepository.updateSettings({
+          id: spaceId,
+          settings: { currency: 'EUR' },
+          actorUserId: userId,
+        }),
+      ).rejects.toThrow(auditError);
+
+      await expect(readStoredSettings(spaceId)).resolves.toStrictEqual({});
+    });
+
+    it('throws if the space does not exist', async () => {
+      await expect(
+        spacesRepository.updateSettings({
+          id: faker.number.int({ min: 1, max: DB_MAX_SAFE_INTEGER }),
+          settings: { currency: 'EUR' },
+          actorUserId: faker.number.int({ min: 1, max: DB_MAX_SAFE_INTEGER }),
+        }),
+      ).rejects.toThrow('Workspace not found.');
     });
   });
 });

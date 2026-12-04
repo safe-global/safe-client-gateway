@@ -14,6 +14,10 @@ import {
   type Space as DomainSpace,
   SpaceStatus,
 } from '#/modules/spaces/domain/entities/space.entity';
+import {
+  type SpaceSettings,
+  SpaceSettingsSchema,
+} from '#/modules/spaces/domain/entities/space-settings.entity';
 import { toKnownFeatures } from '#/modules/spaces/domain/experimental-features.utils';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 
@@ -55,6 +59,16 @@ export class Space implements DomainSpace {
     },
   })
   experimentalFeatures!: Array<ExperimentalFeature>;
+
+  @Column({
+    type: 'jsonb',
+    default: () => "'{}'",
+    transformer: {
+      from: (value: unknown) => value && SpaceSettingsSchema.parse(value),
+      to: (value: SpaceSettings) => value,
+    },
+  })
+  settings!: SpaceSettings;
 
   @Column({
     name: 'created_at',
