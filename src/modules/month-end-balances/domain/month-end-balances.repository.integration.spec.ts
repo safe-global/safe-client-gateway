@@ -667,6 +667,49 @@ describe('MonthEndBalancesRepository', () => {
       expect(totals[0]).not.toHaveProperty('payload');
     });
 
+    it('finds the newest complete row behind newer open and incomplete rows', async () => {
+      const spaceId = await insertSpace();
+      const periodEnds = [periodEnd()];
+      while (periodEnds.length < 9) {
+        periodEnds.push(
+          getPreviousPeriodEnd(periodEnds[periodEnds.length - 1]),
+        );
+      }
+      for (const end of periodEnds) {
+        await createRow({ spaceId, periodEnd: end });
+      }
+      const [baseline, older] = await Promise.all(
+        periodEnds.slice(7).map((end) => findRow(spaceId, end)),
+      );
+      for (const { id } of [baseline, older]) {
+        await repository.advanceInProgress({ id, advance: complete });
+      }
+      const incomplete = await findRow(spaceId, periodEnds[0]);
+      await repository.advanceInProgress({
+        id: incomplete.id,
+        advance: (current) => ({
+          ...complete(current),
+          state: MonthEndBalanceState.Incomplete,
+        }),
+      });
+
+      await expect(
+        repository.findNewestComplete(spaceId),
+      ).resolves.toMatchObject({
+        id: baseline.id,
+        periodEnd: periodEnds[7],
+        state: MonthEndBalanceState.Complete,
+        payload: { total: '0' },
+      });
+    });
+
+    it('finds no complete row for a Workspace without one', async () => {
+      const spaceId = await insertSpace();
+      await createRow({ spaceId, periodEnd: periodEnd() });
+
+      await expect(repository.findNewestComplete(spaceId)).resolves.toBeNull();
+    });
+
     it('returns null for a period without a row', async () => {
       const spaceId = await insertSpace();
 

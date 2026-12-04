@@ -29,8 +29,8 @@ import { sumFiatBalances } from '#/modules/portfolio/domain/portfolio-totals';
 
 /**
  * One run of fetches: the Safes of one capture run, or of one live report. It
- * fetches one Zerion snapshot per address and currency, throttles Zerion and
- * counts its 429 responses.
+ * fetches one Zerion snapshot per address and currency, throttles each
+ * upstream and counts the 429 responses.
  */
 export class MonthEndFetchSession {
   private readonly snapshots = new Map<string, Promise<PortfolioSnapshot>>();
@@ -40,6 +40,11 @@ export class MonthEndFetchSession {
     private readonly sources: MonthEndFetchSources,
     private readonly options: MonthEndFetchOptions,
   ) {}
+
+  /** Whether the Safes are fetched without the Zerion chain list. */
+  public get isMissingZerionChains(): boolean {
+    return this.options.isMissingZerionChains;
+  }
 
   /** The responses with status 429 so far, for the run report. */
   public get rateLimitedResponses(): number {
@@ -143,12 +148,14 @@ export class MonthEndFetchSession {
     fiatCode: string;
   }): Promise<Array<MonthEndHolding>> {
     const balances = await this.withRetry(() =>
-      this.sources.balancesRepository.getBalances({
-        chain: args.chain,
-        safeAddress: args.safe.address,
-        fiatCode: args.fiatCode,
-        trusted: getTxServiceTrusted({ chain: args.chain, trusted: true }),
-      }),
+      this.options.txServiceThrottle.run(() =>
+        this.sources.balancesRepository.getBalances({
+          chain: args.chain,
+          safeAddress: args.safe.address,
+          fiatCode: args.fiatCode,
+          trusted: getTxServiceTrusted({ chain: args.chain, trusted: true }),
+        }),
+      ),
     );
     return holdingsFromBalances({ balances, chain: args.chain });
   }

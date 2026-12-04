@@ -176,6 +176,18 @@ export class MonthEndBalancesRepository implements IMonthEndBalancesRepository {
     );
   }
 
+  public async findNewestComplete(
+    spaceId: MonthEndBalanceRow['spaceId'],
+  ): Promise<MonthEndBalance | null> {
+    const repository =
+      await this.postgresDatabaseService.getRepository(SpaceMonthEndBalance);
+    const row = await repository.findOne({
+      where: { spaceId, state: MonthEndBalanceState.Complete },
+      order: { periodEnd: 'DESC' },
+    });
+    return row ? await this.decrypt(row) : null;
+  }
+
   public async advanceInProgress(args: {
     id: MonthEndBalanceRow['id'];
     advance: (current: MonthEndBalance) => MonthEndBalanceUpdate;

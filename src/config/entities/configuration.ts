@@ -203,6 +203,21 @@ export default () => ({
       },
     },
   },
+  reports: {
+    rateLimit: {
+      max: Number.parseInt(process.env.REPORTS_RATE_LIMIT_MAX ?? `${30}`, 10),
+      windowSeconds: Number.parseInt(
+        process.env.REPORTS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        10,
+      ),
+    },
+    live: {
+      maxConcurrentRequests: Number.parseInt(
+        process.env.REPORTS_LIVE_MAX_CONCURRENT_REQUESTS ?? `${2}`,
+        10,
+      ),
+    },
+  },
   portfolio: {
     cache: {
       ttlSeconds: Number.parseInt(
@@ -588,6 +603,10 @@ export default () => ({
     // Owner: Workspace Reports. Loads MonthEndCaptureModule. Remove the flag
     // after the first complete month end in production.
     monthEndCapture: process.env.FF_MONTH_END_CAPTURE?.toLowerCase() === 'true',
+    // Owner: Workspace Reports. Loads ReportsModule. Remove the flag after the
+    // Reports page is released to all users.
+    workspaceReports:
+      process.env.FF_WORKSPACE_REPORTS?.toLowerCase() === 'true',
   },
   httpClient: {
     // Timeout in milliseconds to be used for the HTTP client.
