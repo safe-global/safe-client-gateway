@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import { type EntityManager, In } from 'typeorm';
+import { z } from 'zod';
 import { toSqlList } from '#/datasources/db/v2/entities/sql.utils';
 import { getScopedRepository } from '#/datasources/db/v2/get-scoped-repository.util';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
@@ -19,6 +20,8 @@ import type { Space } from '#/modules/spaces/domain/entities/space.entity';
  * arbitrary
  */
 const SUBSCRIPTION_SYNC_LOCK_NAMESPACE = 1643;
+
+const SpaceIdRowsSchema = z.array(z.object({ spaceId: z.number().int() }));
 
 @Injectable()
 export class SubscriptionsRepository implements ISubscriptionsRepository {
@@ -65,6 +68,24 @@ export class SubscriptionsRepository implements ISubscriptionsRepository {
           : [],
       ),
     );
+  }
+
+  public async findSpaceIdsWithActiveSubscription(): Promise<
+    Array<Space['id']>
+  > {
+    const repository = await getScopedRepository(
+      this.postgresDatabaseService,
+      SpaceSubscription,
+    );
+    const rows = await repository
+      .createQueryBuilder('subscription')
+      .select('subscription.space_id', 'spaceId')
+      .where('subscription.status IN (:...statuses)', {
+        statuses: ACTIVE_SUBSCRIPTION_STATUSES,
+      })
+      .orderBy('subscription.space_id', 'ASC')
+      .getRawMany<unknown>();
+    return SpaceIdRowsSchema.parse(rows).map(({ spaceId }) => spaceId);
   }
 
   public async getSubscriptionSummary(

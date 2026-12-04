@@ -3,6 +3,10 @@ import { faker } from '@faker-js/faker';
 import { getAddress } from 'viem';
 import { Builder, type IBuilder } from '#/__tests__/builder';
 import {
+  MONTH_END_PAYLOAD_VERSION,
+  type MonthEndBalance,
+  MonthEndBalanceSource,
+  MonthEndBalanceState,
   type MonthEndHolding,
   MonthEndReadError,
   type MonthEndSafeIdentity,
@@ -11,6 +15,7 @@ import {
   type ReadMonthEndSafe,
   type UnavailableMonthEndSafe,
 } from '#/modules/month-end-balances/domain/entities/month-end-balance.entity';
+import { getPeriodEndBefore } from '#/modules/month-end-balances/domain/helpers/period-end.helpers';
 
 function fakeDecimal(): string {
   return faker.finance.amount({ min: 0, max: 1_000_000, dec: 6 });
@@ -61,4 +66,30 @@ export function unavailableMonthEndSafeBuilder(): IBuilder<UnavailableMonthEndSa
     .with('status', MonthEndSafeStatus.Unavailable)
     .with('error', faker.helpers.arrayElement(Object.values(MonthEndReadError)))
     .with('attemptedAt', faker.date.recent().toISOString());
+}
+
+/** An open row whose Safes are all pending; override the payload for others. */
+export function monthEndBalanceBuilder(): IBuilder<MonthEndBalance> {
+  const safes = faker.helpers.multiple(
+    () => ({
+      ...monthEndSafeIdentityBuilder().build(),
+      status: MonthEndSafeStatus.Pending,
+    }),
+    { count: { min: 1, max: 3 } },
+  );
+  return new Builder<MonthEndBalance>()
+    .with('id', faker.number.int({ min: 1 }))
+    .with('spaceId', faker.number.int({ min: 1 }))
+    .with('periodEnd', getPeriodEndBefore(faker.date.past()))
+    .with('state', MonthEndBalanceState.InProgress)
+    .with('fiatCode', faker.finance.currencyCode())
+    .with('source', MonthEndBalanceSource.Zerion)
+    .with('total', null)
+    .with('safeCount', safes.length)
+    .with('capturedAt', faker.date.recent())
+    .with('closedAt', null)
+    .with('schemaVersion', MONTH_END_PAYLOAD_VERSION)
+    .with('createdAt', faker.date.recent())
+    .with('updatedAt', faker.date.recent())
+    .with('payload', { safes });
 }

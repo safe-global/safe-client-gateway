@@ -27,8 +27,21 @@ export interface IMonthEndBalancesRepository {
     safes: Array<MonthEndSafeIdentity>;
   }): Promise<boolean>;
 
+  /** The Workspaces that have a row for a period, in any state. */
+  findSpaceIdsByPeriod(
+    periodEnd: MonthEndBalanceRow['periodEnd'],
+  ): Promise<Array<MonthEndBalanceRow['spaceId']>>;
+
   /** The ids of the open rows of a period, oldest first. */
   findInProgressIds(
+    periodEnd: MonthEndBalanceRow['periodEnd'],
+  ): Promise<Array<MonthEndBalanceRow['id']>>;
+
+  /**
+   * The ids of the open rows of the periods before `periodEnd`, oldest first:
+   * rows whose capture window has ended without closing them.
+   */
+  findInProgressIdsBefore(
     periodEnd: MonthEndBalanceRow['periodEnd'],
   ): Promise<Array<MonthEndBalanceRow['id']>>;
 

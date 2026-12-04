@@ -178,6 +178,28 @@ export default () => ({
       },
     },
   },
+  monthEndCapture: {
+    // Shares the Zerion advanced-request quota with every other portfolio read.
+    zerionRequestsPerSecond: Number.parseFloat(
+      process.env.MONTH_END_CAPTURE_ZERION_REQUESTS_PER_SECOND ?? `${1}`,
+    ),
+    queue: {
+      // A finished job stays a day, so a pod that adds it late adds nothing.
+      removeOnComplete: { age: 24 * 60 * 60 },
+      removeOnFail: { age: 24 * 60 * 60 },
+      attempts: Number.parseInt(
+        process.env.MONTH_END_CAPTURE_QUEUE_ATTEMPTS ?? `${3}`,
+        10,
+      ),
+      backoff: {
+        type: 'exponential',
+        delay: Number.parseInt(
+          process.env.MONTH_END_CAPTURE_QUEUE_BACKOFF_DELAY ?? `${60_000}`,
+          10,
+        ),
+      },
+    },
+  },
   portfolio: {
     cache: {
       ttlSeconds: Number.parseInt(
@@ -535,6 +557,9 @@ export default () => ({
     // Hides every SafePolicyGuard policy from the active and pending policy
     // endpoints while the guard flow is unreleased.
     guardPolicies: process.env.FF_GUARD_POLICIES?.toLowerCase() === 'true',
+    // Owner: Workspace Reports. Loads MonthEndCaptureModule. Remove the flag
+    // after the first complete month end in production.
+    monthEndCapture: process.env.FF_MONTH_END_CAPTURE?.toLowerCase() === 'true',
   },
   httpClient: {
     // Timeout in milliseconds to be used for the HTTP client.

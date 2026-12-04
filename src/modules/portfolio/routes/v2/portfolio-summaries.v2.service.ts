@@ -24,6 +24,7 @@ import type {
 import { PortfolioSummaryMapper } from '#/modules/portfolio/routes/v2/portfolio-summary.mapper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { IZerionRepository } from '#/modules/zerion/domain/zerion.repository.interface';
+import { getZerionChainIds } from '#/modules/zerion/domain/zerion-chain-ids.helper';
 import type { Caip10Address } from '#/validation/entities/schemas/caip-10-addresses.schema';
 
 /**
@@ -205,19 +206,15 @@ export class PortfolioSummariesV2Service {
     );
     await Promise.all(
       [...environments].map(async (isTestnet) => {
-        try {
-          const mapping =
-            await this.zerionRepository.getChainIdToNetworkMapping(isTestnet);
-          chainIds.set(isTestnet, new Set(Object.keys(mapping)));
-        } catch (error) {
-          this.loggingService.warn({
-            type: LogType.ZerionChainListError,
-            source: 'PortfolioSummariesV2Service',
-            event: 'Zerion chain lookup failed',
+        chainIds.set(
+          isTestnet,
+          await getZerionChainIds({
+            zerionRepository: this.zerionRepository,
+            loggingService: this.loggingService,
             isTestnet,
-            detail: asError(error).message,
-          });
-        }
+            source: PortfolioSummariesV2Service.name,
+          }),
+        );
       }),
     );
     return chainIds;
