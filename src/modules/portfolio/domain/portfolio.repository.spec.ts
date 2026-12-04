@@ -276,6 +276,32 @@ describe('PortfolioRepository', () => {
         expect(result.totalBalanceFiat).toBe('100');
       });
 
+      it('should sum recalculated totals without float error', async () => {
+        const chainId = faker.string.numeric(3);
+        const tokenInfo = tokenInfoBuilder().with('chainId', chainId).build();
+        const tokens = ['0.1', '0.2'].map((balanceFiat) =>
+          tokenBalanceBuilder()
+            .with('tokenInfo', tokenInfo)
+            .with('balanceFiat', balanceFiat)
+            .build(),
+        );
+        const portfolio = portfolioBuilder()
+          .with('tokenBalances', tokens)
+          .with('positionBalances', [])
+          .build();
+        mockCacheService.hGet.mockResolvedValue(null);
+        mockPortfolioApi.getPortfolio.mockResolvedValue(rawify(portfolio));
+
+        const result = await repository.getPortfolio({
+          address,
+          fiatCode,
+          chainIds: [chainId],
+        });
+
+        expect(result.totalTokenBalanceFiat).toBe('0.3');
+        expect(result.totalBalanceFiat).toBe('0.3');
+      });
+
       it('should filter position groups by chain IDs', async () => {
         const chain1PositionTokenInfo = tokenInfoBuilder()
           .with('chainId', '1')

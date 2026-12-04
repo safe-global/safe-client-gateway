@@ -20,6 +20,7 @@ import { tokenBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests
 import { tokenInfoBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-info.builder';
 import type { PortfolioSnapshot } from '#/modules/portfolio/domain/entities/portfolio-snapshot.entity';
 import type { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
+import { sumDecimalStrings } from '#/modules/portfolio/domain/portfolio-totals';
 import { PortfolioSummariesV2Service } from '#/modules/portfolio/routes/v2/portfolio-summaries.v2.service';
 import { PortfolioSummaryMapper } from '#/modules/portfolio/routes/v2/portfolio-summary.mapper';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -203,13 +204,17 @@ describe('PortfolioSummariesV2Service', () => {
       trusted,
       isTestnet: false,
     });
+    const walletTotal = sumDecimalStrings([
+      getNumberString(mainnetValue),
+      getNumberString(polygonValue),
+    ]);
     const expectedSnapshot = {
-      fiatTotal: getNumberString(mainnetValue + polygonValue),
+      fiatTotal: walletTotal,
       fiatTotalByChain: {
         [mainnetChainId]: getNumberString(mainnetValue),
         [otherMainnetChainId]: getNumberString(polygonValue),
       },
-      fiatTotalByType: { wallet: getNumberString(mainnetValue + polygonValue) },
+      fiatTotalByType: { wallet: walletTotal },
       updatedAt: new Date(snapshot.fetchedAt),
       expiresAt: new Date(snapshot.expiresAt),
     };

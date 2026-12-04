@@ -25,6 +25,7 @@ import {
 import type { ZerionBalance } from '#/modules/balances/datasources/entities/zerion-balance.entity';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
+import { sumDecimalStrings } from '#/modules/portfolio/domain/portfolio-totals';
 import {
   PositionType,
   type PositionTypes,
@@ -226,13 +227,19 @@ describe('PortfolioSummariesV2Controller', () => {
               fiatTotal: getNumberString(onFirst),
               source: 'zerion',
               snapshot: {
-                fiatTotal: getNumberString(onFirst + onSecond),
+                fiatTotal: sumDecimalStrings([
+                  getNumberString(onFirst),
+                  getNumberString(onSecond),
+                ]),
                 fiatTotalByChain: {
                   [firstChainId]: getNumberString(onFirst),
                   [secondChainId]: getNumberString(onSecond),
                 },
                 fiatTotalByType: {
-                  wallet: getNumberString(onFirst + onSecond),
+                  wallet: sumDecimalStrings([
+                    getNumberString(onFirst),
+                    getNumberString(onSecond),
+                  ]),
                 },
                 updatedAt: expect.stringMatching(ISO_DATE),
                 expiresAt: expect.stringMatching(ISO_DATE),
