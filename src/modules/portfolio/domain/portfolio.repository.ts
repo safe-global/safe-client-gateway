@@ -83,13 +83,9 @@ export class PortfolioRepository implements IPortfolioRepository {
     args: PortfolioSnapshotArgs,
   ): Promise<PortfolioSnapshot> {
     const cacheDir = this._getCacheDir(args);
-    const cached = PortfolioSnapshotSchema.safeParse(
-      await this._getCached(cacheDir),
-    );
-    // Entries cached before timestamps existed fail the parse and are refetched.
-    const snapshot = cached.success
-      ? cached.data
-      : await this._fetchAndCache({ ...args, cacheDir });
+    const snapshot = args.fresh
+      ? await this._fetchAndCache({ ...args, cacheDir })
+      : await this._getCachedOrFetch({ ...args, cacheDir });
     // The GET /v1/portfolio defaults, so the totals match the Assets page.
     return {
       ...this._applyFilters(snapshot, {
@@ -99,6 +95,16 @@ export class PortfolioRepository implements IPortfolioRepository {
       fetchedAt: snapshot.fetchedAt,
       expiresAt: snapshot.expiresAt,
     };
+  }
+
+  private async _getCachedOrFetch(
+    args: PortfolioFetchArgs,
+  ): Promise<PortfolioSnapshot> {
+    const cached = PortfolioSnapshotSchema.safeParse(
+      await this._getCached(args.cacheDir),
+    );
+    // Entries cached before timestamps existed fail the parse and are refetched.
+    return cached.success ? cached.data : await this._fetchAndCache(args);
   }
 
   /**
@@ -132,7 +138,9 @@ export class PortfolioRepository implements IPortfolioRepository {
    * cache pays for one Zerion call, not one per route. A miss right after a
    * clear can join a fetch that started before it, as a write could already.
    * Sync and plain reads share too, so one caller sending `sync` cannot add a
-   * second call or a different total for the same entry.
+   * second call or a different total for the same entry. A `fresh` fetch does
+   * not join: it replaces the shared fetch, and a replaced fetch does not
+   * write the cache, so an older result cannot overwrite a newer one.
    *
    * @param args - The wallet, filters and the cache entry to fill
    * @returns The fetched portfolio with its times
@@ -140,11 +148,15 @@ export class PortfolioRepository implements IPortfolioRepository {
   private _fetchAndCache(args: PortfolioFetchArgs): Promise<PortfolioSnapshot> {
     const key = `${args.cacheDir.key}|${args.cacheDir.field}`;
     const inFlight = this.inFlightFetches.get(key);
-    if (inFlight !== undefined) {
+    if (inFlight !== undefined && !args.fresh) {
       return inFlight;
     }
-    const pendingFetch = this._fetchAndCacheOnce(args).finally(() => {
-      this.inFlightFetches.delete(key);
+    const isShared = (): boolean =>
+      this.inFlightFetches.get(key) === pendingFetch;
+    const pendingFetch = this._fetchAndCacheOnce(args, isShared).finally(() => {
+      if (isShared()) {
+        this.inFlightFetches.delete(key);
+      }
     });
     this.inFlightFetches.set(key, pendingFetch);
     return pendingFetch;
@@ -152,10 +164,13 @@ export class PortfolioRepository implements IPortfolioRepository {
 
   /**
    * @param args - The wallet, filters and the cache entry to fill
+   * @param isShared - Whether this is still the shared fetch of the entry; a
+   * replaced fetch returns its result without caching it
    * @returns The fetched portfolio with its times
    */
   private async _fetchAndCacheOnce(
     args: PortfolioFetchArgs,
+    isShared: () => boolean,
   ): Promise<PortfolioSnapshot> {
     const rawPortfolio = await this.portfolioApi.getPortfolio({
       address: args.address,
@@ -173,6 +188,9 @@ export class PortfolioRepository implements IPortfolioRepository {
       fetchedAt,
       expiresAt,
     };
+    if (!isShared()) {
+      return snapshot;
+    }
     await this.cacheService.hSet(
       args.cacheDir,
       JSON.stringify(snapshot),

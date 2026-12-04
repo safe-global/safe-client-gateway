@@ -862,6 +862,124 @@ describe('PortfolioRepository', () => {
       expect(mockPortfolioApi.getPortfolio).toHaveBeenCalledTimes(1);
     });
 
+    describe('fresh', () => {
+      it('fetches even when the entry is cached', async () => {
+        const cached = portfolioBuilder().build();
+        const fetchedAt = faker.date.recent().getTime();
+        mockCacheService.hGet.mockResolvedValue(
+          JSON.stringify({
+            ...cached,
+            fetchedAt,
+            expiresAt: fetchedAt + defaultCacheTtl * 1_000,
+          }),
+        );
+        const fresh = portfolioBuilder().build();
+        mockPortfolioApi.getPortfolio.mockResolvedValue(rawify(fresh));
+        const before = Date.now();
+
+        const result = await repository.getPortfolioSnapshot({
+          ...args,
+          fresh: true,
+        });
+
+        expect(mockCacheService.hGet).not.toHaveBeenCalled();
+        expect(mockPortfolioApi.getPortfolio).toHaveBeenCalledTimes(1);
+        expect(result.fetchedAt).toBeGreaterThanOrEqual(before);
+      });
+
+      it('replaces the cached entry with what it fetched', async () => {
+        const fetchedAt = faker.date.recent().getTime();
+        mockCacheService.hGet.mockResolvedValue(
+          JSON.stringify({
+            ...portfolioBuilder().build(),
+            fetchedAt,
+            expiresAt: fetchedAt + defaultCacheTtl * 1_000,
+          }),
+        );
+        const portfolio = portfolioBuilder().build();
+        mockPortfolioApi.getPortfolio.mockResolvedValue(rawify(portfolio));
+
+        const result = await repository.getPortfolioSnapshot({
+          ...args,
+          fresh: true,
+        });
+
+        expect(mockCacheService.hSet).toHaveBeenCalledWith(
+          cacheDir,
+          JSON.stringify({
+            ...PortfolioSchema.parse(portfolio),
+            fetchedAt: result.fetchedAt,
+            expiresAt: result.expiresAt,
+          }),
+          defaultCacheTtl,
+          undefined,
+        );
+      });
+
+      it('does not join a fetch that started before it', async () => {
+        mockCacheService.hGet.mockResolvedValue(null);
+        let resolveEarlier: (
+          value: Awaited<ReturnType<IPortfolioApi['getPortfolio']>>,
+        ) => void = () => {};
+        mockPortfolioApi.getPortfolio.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveEarlier = resolve;
+          }),
+        );
+        mockPortfolioApi.getPortfolio.mockResolvedValueOnce(
+          rawify(portfolioBuilder().build()),
+        );
+
+        const earlier = repository.getPortfolioSnapshot(args);
+        await vi.waitFor(() =>
+          expect(mockPortfolioApi.getPortfolio).toHaveBeenCalledTimes(1),
+        );
+        // Resolves while the earlier fetch is still pending.
+        await repository.getPortfolioSnapshot({ ...args, fresh: true });
+        resolveEarlier(rawify(portfolioBuilder().build()));
+        await earlier;
+
+        expect(mockPortfolioApi.getPortfolio).toHaveBeenCalledTimes(2);
+      });
+
+      it('keeps its result cached when an earlier fetch finishes after it', async () => {
+        mockCacheService.hGet.mockResolvedValue(null);
+        let resolveEarlier: (
+          value: Awaited<ReturnType<IPortfolioApi['getPortfolio']>>,
+        ) => void = () => {};
+        mockPortfolioApi.getPortfolio.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveEarlier = resolve;
+          }),
+        );
+        const fresh = portfolioBuilder().build();
+        mockPortfolioApi.getPortfolio.mockResolvedValueOnce(rawify(fresh));
+
+        const earlier = repository.getPortfolioSnapshot(args);
+        await vi.waitFor(() =>
+          expect(mockPortfolioApi.getPortfolio).toHaveBeenCalledTimes(1),
+        );
+        const result = await repository.getPortfolioSnapshot({
+          ...args,
+          fresh: true,
+        });
+        resolveEarlier(rawify(portfolioBuilder().build()));
+        await earlier;
+
+        expect(mockCacheService.hSet).toHaveBeenCalledTimes(1);
+        expect(mockCacheService.hSet).toHaveBeenCalledWith(
+          cacheDir,
+          JSON.stringify({
+            ...PortfolioSchema.parse(fresh),
+            fetchedAt: result.fetchedAt,
+            expiresAt: result.expiresAt,
+          }),
+          defaultCacheTtl,
+          undefined,
+        );
+      });
+    });
+
     it('fetches again once the shared call has settled', async () => {
       mockCacheService.hGet.mockResolvedValue(null);
       mockPortfolioApi.getPortfolio.mockResolvedValue(
