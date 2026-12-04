@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { getLastDayOfMonth } from '#/domain/common/utils/time';
 import type { Feature } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/space-subscription.entity';
@@ -107,12 +108,6 @@ export function effectiveEntitlement(args: {
       };
 }
 
-/** Last day of a 0-based `month`; past 11 it rolls into the next year. */
-function lastDayOfMonth(year: number, month: number): number {
-  const firstOfNextMonth = Date.UTC(year, month + 1, 1);
-  return new Date(firstOfNextMonth - DAY_IN_MS).getUTCDate();
-}
-
 /**
  * The same day `months` later, or that month's last day if it is shorter:
  * Jan 31 + 1 → Feb 28.
@@ -122,7 +117,7 @@ function addMonthsToDate(date: Date, months: number): Date {
   const targetMonth = date.getUTCMonth() + months;
   const targetDay = Math.min(
     date.getUTCDate(),
-    lastDayOfMonth(targetYear, targetMonth),
+    getLastDayOfMonth(targetYear, targetMonth).getUTCDate(),
   );
   const shiftedDate = new Date(date);
   shiftedDate.setUTCFullYear(targetYear, targetMonth, targetDay);
