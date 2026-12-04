@@ -83,13 +83,9 @@ export class PortfolioRepository implements IPortfolioRepository {
     args: PortfolioSnapshotArgs,
   ): Promise<PortfolioSnapshot> {
     const cacheDir = this._getCacheDir(args);
-    const cached = PortfolioSnapshotSchema.safeParse(
-      await this._getCached(cacheDir),
-    );
-    // Entries cached before timestamps existed fail the parse and are refetched.
-    const snapshot = cached.success
-      ? cached.data
-      : await this._fetchAndCache({ ...args, cacheDir });
+    const snapshot = args.fresh
+      ? await this._fetchAndCacheOnce({ ...args, cacheDir })
+      : await this._getCachedOrFetch({ ...args, cacheDir });
     // The GET /v1/portfolio defaults, so the totals match the Assets page.
     return {
       ...this._applyFilters(snapshot, {
@@ -99,6 +95,16 @@ export class PortfolioRepository implements IPortfolioRepository {
       fetchedAt: snapshot.fetchedAt,
       expiresAt: snapshot.expiresAt,
     };
+  }
+
+  private async _getCachedOrFetch(
+    args: PortfolioFetchArgs,
+  ): Promise<PortfolioSnapshot> {
+    const cached = PortfolioSnapshotSchema.safeParse(
+      await this._getCached(args.cacheDir),
+    );
+    // Entries cached before timestamps existed fail the parse and are refetched.
+    return cached.success ? cached.data : await this._fetchAndCache(args);
   }
 
   /**
