@@ -14,14 +14,12 @@ export class AddUsersAuthUserId1796312118807 implements MigrationInterface {
       `ALTER TABLE "users" ADD COLUMN "auth_user_id" uuid`,
     );
     await queryRunner.query(
-      `ALTER TABLE "users" ADD CONSTRAINT "UQ_users_auth_user_id" UNIQUE ("auth_user_id")`,
+      `CREATE UNIQUE INDEX "idx_users_auth_user_id" ON "users" ("auth_user_id") WHERE "auth_user_id" IS NOT NULL`,
     );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `ALTER TABLE "users" DROP CONSTRAINT "UQ_users_auth_user_id"`,
-    );
+    await queryRunner.query(`DROP INDEX "idx_users_auth_user_id"`);
     await queryRunner.query(`ALTER TABLE "users" DROP COLUMN "auth_user_id"`);
   }
 }
