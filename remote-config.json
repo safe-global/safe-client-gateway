@@ -38,6 +38,13 @@
       "scope": "PER_CHAIN",
       "enabled": true,
       "defaultChains": ["1", "100", "42161"]
+    },
+    {
+      "key": "DEFAULT_TOKENLIST",
+      "description": "Curated default token list for the chain.",
+      "scope": "GLOBAL",
+      "enabled": true,
+      "defaultChains": []
     }
   ]
 }
