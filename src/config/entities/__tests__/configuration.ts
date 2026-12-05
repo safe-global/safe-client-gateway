@@ -536,6 +536,9 @@ export default (): ReturnType<typeof configuration> => ({
     transactionQueue: {
       maxPages: faker.number.int({ min: 1, max: 5 }),
     },
+    transactionNotes: {
+      deleteWindowSeconds: faker.number.int({ min: 60, max: 3_600 }),
+    },
     maxSpaceCreationsPerUser: faker.number.int({ min: 100, max: 200 }),
     maxInvites: faker.number.int({ min: 5, max: 10 }),
     invite: {
