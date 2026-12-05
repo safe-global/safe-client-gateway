@@ -8,7 +8,6 @@ import {
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
 import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
-import { getNumberString } from '#/domain/common/utils/utils';
 import type { AppBalance } from '#/modules/portfolio/domain/entities/app-balance.entity';
 import type { AppPosition } from '#/modules/portfolio/domain/entities/app-position.entity';
 import {
@@ -23,6 +22,7 @@ import {
 } from '#/modules/portfolio/domain/entities/portfolio-snapshot.entity';
 import type { TokenBalance } from '#/modules/portfolio/domain/entities/token-balance.entity';
 import type { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
+import { sumDecimalStrings } from '#/modules/portfolio/domain/portfolio-totals';
 import { IPortfolioApi } from '#/modules/portfolio/interfaces/portfolio-api.interface';
 import { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.service';
 
@@ -329,12 +329,11 @@ export class PortfolioRepository implements IPortfolioRepository {
     }
 
     const allFilteredPositions = filteredGroups.flatMap((group) => group.items);
-    const sum = this._sumBalances(allFilteredPositions);
 
     return {
       ...app,
       groups: filteredGroups,
-      balanceFiat: getNumberString(sum),
+      balanceFiat: this._sumBalances(allFilteredPositions),
     };
   }
 
@@ -393,13 +392,10 @@ export class PortfolioRepository implements IPortfolioRepository {
    * Sums fiat balances from items.
    *
    * @param {Array<{ balanceFiat?: string }>} items - Items with balanceFiat property
-   * @returns {number} Sum of fiat balances
+   * @returns {string} Sum of fiat balances as a decimal string
    */
-  private _sumBalances(items: Array<{ balanceFiat?: string }>): number {
-    return items.reduce((sum, item) => {
-      const value = item.balanceFiat ? Number(item.balanceFiat) : 0;
-      return sum + value;
-    }, 0);
+  private _sumBalances(items: Array<{ balanceFiat?: string }>): string {
+    return sumDecimalStrings(items.map((item) => item.balanceFiat));
   }
 
   /**
@@ -417,11 +413,12 @@ export class PortfolioRepository implements IPortfolioRepository {
     const totalPositionsBalanceFiat = this._sumBalances(appBalances);
 
     return {
-      totalBalanceFiat: getNumberString(
-        totalTokenBalanceFiat + totalPositionsBalanceFiat,
-      ),
-      totalTokenBalanceFiat: getNumberString(totalTokenBalanceFiat),
-      totalPositionsBalanceFiat: getNumberString(totalPositionsBalanceFiat),
+      totalBalanceFiat: sumDecimalStrings([
+        totalTokenBalanceFiat,
+        totalPositionsBalanceFiat,
+      ]),
+      totalTokenBalanceFiat,
+      totalPositionsBalanceFiat,
       tokenBalances,
       positionBalances: appBalances,
     };
