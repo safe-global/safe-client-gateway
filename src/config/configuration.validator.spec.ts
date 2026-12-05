@@ -309,6 +309,32 @@ describe('Configuration validator', () => {
     });
   });
 
+  describe('REPORTS_LIVE_CACHE_TTL_SECONDS', () => {
+    it('should reject a TTL of 0, which would read live on every request', () => {
+      process.env.NODE_ENV = 'production';
+      const config = {
+        ...validConfiguration,
+        REPORTS_LIVE_CACHE_TTL_SECONDS: 0,
+      };
+
+      expect(() =>
+        configurationValidator(config, RootConfigurationSchema),
+      ).toThrow('REPORTS_LIVE_CACHE_TTL_SECONDS');
+    });
+
+    it('should accept a TTL of 1 second', () => {
+      process.env.NODE_ENV = 'production';
+      const config = {
+        ...validConfiguration,
+        REPORTS_LIVE_CACHE_TTL_SECONDS: 1,
+      };
+
+      expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+        config,
+      );
+    });
+  });
+
   describe('ENCRYPTION validation', () => {
     beforeEach(() => {
       process.env.NODE_ENV = 'production';

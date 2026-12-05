@@ -161,6 +161,19 @@ export const RootConfigurationSchema = z
       .int()
       .min(0)
       .optional(),
+    FF_WORKSPACE_REPORTS: z.string().optional(),
+    REPORTS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    REPORTS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    REPORTS_LIVE_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).optional(),
+    REPORTS_LIVE_MAX_CONCURRENT_REQUESTS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),

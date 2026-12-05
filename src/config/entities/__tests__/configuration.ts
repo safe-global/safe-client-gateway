@@ -108,6 +108,21 @@ export default (): ReturnType<typeof configuration> => ({
       },
     },
   },
+  reports: {
+    rateLimit: {
+      max: faker.number.int({ min: 100, max: 1_000 }),
+      windowSeconds: faker.number.int({ min: 10, max: 60 }),
+    },
+    live: {
+      cacheTtlSeconds: faker.number.int({ min: 10, max: 60 }),
+      maxConcurrentRequests: faker.number.int({ min: 1, max: 5 }),
+    },
+    bridgedAssets: {
+      [faker.string.numeric(5)]: {
+        [faker.finance.currencyCode()]: faker.finance.ethereumAddress(),
+      },
+    },
+  },
   portfolio: {
     cache: {
       ttlSeconds: faker.number.int({ min: 10, max: 300 }),
@@ -278,6 +293,7 @@ export default (): ReturnType<typeof configuration> => ({
     safenet: false,
     guardPolicies: true,
     monthEndCapture: false,
+    workspaceReports: false,
   },
   httpClient: {
     requestTimeout: faker.number.int(),
