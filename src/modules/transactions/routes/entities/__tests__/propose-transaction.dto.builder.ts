@@ -22,7 +22,7 @@ export function nestedTransactionDtoBuilder(): IBuilder<NestedTransactionDto> {
     .with('gasToken', getAddress(faker.finance.ethereumAddress()))
     .with('refundReceiver', getAddress(faker.finance.ethereumAddress()))
     .with('nonce', faker.string.numeric())
-    .with('notes', faker.lorem.words(3));
+    .with('notes', null);
 }
 
 export function proposeTransactionDtoBuilder(): IBuilder<ProposeTransactionDto> {

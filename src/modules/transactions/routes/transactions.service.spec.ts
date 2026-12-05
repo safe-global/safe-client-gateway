@@ -23,7 +23,6 @@ import type { ModuleTransactionMapper } from '#/modules/transactions/routes/mapp
 import type { ModuleTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction-details.mapper';
 import type { MultisigTransactionMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction.mapper';
 import type { MultisigTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction-details.mapper';
-import type { MultisigTransactionNoteMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction-note.mapper';
 import type { QueuedItemsMapper } from '#/modules/transactions/routes/mappers/queued-items/queued-items.mapper';
 import type { TransactionPreviewMapper } from '#/modules/transactions/routes/mappers/transaction-preview.mapper';
 import type { TransactionsHistoryMapper } from '#/modules/transactions/routes/mappers/transactions-history.mapper';
@@ -69,7 +68,6 @@ describe('TransactionsService', () => {
       {} as TransactionPreviewMapper,
       {} as ModuleTransactionDetailsMapper,
       {} as MultisigTransactionDetailsMapper,
-      {} as MultisigTransactionNoteMapper,
       {} as TransferDetailsMapper,
       mockLoggingService,
       {} as ITokenRepository,
