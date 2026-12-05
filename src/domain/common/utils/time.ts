@@ -31,3 +31,14 @@ export const fromSecondsTimestamp = (
     ? null
     : new Date(milliseconds);
 };
+
+/**
+ * The last day of a month at 00:00 UTC, such as 28 February.
+ *
+ * @param year - The year
+ * @param month - The month, 0 for January; past 11 it rolls into the next
+ *   year and below 0 into the year before
+ */
+export function getLastDayOfMonth(year: number, month: number): Date {
+  return new Date(Date.UTC(year, month + 1, 0));
+}

@@ -338,6 +338,36 @@ describe('SpaceEncryptionService', () => {
     });
   });
 
+  describe('month end payload', () => {
+    const periodEnd = '2026-11-30';
+
+    it('encrypts the whole payload under the space scope and its period', async () => {
+      const payload = { safes: [{ chainId: faker.string.numeric() }] };
+
+      await expect(
+        target.encryptMonthEndPayload(spaceId, periodEnd, payload),
+      ).resolves.toBe(`enc:${JSON.stringify(payload)}`);
+      expect(fieldCryptoService.encrypt).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify(payload),
+        { spaceId: String(spaceId), periodEnd },
+      );
+    });
+
+    it('decrypts the whole payload under the space scope and its period', async () => {
+      const payload = { safes: [] };
+      const value = ciphertext();
+      fieldCryptoService.decrypt.mockResolvedValue(JSON.stringify(payload));
+
+      await expect(
+        target.decryptMonthEndPayload(spaceId, periodEnd, value),
+      ).resolves.toStrictEqual(payload);
+      expect(fieldCryptoService.decrypt).toHaveBeenCalledExactlyOnceWith(
+        value,
+        { spaceId: String(spaceId), periodEnd },
+      );
+    });
+  });
+
   describe('tag names', () => {
     it('encrypts a tag name under the space context', async () => {
       const name = faker.word.noun();

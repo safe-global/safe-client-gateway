@@ -60,6 +60,14 @@ export function createMockSpaceEncryptionService(): MockedObject<SpaceEncryption
     decryptSetupPayload: vi.fn((_spaceId: number, payload: string) =>
       Promise.resolve(JSON.parse(payload)),
     ),
+    encryptMonthEndPayload: vi.fn(
+      (_spaceId: number, _periodEnd: string, payload: unknown) =>
+        Promise.resolve(JSON.stringify(payload)),
+    ),
+    decryptMonthEndPayload: vi.fn(
+      (_spaceId: number, _periodEnd: string, payload: string) =>
+        Promise.resolve(JSON.parse(payload)),
+    ),
     encryptTagName: vi.fn((_spaceId: number, name: string) =>
       Promise.resolve(name),
     ),

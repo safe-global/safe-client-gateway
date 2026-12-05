@@ -9,7 +9,8 @@ import type { SpaceSetupPayload } from '#/modules/spaces/domain/setup/entities/s
  * space Safes, address-book items/requests, and audit-log payloads.
  *
  * A thin wrapper over {@link KmsEncryptionService} that builds the
- * `{ spaceId }` encryption context so repositories never handle it directly.
+ * `{ spaceId }` encryption context, `{ spaceId, periodEnd }` for a month end,
+ * so repositories never handle it directly.
  * All crypto mechanics and gating (enabled/disabled, plaintext passthrough
  * while disabled) live in {@link KmsEncryptionService}.
  */
@@ -22,6 +23,17 @@ export class SpaceEncryptionService {
 
   private context(spaceId: number): Record<string, string> {
     return { spaceId: String(spaceId) };
+  }
+
+  /**
+   * The space scope plus the period, so a month end's payload cannot be
+   * moved into another month's row of the same space.
+   */
+  private monthEndContext(
+    spaceId: number,
+    periodEnd: string,
+  ): Record<string, string> {
+    return { ...this.context(spaceId), periodEnd };
   }
 
   isEncrypted(value: string): boolean {
@@ -176,7 +188,7 @@ export class SpaceEncryptionService {
     spaceId: number,
     payload: unknown,
   ): Promise<string> {
-    return await this.encryptJson(spaceId, payload);
+    return await this.encryptJson(this.context(spaceId), payload);
   }
 
   /**
@@ -189,7 +201,7 @@ export class SpaceEncryptionService {
     spaceId: number,
     payload: string,
   ): Promise<unknown> {
-    return await this.decryptJson(spaceId, payload);
+    return await this.decryptJson(this.context(spaceId), payload);
   }
 
   /**
@@ -200,7 +212,7 @@ export class SpaceEncryptionService {
     spaceId: number,
     payload: SpaceSetupPayload,
   ): Promise<string> {
-    return await this.encryptJson(spaceId, payload);
+    return await this.encryptJson(this.context(spaceId), payload);
   }
 
   /** Reverse of {@link encryptSetupPayload}; the caller parses the result. */
@@ -208,19 +220,52 @@ export class SpaceEncryptionService {
     spaceId: number,
     payload: string,
   ): Promise<unknown> {
-    return await this.decryptJson(spaceId, payload);
+    return await this.decryptJson(this.context(spaceId), payload);
   }
 
-  private async encryptJson(spaceId: number, value: unknown): Promise<string> {
-    return await this.kmsEncryption.encrypt(
-      JSON.stringify(value),
-      this.context(spaceId),
+  /**
+   * Encrypts the Safes and holdings of a month end as one blob under the
+   * space scope and its period (`YYYY-MM-DD`, as the row stores it).
+   */
+  async encryptMonthEndPayload(
+    spaceId: number,
+    periodEnd: string,
+    payload: unknown,
+  ): Promise<string> {
+    return await this.encryptJson(
+      this.monthEndContext(spaceId, periodEnd),
+      payload,
     );
   }
 
-  private async decryptJson(spaceId: number, value: string): Promise<unknown> {
-    const json = await this.kmsEncryption.decrypt(value, this.context(spaceId));
-    return JSON.parse(json);
+  /**
+   * Reverse of {@link encryptMonthEndPayload}; the caller parses the result.
+   * A payload encrypted for another period fails like any other ciphertext
+   * that does not authenticate.
+   */
+  async decryptMonthEndPayload(
+    spaceId: number,
+    periodEnd: string,
+    payload: string,
+  ): Promise<unknown> {
+    return await this.decryptJson(
+      this.monthEndContext(spaceId, periodEnd),
+      payload,
+    );
+  }
+
+  private async encryptJson(
+    context: Record<string, string>,
+    value: unknown,
+  ): Promise<string> {
+    return await this.kmsEncryption.encrypt(JSON.stringify(value), context);
+  }
+
+  private async decryptJson(
+    context: Record<string, string>,
+    value: string,
+  ): Promise<unknown> {
+    return JSON.parse(await this.kmsEncryption.decrypt(value, context));
   }
 
   /** Decrypts the address+name members of a list of entries, per entry. */
