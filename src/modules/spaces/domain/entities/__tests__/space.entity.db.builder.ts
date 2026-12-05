@@ -18,5 +18,6 @@ export function spaceBuilder(): IBuilder<Space> {
     .with(
       'experimentalFeatures',
       faker.helpers.arrayElements(ExperimentalFeatures),
-    );
+    )
+    .with('settings', { currency: faker.finance.currencyCode() });
 }

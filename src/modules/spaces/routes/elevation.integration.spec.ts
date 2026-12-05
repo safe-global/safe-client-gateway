@@ -81,6 +81,13 @@ const GATED_ROUTES: Array<Route> = [
     method: 'delete',
     path: (id) => `/v1/spaces/${id}`,
   },
+  // Sets the currency of every value the whole Workspace sees.
+  {
+    name: 'PATCH /v1/spaces/:spaceId/settings',
+    method: 'patch',
+    path: (id) => `/v1/spaces/${id}/settings`,
+    body: { currency: 'EUR' },
+  },
   // A stolen session could add an invite to a pending setup that the real
   // user later starts.
   {
@@ -180,6 +187,11 @@ const UNGATED_ROUTES: Array<Route> = [
     name: 'GET /v1/spaces/entitlements',
     method: 'get',
     path: () => '/v1/spaces/entitlements',
+  },
+  {
+    name: 'GET /v1/spaces/:spaceId/settings',
+    method: 'get',
+    path: (id) => `/v1/spaces/${id}/settings`,
   },
   {
     name: 'GET /v1/spaces/:spaceId/members',
