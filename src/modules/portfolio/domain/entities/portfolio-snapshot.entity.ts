@@ -16,4 +16,9 @@ export type PortfolioSnapshotArgs = {
   fiatCode: string;
   trusted: boolean;
   isTestnet: boolean;
+  /**
+   * Skips the cache read and any fetch already in flight, so the result is
+   * fetched after the call starts. The result is still cached.
+   */
+  fresh?: boolean;
 };
