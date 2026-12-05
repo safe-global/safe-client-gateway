@@ -16,6 +16,10 @@ import { IChainsRepository } from '#/modules/chains/domain/chains.repository.int
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import type { PortfolioSnapshot } from '#/modules/portfolio/domain/entities/portfolio-snapshot.entity';
 import { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
+import {
+  getZerionChainIds,
+  isZerionChain,
+} from '#/modules/portfolio/domain/zerion-chain-routing';
 import type { PortfolioSummary } from '#/modules/portfolio/routes/v2/entities/portfolio-summary.dto.entity';
 import type {
   PortfolioSummaryRequest,
@@ -95,12 +99,17 @@ export class PortfolioSummariesV2Service {
         trusted: args.trusted,
       }),
     );
-    const zerionChainIds = await this.getZerionChainIds(
-      safes.map(({ chain }) => chain),
-    );
+    // A failed chain list falls back to the Transaction Service.
+    const { chainIds: zerionChainIds } = await getZerionChainIds({
+      chains: safes.map(({ chain }) => chain),
+      zerionEnabled: this.zerionEnabled,
+      zerionTestnetsEnabled: this.zerionTestnetsEnabled,
+      zerionRepository: this.zerionRepository,
+      loggingService: this.loggingService,
+      source: 'PortfolioSummariesV2Service',
+    });
     const onZerion = (safe: ResolvedSafe): boolean =>
-      zerionChainIds.get(safe.chain.isTestnet)?.has(safe.chain.chainId) ??
-      false;
+      isZerionChain(zerionChainIds, safe.chain);
     const snapshots = await this.fetchSnapshotsOncePerWallet(
       safes.filter(onZerion),
     );
@@ -188,39 +197,6 @@ export class PortfolioSummariesV2Service {
       }
     });
     return resolved;
-  }
-
-  /** A failed lookup leaves that environment empty, so its Safes fall back to the Transaction Service. */
-  private async getZerionChainIds(
-    chains: Array<Chain>,
-  ): Promise<Map<boolean, Set<string>>> {
-    const chainIds = new Map<boolean, Set<string>>();
-    if (!this.zerionEnabled) {
-      return chainIds;
-    }
-    const environments = new Set(
-      chains
-        .filter((chain) => this.zerionTestnetsEnabled || !chain.isTestnet)
-        .map((chain) => chain.isTestnet),
-    );
-    await Promise.all(
-      [...environments].map(async (isTestnet) => {
-        try {
-          const mapping =
-            await this.zerionRepository.getChainIdToNetworkMapping(isTestnet);
-          chainIds.set(isTestnet, new Set(Object.keys(mapping)));
-        } catch (error) {
-          this.loggingService.warn({
-            type: LogType.ZerionChainListError,
-            source: 'PortfolioSummariesV2Service',
-            event: 'Zerion chain lookup failed',
-            isTestnet,
-            detail: asError(error).message,
-          });
-        }
-      }),
-    );
-    return chainIds;
   }
 
   /** One snapshot covers every chain of an address, so it is fetched once per (address, environment). */

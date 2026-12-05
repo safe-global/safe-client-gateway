@@ -73,6 +73,7 @@ import { TargetedMessagingModule } from '#/modules/targeted-messaging/targeted-m
 import { SpaceTransactionsModule } from '#/modules/transactions/space-transactions.module';
 import { TransactionsModule } from '#/modules/transactions/transactions.module';
 import { UsersModule } from '#/modules/users/users.module';
+import { WorkspaceReportsModule } from '#/modules/workspace-reports/workspace-reports.module';
 import { DataSourceErrorFilter } from '#/routes/common/filters/data-source-error.filter';
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { ZodErrorFilter } from '#/routes/common/filters/zod-error.filter';
@@ -135,6 +136,7 @@ export class AppModule implements NestModule {
               SpaceTransactionsModule,
               PoliciesModule,
               SurveysModule,
+              WorkspaceReportsModule,
             ]
           : []),
         ...(isBillingServiceFeatureEnabled && isUsersFeatureEnabled

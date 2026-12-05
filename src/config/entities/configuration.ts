@@ -1048,6 +1048,14 @@ export default () => ({
       },
     },
   },
+  workspaceReports: {
+    // Caps the concurrent Zerion and Transaction Service calls one Workspace
+    // report makes.
+    batchSize: Number.parseInt(
+      process.env.WORKSPACE_REPORTS_BATCH_SIZE ?? `${5}`,
+      10,
+    ),
+  },
   // Field-level encryption via AWS KMS. Values are encrypted directly by
   // KMS, bound to their owner via the KMS encryption context; a KMS-wrapped
   // HMAC key computes blind indexes for lookups/uniqueness. Domain-free:

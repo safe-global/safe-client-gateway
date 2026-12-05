@@ -366,6 +366,54 @@ describe('AddressBookItemsRepository', () => {
     });
   });
 
+  describe('findByAddresses', () => {
+    it('returns the items of the given addresses only', async () => {
+      const { spaceId, authPayload } = await createSpaceAsAdmin();
+      const [wanted, ...others] = faker.helpers.multiple(
+        () => addressBookItemBuilder().build(),
+        { count: { min: 2, max: 4 } },
+      );
+      await addressBookItemsRepository.upsertMany({
+        userId: Number(authPayload.sub),
+        spaceId,
+        addressBookItems: [wanted, ...others],
+      });
+      const unknownAddress = getAddress(faker.finance.ethereumAddress());
+
+      const actual = await addressBookItemsRepository.findByAddresses({
+        spaceId,
+        addresses: [wanted.address, unknownAddress],
+      });
+
+      expect(actual).toEqual([
+        expect.objectContaining({
+          address: wanted.address,
+          name: wanted.name,
+          chainIds: wanted.chainIds,
+        }),
+      ]);
+    });
+
+    it('does not return the item of another Space with the same address', async () => {
+      const { spaceId: spaceId1, authPayload: authPayload1 } =
+        await createSpaceAsAdmin();
+      const { spaceId: spaceId2 } = await createSpaceAsAdmin();
+      const item = addressBookItemBuilder().build();
+      await addressBookItemsRepository.upsertMany({
+        userId: Number(authPayload1.sub),
+        spaceId: spaceId1,
+        addressBookItems: [item],
+      });
+
+      const actual = await addressBookItemsRepository.findByAddresses({
+        spaceId: spaceId2,
+        addresses: [item.address],
+      });
+
+      expect(actual).toEqual([]);
+    });
+  });
+
   describe('findItemIdsByAddresses', () => {
     it('maps each lowercased address in the book to its item id and omits the others', async () => {
       const { spaceId, authPayload } = await createSpaceAsAdmin();

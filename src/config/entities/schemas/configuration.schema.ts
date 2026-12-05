@@ -218,6 +218,7 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
+    WORKSPACE_REPORTS_BATCH_SIZE: z.coerce.number().int().min(1).optional(),
     PORTFOLIO_CACHE_TTL_AFTER_TRANSACTION_SECONDS: z.coerce
       .number()
       .int()

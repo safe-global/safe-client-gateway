@@ -60,6 +60,25 @@ export class AddressBookItemsRepository implements IAddressBookItemsRepository {
     );
   }
 
+  public async findByAddresses(args: {
+    spaceId: Space['id'];
+    addresses: Array<Address>;
+  }): Promise<Array<AddressBookDbItem>> {
+    if (args.addresses.length === 0) {
+      return [];
+    }
+    const repository = await this.db.getRepository(DbAddressBookItem);
+    const matches = await this.findMatchingItems({
+      repository,
+      spaceId: args.spaceId,
+      inputs: args.addresses.map((address) => ({ address })),
+    });
+    return await this.spaceEncryptionService.decryptAddressBookItems(
+      args.spaceId,
+      matches.map(({ row }) => row),
+    );
+  }
+
   public async upsertMany(args: {
     userId: User['id'];
     spaceId: Space['id'];

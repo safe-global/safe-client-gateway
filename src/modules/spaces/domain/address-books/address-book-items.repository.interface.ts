@@ -23,6 +23,20 @@ export interface IAddressBookItemsRepository {
   findAllBySpaceId(spaceId: Space['id']): Promise<Array<AddressBookDbItem>>;
 
   /**
+   * Finds the Space's AddressBookItems for the given addresses, decrypting
+   * only those: the lookup goes through the blind index, as
+   * {@link findItemIdsByAddresses} does.
+   *
+   * @param args.spaceId - The ID of the Space.
+   * @param args.addresses - The addresses to look up.
+   * @returns the items found; an address that is not in the book has none.
+   */
+  findByAddresses(args: {
+    spaceId: Space['id'];
+    addresses: Array<Address>;
+  }): Promise<Array<AddressBookDbItem>>;
+
+  /**
    * Upserts AddressBookItems.
    *
    * For each item, the address is compared against existing items in the Space.

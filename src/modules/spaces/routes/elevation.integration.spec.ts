@@ -226,6 +226,11 @@ const UNGATED_ROUTES: Array<Route> = [
     path: (id) => `/v1/spaces/${id}/address-book/requests`,
   },
   {
+    name: 'GET /v1/spaces/:spaceId/reports/now',
+    method: 'get',
+    path: (id) => `/v1/spaces/${id}/reports/now`,
+  },
+  {
     name: 'PATCH /v1/spaces/:spaceId/members/alias',
     method: 'patch',
     path: (id) => `/v1/spaces/${id}/members/alias`,
