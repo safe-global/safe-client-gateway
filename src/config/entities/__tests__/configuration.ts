@@ -263,6 +263,7 @@ export default (): ReturnType<typeof configuration> => ({
     spaceAuditLog: true,
     mfaStepUp: true,
     safeShieldCoreDisabled: false,
+    workspaceNotes: true,
     safenet: false,
     guardPolicies: true,
   },
@@ -554,6 +555,10 @@ export default (): ReturnType<typeof configuration> => ({
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
       addressBookRequestCreation: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+      transactionNotes: {
         max: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
