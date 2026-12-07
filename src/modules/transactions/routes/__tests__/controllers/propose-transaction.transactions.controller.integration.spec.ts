@@ -40,7 +40,11 @@ import { safeQueueMultisigTransactionFrom } from '#/modules/safe-queue/entities/
 import { safeQueueDelegateBuilder } from '#/modules/safe-queue/entities/__tests__/safe-queue-delegate.builder';
 import type { SafeQueueDelegate } from '#/modules/safe-queue/entities/delegate.entity';
 import { tokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
-import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
+import {
+  nestedTransactionDtoBuilder,
+  proposeTransactionDtoBuilder,
+} from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
+import { PUBLIC_NOTES_READ_ONLY_MESSAGE } from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -115,6 +119,58 @@ describe('Propose transaction - Transactions Controller', () => {
         path: ['value'],
         message: 'Invalid input: expected string, received number',
       });
+  });
+
+  it('should reject a proposal with a public note, without proposing it', async () => {
+    const chainId = faker.string.numeric();
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+    const proposeTransactionDto = proposeTransactionDtoBuilder()
+      .with(
+        'origin',
+        JSON.stringify({
+          name: faker.company.name(),
+          url: faker.internet.url({ appendSlash: false }),
+          note: faker.lorem.sentence(),
+        }),
+      )
+      .build();
+
+    await request(app.getHttpServer())
+      .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
+      .send(proposeTransactionDto)
+      .expect(422)
+      .expect({
+        statusCode: 422,
+        code: 'custom',
+        path: ['origin'],
+        message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+      });
+    expect(networkService.post).not.toHaveBeenCalled();
+  });
+
+  it('should reject a nested proposal with a public note on the child, without proposing it', async () => {
+    const chainId = faker.string.numeric();
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+    const proposeTransactionDto = proposeTransactionDtoBuilder()
+      .with(
+        'nestedTransaction',
+        nestedTransactionDtoBuilder()
+          .with('notes', faker.lorem.sentence())
+          .build(),
+      )
+      .build();
+
+    await request(app.getHttpServer())
+      .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
+      .send(proposeTransactionDto)
+      .expect(422)
+      .expect({
+        statusCode: 422,
+        code: 'custom',
+        path: ['nestedTransaction', 'notes'],
+        message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+      });
+    expect(networkService.post).not.toHaveBeenCalled();
   });
 
   it.each(Object.values(SignatureType))(

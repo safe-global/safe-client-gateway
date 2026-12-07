@@ -36,7 +36,14 @@ export class NestedTransactionDto implements DomainNestedTransactionDto {
   refundReceiver!: Address | null;
   @ApiProperty({ description: "The nested Safe's nonce" })
   nonce!: string;
-  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 200 })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: 200,
+    deprecated: true,
+    description:
+      'Must be null or blank: public notes are read-only, and a note with text is rejected.',
+  })
   notes!: string | null;
 }
 
@@ -71,7 +78,12 @@ export class ProposeTransactionDto implements DomainProposeTransactionDto {
   sender!: Address;
   @ApiPropertyOptional({ type: String, nullable: true })
   signature!: Hex | null;
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'JSON origin metadata, such as `name` and `url`. A `note` with text is rejected: public notes are read-only.',
+  })
   origin!: string | null;
   @ApiPropertyOptional({
     type: NestedTransactionDto,
