@@ -26,6 +26,7 @@ import type { GetPortfolioDto } from '#/modules/portfolio/v1/entities/get-portfo
 import { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
 import { GetPortfolioDtoSchema } from '#/modules/portfolio/v1/entities/schemas/get-portfolio.dto.schema';
 import { PortfolioClearRateLimitGuard } from '#/modules/portfolio/v1/guards/portfolio-clear-rate-limit.guard';
+import { PortfolioRateLimitGuard } from '#/modules/portfolio/v1/guards/portfolio-rate-limit.guard';
 import { PortfolioRouteGuard } from '#/modules/portfolio/v1/guards/portfolio-route.guard';
 import { PortfolioApiService } from '#/modules/portfolio/v1/portfolio.service';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
@@ -97,6 +98,8 @@ export class PortfolioController {
   @ApiUnprocessableEntityResponse({
     description: 'Invalid address, or chainIds missing or invalid',
   })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @UseGuards(PortfolioRateLimitGuard)
   @Get('/portfolio/:address')
   public getPortfolio(
     @Param('address', new ValidationPipe(AddressSchema))

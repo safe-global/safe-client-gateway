@@ -126,6 +126,10 @@ describe('Portfolio Controller', () => {
         },
         portfolio: {
           ...defaultConfiguration.portfolio,
+          rateLimit: {
+            ...defaultConfiguration.portfolio.rateLimit,
+            max: rateLimitMax,
+          },
           clear: {
             ...defaultConfiguration.portfolio.clear,
             rateLimit: {
@@ -239,6 +243,63 @@ describe('Portfolio Controller', () => {
         .expect(422);
 
       expect(networkService.get).not.toHaveBeenCalled();
+    });
+
+    it('GET /v1/portfolio/:address returns 429 once the rate limit is reached, without calling Zerion', async () => {
+      const chain = chainBuilder().with('isTestnet', false).build();
+      const address = getAddress(faker.finance.ethereumAddress());
+      mockSafe({ chain, address });
+
+      for (let i = 0; i < rateLimitMax; i++) {
+        await request(app.getHttpServer())
+          .get(`/v1/portfolio/${address}`)
+          .query({ chainIds: chain.chainId })
+          .expect(200);
+      }
+      networkService.get.mockClear();
+      await request(app.getHttpServer())
+        .get(`/v1/portfolio/${address}`)
+        .query({ chainIds: chain.chainId })
+        .expect(429);
+
+      expect(networkService.get).not.toHaveBeenCalled();
+    });
+
+    it('GET /v1/portfolio/:address counts each address against the same rate limit', async () => {
+      const chain = chainBuilder().with('isTestnet', false).build();
+      const addresses = faker.helpers.uniqueArray(
+        () => getAddress(faker.finance.ethereumAddress()),
+        rateLimitMax + 1,
+      );
+
+      for (const address of addresses.slice(0, rateLimitMax)) {
+        mockSafe({ chain, address });
+        await request(app.getHttpServer())
+          .get(`/v1/portfolio/${address}`)
+          .query({ chainIds: chain.chainId })
+          .expect(200);
+      }
+      await request(app.getHttpServer())
+        .get(`/v1/portfolio/${addresses[rateLimitMax]}`)
+        .query({ chainIds: chain.chainId })
+        .expect(429);
+    });
+
+    it('GET /v1/portfolio/:address and DELETE /v1/portfolio/:address have separate rate limits', async () => {
+      const chain = chainBuilder().with('isTestnet', false).build();
+      const address = getAddress(faker.finance.ethereumAddress());
+      mockSafe({ chain, address });
+
+      for (let i = 0; i < rateLimitMax; i++) {
+        await request(app.getHttpServer())
+          .get(`/v1/portfolio/${address}`)
+          .query({ chainIds: chain.chainId })
+          .expect(200);
+      }
+      await request(app.getHttpServer())
+        .delete(`/v1/portfolio/${address}`)
+        .query({ chainId: chain.chainId })
+        .expect(204);
     });
 
     it('DELETE /v1/portfolio/:address clears the caches of a Safe', async () => {

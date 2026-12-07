@@ -194,6 +194,13 @@ export default () => ({
         process.env.PORTFOLIO_DUST_THRESHOLD_USD ?? `${0.001}`,
       ),
     },
+    rateLimit: {
+      max: Number.parseInt(process.env.PORTFOLIO_RATE_LIMIT_MAX ?? `${30}`, 10),
+      windowSeconds: Number.parseInt(
+        process.env.PORTFOLIO_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        10,
+      ),
+    },
     summaries: {
       rateLimit: {
         max: Number.parseInt(
@@ -225,6 +232,15 @@ export default () => ({
           10,
         ),
       },
+    },
+  },
+  positions: {
+    rateLimit: {
+      max: Number.parseInt(process.env.POSITIONS_RATE_LIMIT_MAX ?? `${30}`, 10),
+      windowSeconds: Number.parseInt(
+        process.env.POSITIONS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        10,
+      ),
     },
   },
   blockchain: {
