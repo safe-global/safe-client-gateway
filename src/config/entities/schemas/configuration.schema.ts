@@ -151,6 +151,7 @@ export const RootConfigurationSchema = z
     FF_SAFENET: z.string().optional(),
     FF_GUARD_POLICIES: z.string().optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
+    FF_WORKSPACE_NOTES: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),
@@ -373,6 +374,16 @@ export const RootConfigurationSchema = z
       .min(1)
       .optional(),
     SPACES_TRANSACTION_NOTES_DELETE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_TRANSACTION_NOTES_RATE_LIMIT_MAX: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS: z.coerce
       .number()
       .int()
       .min(1)
