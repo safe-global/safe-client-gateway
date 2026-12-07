@@ -13,7 +13,7 @@ export class TransactionQueuedItem extends QueuedItem {
   @ApiProperty()
   transaction: Transaction;
   @ApiProperty({ enum: ConflictType })
-  conflictType: string;
+  conflictType: ConflictType;
 
   constructor(transaction: Transaction, conflictType: ConflictType) {
     super(QueuedItemType.Transaction);

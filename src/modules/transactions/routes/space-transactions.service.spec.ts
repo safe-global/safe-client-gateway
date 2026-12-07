@@ -18,9 +18,13 @@ import {
   LabelQueuedItem,
 } from '#/modules/transactions/routes/entities/queued-items/label-queued-item.entity';
 import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
-import type { SpaceQueue } from '#/modules/transactions/routes/entities/space-queued-item-page.entity';
+import type {
+  SpaceQueue,
+  SpaceQueueItems,
+} from '#/modules/transactions/routes/entities/space-queued-item-page.entity';
 import { Transaction } from '#/modules/transactions/routes/entities/transaction.entity';
 import { TransactionStatus } from '#/modules/transactions/routes/entities/transaction-status.entity';
+import type { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import { SpaceTransactionsService } from '#/modules/transactions/routes/space-transactions.service';
 import type { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
@@ -68,6 +72,10 @@ const mockChainsRepository = vi.mocked({
   getChain: vi.fn(),
 } as MockedObject<IChainsRepository>);
 
+const mockSpaceTransactionNotesService = vi.mocked({
+  attachToQueue: vi.fn(),
+} as MockedObject<SpaceTransactionNotesService>);
+
 describe('SpaceTransactionsService', () => {
   let target: SpaceTransactionsService;
   const spaceId = faker.number.int({ min: 1 });
@@ -84,8 +92,38 @@ describe('SpaceTransactionsService', () => {
       mockTransactionsService,
       mockAddressBookItemsRepository,
       mockChainsRepository,
+      mockSpaceTransactionNotesService,
     );
     mockWalletsRepository.findByUser.mockResolvedValue([]);
+    mockSpaceTransactionNotesService.attachToQueue.mockImplementation(
+      ({ results }) => Promise.resolve(results),
+    );
+  });
+
+  it('returns the results with their Workspace notes attached', async () => {
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+    const withNotes: SpaceQueueItems = {
+      [safeAddress]: { [faker.string.numeric({ length: 3 })]: [] },
+    };
+    mockMembersRepository.findOne.mockResolvedValue(
+      memberBuilder().with('id', userId).build(),
+    );
+    mockSpaceSafesRepository.findBySpaceId.mockResolvedValue([]);
+    mockTransactionsService.getTransactionQueueForSafes.mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: {},
+      unavailableSafes: [],
+    });
+    mockSpaceTransactionNotesService.attachToQueue.mockResolvedValue(withNotes);
+
+    const actual = await target.getTransactionQueue({ spaceId, authPayload });
+
+    expect(actual.results).toBe(withNotes);
+    expect(mockSpaceTransactionNotesService.attachToQueue).toHaveBeenCalledWith(
+      { spaceId, userId, results: {} },
+    );
   });
 
   it('returns the queue of every Safe in the Space to an active member', async () => {

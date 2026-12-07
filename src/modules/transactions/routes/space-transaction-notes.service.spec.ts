@@ -35,14 +35,27 @@ import {
   nestedTransactionDtoBuilder,
   proposeTransactionDtoBuilder,
 } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
+import { transferTransactionInfoBuilder } from '#/modules/transactions/routes/entities/__tests__/transfer-transaction-info.builder';
+import { ConflictType } from '#/modules/transactions/routes/entities/conflict-type.entity';
+import { MultisigExecutionInfo } from '#/modules/transactions/routes/entities/multisig-execution-info.entity';
+import { ConflictHeaderQueuedItem } from '#/modules/transactions/routes/entities/queued-items/conflict-header-queued-item.entity';
+import {
+  LabelItem,
+  LabelQueuedItem,
+} from '#/modules/transactions/routes/entities/queued-items/label-queued-item.entity';
+import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
+import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
 import type { SpaceProposeTransactionDto } from '#/modules/transactions/routes/entities/space-propose-transaction.dto.entity';
+import { Transaction } from '#/modules/transactions/routes/entities/transaction.entity';
 import type { TransactionDetails } from '#/modules/transactions/routes/entities/transaction-details/transaction-details.entity';
+import { TransactionStatus } from '#/modules/transactions/routes/entities/transaction-status.entity';
 import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import type { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+import { AddressInfo } from '#/routes/common/entities/address-info.entity';
 
 const APPROVE_HASH_ABI = parseAbi([
   'function approveHash(bytes32 hashToApprove)',
@@ -181,6 +194,7 @@ describe('SpaceTransactionNotesService', () => {
       warn: vi.fn(),
     } as MockedObject<ILoggingService>;
     configurationService = new FakeConfigurationService();
+    configurationService.set('features.workspaceNotes', true);
     configurationService.set(
       'spaces.transactionNotes.deleteWindowSeconds',
       DELETE_WINDOW_SECONDS,
@@ -911,6 +925,217 @@ describe('SpaceTransactionNotesService', () => {
         expect.objectContaining({ status: HttpStatus.FORBIDDEN }),
       );
       expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('attachToQueue', () => {
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+    function transactionItem(safeTxHash: Hex): TransactionQueuedItem {
+      return new TransactionQueuedItem(
+        new Transaction(
+          `multisig_${safeAddress}_${safeTxHash}`,
+          Date.now(),
+          TransactionStatus.AwaitingConfirmations,
+          transferTransactionInfoBuilder().build(),
+          new MultisigExecutionInfo(
+            faker.number.int({ min: 0, max: 1_000 }),
+            faker.number.int({ min: 2, max: 10 }),
+            faker.number.int({ min: 0, max: 1 }),
+            [new AddressInfo(safeAddress)],
+          ),
+        ),
+        ConflictType.None,
+      );
+    }
+
+    it('gives every transaction a null note, without a lookup, when the feature flag is off', async () => {
+      configurationService.set('features.workspaceNotes', false);
+      target = buildService();
+      const chainId = faker.string.numeric();
+      const item = transactionItem(safeTxHashBuilder());
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: { [safeAddress]: { [chainId]: [item] } },
+      });
+
+      expect(results).toStrictEqual({
+        [safeAddress]: {
+          [chainId]: [
+            new SpaceTransactionQueuedItem(
+              item.transaction,
+              ConflictType.None,
+              null,
+            ),
+          ],
+        },
+      });
+      expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+    });
+
+    it('keeps the queue, with null notes, when the notes lookup fails', async () => {
+      const chainId = faker.string.numeric({ length: 6 });
+      const item = transactionItem(safeTxHashBuilder());
+      const error = new Error(faker.lorem.sentence());
+      notesRepository.findByTransactions.mockRejectedValue(error);
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: { [safeAddress]: { [chainId]: [item] } },
+      });
+
+      expect(results).toStrictEqual({
+        [safeAddress]: {
+          [chainId]: [
+            new SpaceTransactionQueuedItem(
+              item.transaction,
+              ConflictType.None,
+              null,
+            ),
+          ],
+        },
+      });
+      expect(loggingService.error).toHaveBeenCalledWith({
+        message: 'Workspace notes not attached to the queue',
+        spaceId,
+        error: error.message,
+      });
+    });
+
+    it('looks up the notes of a chain once, across its Safes', async () => {
+      const chainId = faker.string.numeric({ length: 6 });
+      const otherSafeAddress = getAddress(faker.finance.ethereumAddress());
+      const [hash, otherHash] = [safeTxHashBuilder(), safeTxHashBuilder()];
+      const [item, otherItem] = [hash, otherHash].map(transactionItem);
+      const otherNote = spaceTransactionNoteBuilder()
+        .with('spaceId', spaceId)
+        .with('chainId', chainId)
+        .with('safeAddress', otherSafeAddress)
+        .with('safeTxHash', otherHash)
+        .build();
+      notesRepository.findByTransactions.mockResolvedValue([otherNote]);
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: {
+          [safeAddress]: { [chainId]: [item] },
+          [otherSafeAddress]: { [chainId]: [otherItem] },
+        },
+      });
+
+      expect(notesRepository.findByTransactions).toHaveBeenCalledTimes(1);
+      expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
+        spaceId,
+        chainId,
+        safeTxHashes: [hash, otherHash],
+        withText: true,
+        withSafeAddress: false,
+      });
+      expect(results[safeAddress][chainId]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          item.transaction,
+          ConflictType.None,
+          null,
+        ),
+      ]);
+      expect(results[otherSafeAddress][chainId]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          otherItem.transaction,
+          ConflictType.None,
+          expect.objectContaining({
+            safeTxHash: otherHash,
+            text: otherNote.note,
+          }),
+        ),
+      ]);
+    });
+
+    it('attaches notes per chain and keeps label and conflict header items', async () => {
+      const [chainA, chainB] = faker.helpers.uniqueArray(
+        () => faker.string.numeric({ length: 6 }),
+        2,
+      );
+      const [hashA1, hashA2, hashB] = [
+        safeTxHashBuilder(),
+        safeTxHashBuilder(),
+        safeTxHashBuilder(),
+      ];
+      const label = new LabelQueuedItem(LabelItem.Next);
+      const conflictHeader = new ConflictHeaderQueuedItem(
+        faker.number.int({ min: 0, max: 1_000 }),
+      );
+      const [itemA1, itemA2, itemB] = [hashA1, hashA2, hashB].map(
+        transactionItem,
+      );
+      const noteA1 = spaceTransactionNoteBuilder()
+        .with('spaceId', spaceId)
+        .with('chainId', chainA)
+        .with('safeAddress', safeAddress)
+        .with('safeTxHash', hashA1)
+        .build();
+      const noteB = spaceTransactionNoteBuilder()
+        .with('spaceId', spaceId)
+        .with('chainId', chainB)
+        .with('safeAddress', safeAddress)
+        .with('safeTxHash', hashB)
+        .build();
+      notesRepository.findByTransactions.mockImplementation((args) =>
+        Promise.resolve(args.chainId === chainA ? [noteA1] : [noteB]),
+      );
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: {
+          [safeAddress]: {
+            [chainA]: [label, conflictHeader, itemA1, itemA2],
+            [chainB]: [itemB],
+          },
+        },
+      });
+
+      expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
+        spaceId,
+        chainId: chainA,
+        safeTxHashes: [hashA1, hashA2],
+        withText: true,
+        withSafeAddress: false,
+      });
+      expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
+        spaceId,
+        chainId: chainB,
+        safeTxHashes: [hashB],
+        withText: true,
+        withSafeAddress: false,
+      });
+      const [first, second, third, fourth] = results[safeAddress][chainA];
+      expect(first).toBe(label);
+      expect(second).toBe(conflictHeader);
+      expect(third).toStrictEqual(
+        new SpaceTransactionQueuedItem(
+          itemA1.transaction,
+          ConflictType.None,
+          expect.objectContaining({ safeTxHash: hashA1, text: noteA1.note }),
+        ),
+      );
+      expect(fourth).toStrictEqual(
+        new SpaceTransactionQueuedItem(
+          itemA2.transaction,
+          ConflictType.None,
+          null,
+        ),
+      );
+      expect(results[safeAddress][chainB]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          itemB.transaction,
+          ConflictType.None,
+          expect.objectContaining({ safeTxHash: hashB, text: noteB.note }),
+        ),
+      ]);
     });
   });
 });
