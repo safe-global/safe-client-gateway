@@ -240,7 +240,7 @@ export default () => ({
   positions: {
     rateLimit: {
       max: Number.parseInt(
-        process.env.POSITIONS_RATE_LIMIT_MAX ?? `${1_000}`,
+        process.env.POSITIONS_RATE_LIMIT_MAX ?? `${300}`,
         10,
       ),
       windowSeconds: Number.parseInt(
