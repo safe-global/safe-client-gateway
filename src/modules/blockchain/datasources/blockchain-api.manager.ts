@@ -54,13 +54,18 @@ export class BlockchainApiManager
   async getUncachedApi(args: {
     chainId: string;
     rpcUri?: string;
+    timeoutMilliseconds?: number;
+    retryCount?: number;
   }): Promise<PublicClient> {
     const chain = await this.getDomainChain(args.chainId);
 
     return createPublicClient({
       chain: this.formatChain(chain),
       // Without a URL, viem uses the chain's configured RPC.
-      transport: http(args.rpcUri),
+      transport: http(args.rpcUri, {
+        timeout: args.timeoutMilliseconds,
+        retryCount: args.retryCount,
+      }),
     });
   }
 

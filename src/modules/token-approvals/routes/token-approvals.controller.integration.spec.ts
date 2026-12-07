@@ -141,7 +141,7 @@ describe('TokenApprovalsController', () => {
       networkService = moduleFixture.get(NetworkService);
       blockchainApiManager = moduleFixture.get(IBlockchainApiManager);
       multicall = vi.fn();
-      blockchainApiManager.getApi.mockResolvedValue({
+      blockchainApiManager.getUncachedApi.mockResolvedValue({
         multicall,
       } as unknown as PublicClient);
       app = await new TestAppProvider().provide(moduleFixture);
@@ -214,7 +214,12 @@ describe('TokenApprovalsController', () => {
             defaultConfiguration.tokenApprovals.moralis.timeoutMilliseconds,
         },
       });
-      expect(blockchainApiManager.getApi).toHaveBeenCalledWith(chain.chainId);
+      expect(blockchainApiManager.getUncachedApi).toHaveBeenCalledWith({
+        chainId: chain.chainId,
+        timeoutMilliseconds:
+          defaultConfiguration.tokenApprovals.rpcTimeoutMilliseconds,
+        retryCount: 0,
+      });
     });
 
     it('returns 400 for an unsupported chain without any upstream call', async () => {
@@ -230,7 +235,7 @@ describe('TokenApprovalsController', () => {
         });
 
       expect(networkService.get).not.toHaveBeenCalled();
-      expect(blockchainApiManager.getApi).not.toHaveBeenCalled();
+      expect(blockchainApiManager.getUncachedApi).not.toHaveBeenCalled();
     });
 
     it('returns 404 for an address that is not a Safe without calling Moralis', async () => {

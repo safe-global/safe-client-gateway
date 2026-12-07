@@ -154,10 +154,25 @@ export const RootConfigurationSchema = z
     FF_TOKEN_APPROVALS: z.string().optional(),
     MORALIS_API_KEY: z.string().trim().min(1).optional(),
     MORALIS_BASE_URI: z.url().optional(),
-    MORALIS_APPROVALS_PAGE_SIZE: z.coerce.number().int().min(1).optional(),
-    MORALIS_APPROVALS_MAX_PAGES: z.coerce.number().int().min(1).optional(),
+    MORALIS_APPROVALS_PAGE_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional(),
+    MORALIS_APPROVALS_MAX_PAGES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .optional(),
     MORALIS_TIMEOUT_MILLISECONDS: z.coerce.number().int().min(1).optional(),
     TOKEN_APPROVALS_MULTICALL_ADDRESS: AddressSchema.optional(),
+    TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     TOKEN_APPROVALS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
     TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
       .number()

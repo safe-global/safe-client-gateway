@@ -15,11 +15,11 @@ import { rawify } from '#/validation/entities/raw.entity';
 
 const mockDataSource = vi.mocked({
   get: vi.fn(),
-} as unknown as MockedObject<CacheFirstDataSource>);
+} as MockedObject<CacheFirstDataSource>);
 
 const mockCacheService = vi.mocked({
   deleteByKey: vi.fn(),
-} as unknown as MockedObject<ICacheService>);
+} as MockedObject<ICacheService>);
 
 describe('MoralisApi', () => {
   const baseUri = faker.internet.url({ appendSlash: false });

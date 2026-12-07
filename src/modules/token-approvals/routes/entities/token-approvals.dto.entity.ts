@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import type { Address } from 'viem';
 
 export class TokenApprovalToken {
-  @ApiProperty()
+  @ApiProperty({ type: String })
   readonly address!: Address;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true })
   readonly name!: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true })
   readonly symbol!: string | null;
 
-  @ApiPropertyOptional({ type: Number, nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   readonly decimals!: number | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true })
   readonly logoUri!: string | null;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: Boolean,
     nullable: true,
     description: 'Provider spam heuristic; null when unknown',
@@ -27,10 +27,10 @@ export class TokenApprovalToken {
 }
 
 export class TokenApprovalSpender {
-  @ApiProperty()
+  @ApiProperty({ type: String })
   readonly address!: Address;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: String,
     nullable: true,
     description: 'Provider label for the spender, e.g. the protocol name',

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { type Address, erc20Abi } from 'viem';
+import { type Address, ContractFunctionExecutionError, erc20Abi } from 'viem';
 import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
@@ -32,6 +32,7 @@ const DecimalsResultSchema = z.object({
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private readonly maxPages: number;
   private readonly multicallAddress: Address;
+  private readonly rpcTimeoutMilliseconds: number;
 
   constructor(
     @Inject(IConfigurationService)
@@ -46,6 +47,9 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     );
     this.multicallAddress = this.configurationService.getOrThrow<Address>(
       'tokenApprovals.multicallAddress',
+    );
+    this.rpcTimeoutMilliseconds = this.configurationService.getOrThrow<number>(
+      'tokenApprovals.rpcTimeoutMilliseconds',
     );
   }
 
@@ -101,7 +105,12 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       return [];
     }
     const tokens = [...new Set(args.pairs.map(({ token }) => token))];
-    const client = await this.blockchainApiManager.getApi(args.chainId);
+    // Uncached so a revoke shows at once; one bounded attempt keeps the response fast.
+    const client = await this.blockchainApiManager.getUncachedApi({
+      chainId: args.chainId,
+      timeoutMilliseconds: this.rpcTimeoutMilliseconds,
+      retryCount: 0,
+    });
     const results = await client.multicall({
       multicallAddress: this.multicallAddress,
       allowFailure: true,
@@ -119,6 +128,19 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
         })),
       ],
     });
+
+    // A batch that never reached the chain fails each call with the aggregate3 error.
+    const unreadable = results.find(
+      (result) =>
+        result.status === 'failure' &&
+        !(
+          result.error instanceof ContractFunctionExecutionError &&
+          result.error.functionName !== 'aggregate3'
+        ),
+    );
+    if (unreadable?.status === 'failure') {
+      throw unreadable.error;
+    }
 
     const decimalsByToken = new Map(
       tokens.map((token, i) => {

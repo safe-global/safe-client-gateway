@@ -104,7 +104,7 @@ const mockEarnRepository = vi.mocked({
 
 const mockTokenApprovalsRepository = vi.mocked({
   clearApprovals: vi.fn(),
-} as unknown as MockedObject<ITokenApprovalsRepository>);
+} as MockedObject<ITokenApprovalsRepository>);
 
 const mockTransactionsRepository = vi.mocked({
   clearApi: vi.fn(),

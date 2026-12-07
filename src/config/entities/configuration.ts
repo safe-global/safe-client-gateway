@@ -254,6 +254,10 @@ export default () => ({
     },
     multicallAddress: (process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
       '0xcA11bde05977b3631167028862bE2a173976CA11') as `0x${string}`,
+    rpcTimeoutMilliseconds: Number.parseInt(
+      process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${1_000}`,
+      10,
+    ),
     rateLimit: {
       max: Number.parseInt(
         process.env.TOKEN_APPROVALS_RATE_LIMIT_MAX ?? `${30}`,

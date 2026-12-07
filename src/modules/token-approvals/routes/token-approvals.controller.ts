@@ -24,7 +24,7 @@ export class TokenApprovalsController {
   @ApiOperation({
     summary: 'List the open ERC-20 approvals of a Safe',
     description:
-      'Approvals come from Moralis; each allowance is re-read on-chain and rows with a zero allowance are left out.',
+      'Open ERC-20 approvals of a Safe; each allowance is re-read on-chain and rows with a zero allowance are left out.',
   })
   @ApiOkResponse({ type: TokenApprovals })
   @ApiBadRequestResponse({ description: 'Chain not supported' })

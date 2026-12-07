@@ -375,6 +375,46 @@ describe('CacheRouter', () => {
     });
   });
 
+  describe('getTokenApprovalsCacheDir', () => {
+    const chainId = faker.string.numeric();
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+    const pageSize = faker.number.int({ min: 1, max: 100 });
+    const cursor = faker.string.alphanumeric({ length: 40 });
+
+    it('keys every page of a Safe under the key its clear deletes', () => {
+      const dir = CacheRouter.getTokenApprovalsCacheDir({
+        chainId,
+        safeAddress,
+        pageSize,
+        cursor,
+      });
+
+      expect(dir.key).toBe(
+        CacheRouter.getTokenApprovalsCacheKey({ chainId, safeAddress }),
+      );
+      expect(dir.key).toBe(`${chainId}_token_approvals_${safeAddress}`);
+    });
+
+    it('stores each page under its page size and cursor', () => {
+      expect(
+        CacheRouter.getTokenApprovalsCacheDir({
+          chainId,
+          safeAddress,
+          pageSize,
+          cursor,
+        }).field,
+      ).toBe(`${pageSize}_${cursor}`);
+      expect(
+        CacheRouter.getTokenApprovalsCacheDir({
+          chainId,
+          safeAddress,
+          pageSize,
+          cursor: null,
+        }).field,
+      ).toBe(`${pageSize}_`);
+    });
+  });
+
   describe('getSpaceTransactionQueueCacheDir', () => {
     const spaceId = faker.number.int({ min: 1 });
     const safes = [

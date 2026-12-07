@@ -261,6 +261,47 @@ describe('Configuration validator', () => {
         config,
       );
     });
+
+    it(`should require MORALIS_API_KEY when token approvals are enabled in ${env} environment`, () => {
+      process.env.NODE_ENV = 'production';
+      const config = {
+        ...omit(validConfiguration, 'MORALIS_API_KEY'),
+        CGW_ENV: env,
+        FF_TOKEN_APPROVALS: 'true',
+      };
+
+      expect(() =>
+        configurationValidator(config, RootConfigurationSchema),
+      ).toThrow(
+        `Configuration is invalid: MORALIS_API_KEY is required in production and staging environments when token approvals are enabled`,
+      );
+    });
+
+    it(`should not require MORALIS_API_KEY when token approvals are disabled in ${env} environment`, () => {
+      process.env.NODE_ENV = 'production';
+      const config = {
+        ...omit(validConfiguration, 'MORALIS_API_KEY'),
+        CGW_ENV: env,
+        FF_TOKEN_APPROVALS: 'false',
+      };
+
+      expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+        config,
+      );
+    });
+  });
+
+  it('should not require MORALIS_API_KEY when token approvals are enabled outside staging and production', () => {
+    process.env.NODE_ENV = 'production';
+    const config = {
+      ...omit(validConfiguration, 'MORALIS_API_KEY'),
+      CGW_ENV: 'development',
+      FF_TOKEN_APPROVALS: 'true',
+    };
+
+    expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+      config,
+    );
   });
 
   it('should not require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is enabled outside staging and production', () => {
@@ -274,6 +315,20 @@ describe('Configuration validator', () => {
     expect(configurationValidator(config, RootConfigurationSchema)).toBe(
       config,
     );
+  });
+
+  it.each([
+    ['MORALIS_APPROVALS_PAGE_SIZE', '0'],
+    ['MORALIS_APPROVALS_PAGE_SIZE', '101'],
+    ['MORALIS_APPROVALS_MAX_PAGES', '0'],
+    ['MORALIS_APPROVALS_MAX_PAGES', '11'],
+  ])('should reject %s=%s', (key, value) => {
+    process.env.NODE_ENV = 'production';
+    const config = { ...validConfiguration, [key]: value };
+
+    expect(() =>
+      configurationValidator(config, RootConfigurationSchema),
+    ).toThrow(key);
   });
 
   describe('BILLING_WEBHOOK_JWT_PRIVATE_KEY', () => {

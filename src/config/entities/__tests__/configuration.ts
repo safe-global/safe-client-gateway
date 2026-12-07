@@ -133,6 +133,7 @@ export default (): ReturnType<typeof configuration> => ({
       timeoutMilliseconds: faker.number.int({ min: 500, max: 2_000 }),
     },
     multicallAddress: faker.finance.ethereumAddress() as `0x${string}`,
+    rpcTimeoutMilliseconds: faker.number.int({ min: 500, max: 2_000 }),
     rateLimit: {
       max: faker.number.int({ min: 100, max: 200 }),
       windowSeconds: faker.number.int({ min: 100, max: 200 }),

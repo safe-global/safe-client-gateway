@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { type Address, getAddress, type PublicClient } from 'viem';
+import {
+  type Address,
+  BaseError,
+  ContractFunctionExecutionError,
+  erc20Abi,
+  getAddress,
+  multicall3Abi,
+  type PublicClient,
+} from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { DataSourceError } from '#/domain/errors/data-source.error';
@@ -20,32 +28,48 @@ const mockMoralisApi = vi.mocked({
 const mockMulticall = vi.fn();
 
 const mockBlockchainApiManager = vi.mocked({
-  getApi: vi.fn(),
-} as unknown as MockedObject<IBlockchainApiManager>);
+  getUncachedApi: vi.fn(),
+} as MockedObject<IBlockchainApiManager>);
 
 const mockLoggingService = vi.mocked({
   warn: vi.fn(),
-} as unknown as MockedObject<ILoggingService>);
+} as MockedObject<ILoggingService>);
 
 function randomAddress(): Address {
   return getAddress(faker.finance.ethereumAddress());
+}
+
+function revertedCall(
+  functionName: 'allowance' | 'decimals',
+): ContractFunctionExecutionError {
+  return new ContractFunctionExecutionError(new BaseError('reverted'), {
+    abi: erc20Abi,
+    functionName,
+    args: [],
+  });
 }
 
 describe('TokenApprovalsRepository', () => {
   const chainId = faker.string.numeric();
   const multicallAddress = randomAddress();
   let maxPages: number;
+  let rpcTimeoutMilliseconds: number;
   let target: TokenApprovalsRepository;
 
   beforeEach(() => {
     maxPages = faker.number.int({ min: 2, max: 5 });
     const fakeConfigurationService = new FakeConfigurationService();
+    rpcTimeoutMilliseconds = faker.number.int({ min: 500, max: 2_000 });
     fakeConfigurationService.set('tokenApprovals.moralis.maxPages', maxPages);
+    fakeConfigurationService.set(
+      'tokenApprovals.rpcTimeoutMilliseconds',
+      rpcTimeoutMilliseconds,
+    );
     fakeConfigurationService.set(
       'tokenApprovals.multicallAddress',
       multicallAddress,
     );
-    mockBlockchainApiManager.getApi.mockResolvedValue({
+    mockBlockchainApiManager.getUncachedApi.mockResolvedValue({
       multicall: mockMulticall,
     } as unknown as PublicClient);
     target = new TokenApprovalsRepository(
@@ -200,7 +224,11 @@ describe('TokenApprovalsRepository', () => {
         { token, spender: spenders[0], allowance: allowances[0], decimals },
         { token, spender: spenders[1], allowance: allowances[1], decimals },
       ]);
-      expect(mockBlockchainApiManager.getApi).toHaveBeenCalledWith(chainId);
+      expect(mockBlockchainApiManager.getUncachedApi).toHaveBeenCalledWith({
+        chainId,
+        timeoutMilliseconds: rpcTimeoutMilliseconds,
+        retryCount: 0,
+      });
       expect(mockMulticall).toHaveBeenCalledTimes(1);
       expect(mockMulticall).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -230,8 +258,8 @@ describe('TokenApprovalsRepository', () => {
       const owner = randomAddress();
       const pair = { token: randomAddress(), spender: randomAddress() };
       mockMulticall.mockResolvedValue([
-        { status: 'failure', error: new Error('execution reverted') },
-        { status: 'failure', error: new Error('execution reverted') },
+        { status: 'failure', error: revertedCall('allowance') },
+        { status: 'failure', error: revertedCall('decimals') },
       ]);
 
       const actual = await target.getAllowances({
@@ -243,6 +271,50 @@ describe('TokenApprovalsRepository', () => {
       expect(actual).toEqual([{ ...pair, allowance: null, decimals: null }]);
     });
 
+    it('should map each token decimals to its own pairs when one token read fails', async () => {
+      const owner = randomAddress();
+      const tokens = [randomAddress(), randomAddress()];
+      const pairs = tokens.map((token) => ({
+        token,
+        spender: randomAddress(),
+      }));
+      const allowances = [
+        faker.number.bigInt({ min: 1n }),
+        faker.number.bigInt({ min: 1n }),
+      ];
+      const decimals = faker.number.int({ min: 0, max: 18 });
+      mockMulticall.mockResolvedValue([
+        { status: 'success', result: allowances[0] },
+        { status: 'failure', error: revertedCall('allowance') },
+        { status: 'failure', error: revertedCall('decimals') },
+        { status: 'success', result: decimals },
+      ]);
+
+      const actual = await target.getAllowances({ chainId, owner, pairs });
+
+      expect(actual).toEqual([
+        { ...pairs[0], allowance: allowances[0], decimals: null },
+        { ...pairs[1], allowance: null, decimals },
+      ]);
+    });
+
+    it('should throw when the batch never reached the chain instead of reading it as no allowance', async () => {
+      const owner = randomAddress();
+      const pairs = [{ token: randomAddress(), spender: randomAddress() }];
+      const error = new ContractFunctionExecutionError(
+        new BaseError('fetch failed'),
+        { abi: multicall3Abi, functionName: 'aggregate3', args: [[]] },
+      );
+      mockMulticall.mockResolvedValue([
+        { status: 'failure', error },
+        { status: 'failure', error },
+      ]);
+
+      await expect(
+        target.getAllowances({ chainId, owner, pairs }),
+      ).rejects.toBe(error);
+    });
+
     it('should not call the chain when there is nothing to read', async () => {
       const actual = await target.getAllowances({
         chainId,
@@ -251,7 +323,7 @@ describe('TokenApprovalsRepository', () => {
       });
 
       expect(actual).toEqual([]);
-      expect(mockBlockchainApiManager.getApi).not.toHaveBeenCalled();
+      expect(mockBlockchainApiManager.getUncachedApi).not.toHaveBeenCalled();
     });
 
     it('should throw when the multicall itself fails', async () => {

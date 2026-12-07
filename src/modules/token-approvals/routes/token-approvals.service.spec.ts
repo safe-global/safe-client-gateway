@@ -20,11 +20,11 @@ const mockTokenApprovalsRepository = vi.mocked({
 
 const mockSafeRepository = vi.mocked({
   isSafe: vi.fn(),
-} as unknown as MockedObject<ISafeRepository>);
+} as MockedObject<ISafeRepository>);
 
 const mockLoggingService = vi.mocked({
   warn: vi.fn(),
-} as unknown as MockedObject<ILoggingService>);
+} as MockedObject<ILoggingService>);
 
 function allowanceFor(
   approval: WalletApproval,
@@ -181,6 +181,67 @@ describe('TokenApprovalsService', () => {
         ],
       }),
     );
+  });
+
+  it('should keep a token approved to several spenders and a spender approved for several tokens', async () => {
+    const shared = walletApprovalBuilder().build();
+    const sameTokenOtherSpender = walletApprovalBuilder().build();
+    sameTokenOtherSpender.token = structuredClone(shared.token);
+    const sameSpenderOtherToken = walletApprovalBuilder().build();
+    sameSpenderOtherToken.spender = structuredClone(shared.spender);
+    const approvals = [shared, sameTokenOtherSpender, sameSpenderOtherToken];
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
+      approvals,
+      isComplete: true,
+    });
+    mockTokenApprovalsRepository.getAllowances.mockResolvedValue(
+      approvals.map((approval) =>
+        allowanceFor(approval, faker.number.bigInt({ min: 1n })),
+      ),
+    );
+
+    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+
+    expect(
+      actual.results.map(({ token, spender }) => [
+        token.address,
+        spender.address,
+      ]),
+    ).toEqual(
+      approvals.map(({ token, spender }) => [token.address, spender.address]),
+    );
+    expect(mockTokenApprovalsRepository.getAllowances).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pairs: approvals.map(({ token, spender }) => ({
+          token: token.address,
+          spender: spender.address,
+        })),
+      }),
+    );
+  });
+
+  it('should pair each allowance with its approval by token and spender, not by position', async () => {
+    const approvals = faker.helpers.multiple(
+      () => walletApprovalBuilder().build(),
+      { count: 2 },
+    );
+    const revoked = allowanceFor(approvals[0], BigInt(0));
+    const open = allowanceFor(approvals[1], faker.number.bigInt({ min: 1n }));
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
+      approvals,
+      isComplete: true,
+    });
+    mockTokenApprovalsRepository.getAllowances.mockResolvedValue([
+      open,
+      revoked,
+    ]);
+
+    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+
+    expect(actual.results).toHaveLength(1);
+    expect(actual.results[0].token.address).toBe(approvals[1].token.address);
+    expect(actual.results[0].allowance).toBe(open.allowance?.toString());
+    expect(actual.results[0].token.decimals).toBe(open.decimals);
   });
 
   it('should not read allowances when there are no approvals', async () => {

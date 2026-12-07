@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { hexToNumber, TransactionReceiptNotFoundError, toHex } from 'viem';
+import {
+  hexToNumber,
+  TimeoutError,
+  TransactionReceiptNotFoundError,
+  toHex,
+} from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
@@ -260,6 +265,35 @@ describe('BlockchainApiManager', () => {
       expect(hGetSpy).not.toHaveBeenCalled();
       expect(hSetSpy).not.toHaveBeenCalled();
       expect(fakeCacheService.keyCount()).toBe(0);
+
+      fetchSpy.mockRestore();
+    });
+
+    it('gives up after the given timeout without retrying', async () => {
+      const chain = chainBuilder().build();
+      configApiMock.getChain.mockResolvedValue(rawify(chain));
+      const fetchSpy = vi
+        .spyOn(global, 'fetch')
+        .mockImplementation((_, init) => {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(init.signal?.reason),
+            );
+          });
+        });
+      const hash = toHex(faker.number.bigInt(), { size: 32 });
+
+      const client = await target.getUncachedApi({
+        chainId: chain.chainId,
+        rpcUri: faker.internet.url(),
+        timeoutMilliseconds: faker.number.int({ min: 10, max: 50 }),
+        retryCount: 0,
+      });
+
+      await expect(
+        client.getTransactionReceipt({ hash }),
+      ).rejects.toBeInstanceOf(TimeoutError);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
 
       fetchSpy.mockRestore();
     });

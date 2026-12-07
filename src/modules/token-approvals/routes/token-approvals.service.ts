@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -9,12 +10,15 @@ import {
 import { asError } from '#/logging/utils';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type { TokenAllowance } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
-import type { WalletApproval } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 import type {
   TokenApproval,
   TokenApprovals,
 } from '#/modules/token-approvals/routes/entities/token-approvals.dto.entity';
+
+function getPairKey(token: Address, spender: Address): string {
+  return `${token}_${spender}`;
+}
 
 @Injectable()
 export class TokenApprovalsService {
@@ -47,7 +51,9 @@ export class TokenApprovalsService {
 
     const { approvals, isComplete } =
       await this.tokenApprovalsRepository.getApprovals(args);
-    const uniqueApprovals = this.dedupe(approvals);
+    const uniqueApprovals = uniqBy(approvals, ({ token, spender }) =>
+      getPairKey(token.address, spender.address),
+    );
     if (uniqueApprovals.length === 0) {
       return { results: [], isComplete };
     }
@@ -72,11 +78,19 @@ export class TokenApprovalsService {
       return { results: [], isComplete: false };
     }
 
+    const allowancesByPair = new Map(
+      allowances.map((allowance) => [
+        getPairKey(allowance.token, allowance.spender),
+        allowance,
+      ]),
+    );
     const results = uniqueApprovals.flatMap(
-      (approval, i): Array<TokenApproval> => {
-        const { allowance, decimals } = allowances[i];
+      (approval): Array<TokenApproval> => {
+        const read = allowancesByPair.get(
+          getPairKey(approval.token.address, approval.spender.address),
+        );
         // Revoked, fully spent, reverted or non-ERC-20: nothing to show.
-        if (allowance === null || allowance === BigInt(0)) {
+        if (!read?.allowance) {
           return [];
         }
         return [
@@ -85,7 +99,7 @@ export class TokenApprovalsService {
               address: approval.token.address,
               name: approval.token.name,
               symbol: approval.token.symbol,
-              decimals,
+              decimals: read.decimals,
               logoUri: approval.token.logo,
               possibleSpam: approval.token.possible_spam,
             },
@@ -93,23 +107,12 @@ export class TokenApprovalsService {
               address: approval.spender.address,
               name: approval.spender.entity ?? approval.spender.address_label,
             },
-            allowance: allowance.toString(),
+            allowance: read.allowance.toString(),
           },
         ];
       },
     );
 
     return { results, isComplete };
-  }
-
-  private dedupe(approvals: Array<WalletApproval>): Array<WalletApproval> {
-    const byPair = new Map<string, WalletApproval>();
-    for (const approval of approvals) {
-      const key = `${approval.token.address}_${approval.spender.address}`;
-      if (!byPair.has(key)) {
-        byPair.set(key, approval);
-      }
-    }
-    return [...byPair.values()];
   }
 }

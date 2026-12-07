@@ -9,5 +9,7 @@ export interface IBlockchainApiManager extends IApiManager<PublicClient> {
   getUncachedApi(args: {
     chainId: string;
     rpcUri?: string;
+    timeoutMilliseconds?: number;
+    retryCount?: number;
   }): Promise<PublicClient>;
 }
