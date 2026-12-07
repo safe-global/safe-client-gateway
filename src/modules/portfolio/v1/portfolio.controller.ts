@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
+import { PortfolioRateLimitGuard } from '#/modules/portfolio/routes/guards/portfolio-rate-limit.guard';
 import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { GetPortfolioDto } from '#/modules/portfolio/v1/entities/get-portfolio.dto.entity';
 import { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
@@ -97,6 +98,8 @@ export class PortfolioController {
   @ApiUnprocessableEntityResponse({
     description: 'Invalid address, or chainIds missing or invalid',
   })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @UseGuards(PortfolioRateLimitGuard)
   @Get('/portfolio/:address')
   public getPortfolio(
     @Param('address', new ValidationPipe(AddressSchema))
