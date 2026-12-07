@@ -66,12 +66,12 @@ export class CreatePolicyConfigurationRequestDto
   ];
   @ApiProperty({
     description:
-      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, queued or executed",
+      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, directly or in a MultiSend batch, queued or executed",
   })
   public readonly safeTxHash!: Hex;
   @ApiProperty({
     description:
-      "A current owner's signature of safeTxHash. A contract signature or approved hash, or any signature of an executed transaction, must already be one of its confirmations.",
+      'A signature of safeTxHash by a current owner, or for a queued transaction by a proposer whose delegator is an owner. A contract signature or approved hash, or any signature of an executed transaction, must already be one of its confirmations.',
   })
   public readonly signature!: Hex;
 }

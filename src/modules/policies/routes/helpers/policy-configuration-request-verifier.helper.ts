@@ -14,6 +14,8 @@ import { getSafeSignature } from '#/domain/common/utils/client-signature';
 import { getSafeTxHash, isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
+import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { SafePolicyGuardAbi } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
@@ -23,8 +25,8 @@ import {
   guardPolicyKindsOf,
   isRootApplicable,
 } from '#/modules/policies/domain/utils/policy.utils';
+import { queuedCalls } from '#/modules/policies/domain/utils/queued-calls.utils';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
-import { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
@@ -40,10 +42,11 @@ enum ErrorMessage {
 }
 
 /**
- * Proves a policy configuration request is backed by an owner: a Safe
- * transaction calling `requestConfiguration(root)` on the Safe's policy guard,
- * signed by a current owner of the Safe. The transaction is either queued, or
- * executed with the root still open on-chain.
+ * Proves a policy configuration request is backed by a Safe transaction
+ * calling `requestConfiguration(root)` on the Safe's policy guard, directly or
+ * inside a MultiSend batch. It is either queued and signed by a current owner
+ * or one of their proposers, or executed with the root still open on-chain
+ * and signed by an owner it executed with.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
@@ -54,6 +57,10 @@ export class PolicyConfigurationRequestVerifier {
     private readonly safeRepository: ISafeRepository,
     @Inject(IPolicyIndexerRepository)
     private readonly policyIndexerRepository: IPolicyIndexerRepository,
+    @Inject(IDelegatesV3Repository)
+    private readonly delegatesV3Repository: IDelegatesV3Repository,
+    @Inject(MultiSendDecoder)
+    private readonly multiSendDecoder: MultiSendDecoder,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
   ) {
@@ -75,23 +82,20 @@ export class PolicyConfigurationRequestVerifier {
 
     this.assertQueuedOrExecuted({ safe, transaction });
     this.assertSafeTxHash({ chainId: args.safe.chainId, safe, transaction });
-    this.assertRequestsRoot({
+    const guard = this.assertRequestsRoot({
       chainId: args.safe.chainId,
       safe,
       root: args.root,
       transaction,
     });
-    this.assertSignedByOwner({
+    await this.assertSignedByOwnerOrProposer({
+      chainId: args.safe.chainId,
       safe,
       transaction,
       signature: args.signature,
     });
     if (transaction.isExecuted) {
-      await this.assertRootOpen({
-        safe: args.safe,
-        guard: transaction.to,
-        root: args.root,
-      });
+      await this.assertRootOpen({ safe: args.safe, guard, root: args.root });
     }
   }
 
@@ -148,49 +152,55 @@ export class PolicyConfigurationRequestVerifier {
     }
   }
 
+  /** @returns the policy guard the root is requested on */
   private assertRequestsRoot(args: {
     chainId: string;
     safe: Safe;
     root: Hex;
     transaction: MultisigTransaction;
-  }): void {
+  }): Address {
     const expected = encodeFunctionData({
       abi: SafePolicyGuardAbi,
       functionName: 'requestConfiguration',
       args: [args.root],
-    });
-    const { data, operation, to } = args.transaction;
-    if (
-      operation !== Operation.CALL ||
-      !data ||
-      data.toLowerCase() !== expected.toLowerCase()
-    ) {
+    }).toLowerCase();
+    const requests = queuedCalls({
+      chainId: args.chainId,
+      transaction: args.transaction,
+      multiSendDecoder: this.multiSendDecoder,
+    }).filter(({ data }) => data.toLowerCase() === expected);
+    if (requests.length === 0) {
       throw this.reject(ErrorMessage.NotRequestConfiguration);
     }
 
-    const isKnownGuard = getSafePolicyGuardDeployments(args.chainId).some(
-      (guard) => isAddressEqual(guard, to),
+    const guards = getSafePolicyGuardDeployments(args.chainId);
+    const request = requests.find(
+      ({ to }) =>
+        guards.some((guard) => isAddressEqual(guard, to)) &&
+        [args.safe.guard, args.safe.moduleGuard].some(
+          (guard) => guard && isAddressEqual(guard, to),
+        ),
     );
-    const isEnabledGuard = [args.safe.guard, args.safe.moduleGuard].some(
-      (guard) => guard && isAddressEqual(guard, to),
-    );
-    if (!(isKnownGuard && isEnabledGuard)) {
+    if (!request) {
       throw this.reject(ErrorMessage.NotSafeGuard);
     }
+    return request.to;
   }
 
   /**
-   * An EOA or eth_sign signature of a queued transaction is recovered here.
-   * Otherwise the signature must already be one of the transaction's
-   * confirmations, which the Transaction Service validated: a contract
-   * signature or approved hash cannot be checked off-chain, and an executed
-   * transaction is backed by the confirmations it executed with.
+   * An EOA or eth_sign signature of a queued transaction is recovered here,
+   * from an owner or a proposer an owner registered. Otherwise the signature
+   * must already be one of the transaction's owner confirmations, which the
+   * Transaction Service validated: a contract signature or approved hash
+   * cannot be checked off-chain, and an executed transaction is backed by the
+   * confirmations it executed with.
    */
-  private assertSignedByOwner(args: {
+  private async assertSignedByOwnerOrProposer(args: {
+    chainId: string;
     safe: Safe;
     transaction: MultisigTransaction;
     signature: Hex;
-  }): void {
+  }): Promise<void> {
     const signature = getSafeSignature({
       signature: args.signature,
       hash: args.transaction.safeTxHash,
@@ -216,9 +226,34 @@ export class PolicyConfigurationRequestVerifier {
         isAddressEqual(confirmation.owner, signature.owner) &&
         confirmation.signature?.toLowerCase() === args.signature.toLowerCase(),
     );
-    if (!(isOwner && (isRecovered || isConfirmed))) {
-      throw this.reject(ErrorMessage.InvalidSignature);
+    if (isOwner && (isRecovered || isConfirmed)) {
+      return;
     }
+    if (
+      isRecovered &&
+      (await this.isProposer({ ...args, address: signature.owner }))
+    ) {
+      return;
+    }
+    throw this.reject(ErrorMessage.InvalidSignature);
+  }
+
+  /** A delegate of the Safe whose delegator is still one of its owners. */
+  private async isProposer(args: {
+    chainId: string;
+    safe: Safe;
+    address: Address;
+  }): Promise<boolean> {
+    const { results } = await this.delegatesV3Repository.getDelegates({
+      chainId: args.chainId,
+      safeAddress: args.safe.address,
+      delegate: args.address,
+    });
+    return results.some(
+      ({ delegate, delegator }) =>
+        isAddressEqual(delegate, args.address) &&
+        args.safe.owners.some((owner) => isAddressEqual(owner, delegator)),
+    );
   }
 
   /**
