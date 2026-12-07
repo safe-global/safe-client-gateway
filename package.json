@@ -44,12 +44,12 @@
     "mark:deployed-counterfactual-safes": "yarn build && node --env-file=.env dist/scripts/mark-deployed-counterfactual-safes.js"
   },
   "dependencies": {
-    "@aws-sdk/client-kms": "3.1176.0",
-    "@aws-sdk/client-s3": "3.1176.0",
-    "@aws-sdk/client-sesv2": "3.1176.0",
-    "@aws-sdk/credential-provider-web-identity": "3.972.91",
-    "@aws-sdk/lib-storage": "3.1176.0",
-    "@aws-sdk/s3-request-presigner": "3.1176.0",
+    "@aws-sdk/client-kms": "3.1181.0",
+    "@aws-sdk/client-s3": "3.1181.0",
+    "@aws-sdk/client-sesv2": "3.1181.0",
+    "@aws-sdk/credential-provider-web-identity": "3.972.92",
+    "@aws-sdk/lib-storage": "3.1181.0",
+    "@aws-sdk/s3-request-presigner": "3.1181.0",
     "@blockaid/client": "^1.9.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^10.1.11",
