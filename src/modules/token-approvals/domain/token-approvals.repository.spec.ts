@@ -10,6 +10,7 @@ import {
   type PublicClient,
 } from 'viem';
 import type { MockedObject } from 'vitest';
+import { ZodError } from 'zod';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
@@ -170,7 +171,7 @@ describe('TokenApprovalsRepository', () => {
 
       await expect(
         target.getApprovals({ chainId, safeAddress }),
-      ).rejects.toThrow();
+      ).rejects.toBeInstanceOf(ZodError);
     });
 
     it('should checksum the addresses Moralis returns in lower case', async () => {

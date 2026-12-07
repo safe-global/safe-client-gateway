@@ -252,8 +252,9 @@ export default () => ({
         10,
       ),
     },
-    multicallAddress: (process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
-      '0xcA11bde05977b3631167028862bE2a173976CA11') as `0x${string}`,
+    multicallAddress:
+      process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
+      '0xcA11bde05977b3631167028862bE2a173976CA11',
     rpcTimeoutMilliseconds: Number.parseInt(
       process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${1_000}`,
       10,

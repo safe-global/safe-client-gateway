@@ -7,6 +7,7 @@ import {
   ApiOperation,
   ApiTags,
   ApiTooManyRequestsResponse,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
@@ -29,6 +30,9 @@ export class TokenApprovalsController {
   @ApiOkResponse({ type: TokenApprovals })
   @ApiBadRequestResponse({ description: 'Chain not supported' })
   @ApiNotFoundResponse({ description: 'Safe not found on this chain' })
+  @ApiUnprocessableEntityResponse({
+    description: 'Invalid chain ID or Safe address',
+  })
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
   @UseGuards(TokenApprovalsRateLimitGuard)
   @Get('chains/:chainId/safes/:safeAddress/token-approvals')

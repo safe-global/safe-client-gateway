@@ -5,7 +5,9 @@ import type { MockedObject } from 'vitest';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
+import { tokenAllowanceBuilder } from '#/modules/token-approvals/domain/entities/__tests__/token-allowance.builder';
 import { walletApprovalBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
+import { walletApprovalsBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approvals.builder';
 import type { TokenAllowance } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
 import type { WalletApproval } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
@@ -30,12 +32,11 @@ function allowanceFor(
   approval: WalletApproval,
   allowance: bigint | null,
 ): TokenAllowance {
-  return {
-    token: approval.token.address,
-    spender: approval.spender.address,
-    allowance,
-    decimals: faker.number.int({ min: 0, max: 18 }),
-  };
+  return tokenAllowanceBuilder()
+    .with('token', approval.token.address)
+    .with('spender', approval.spender.address)
+    .with('allowance', allowance)
+    .build();
 }
 
 describe('TokenApprovalsService', () => {
@@ -86,10 +87,12 @@ describe('TokenApprovalsService', () => {
     const approval = walletApprovalBuilder().build();
     const allowance = allowanceFor(approval, faker.number.bigInt({ min: 1n }));
     const isComplete = faker.datatype.boolean();
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals: [approval],
-      isComplete,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [approval])
+        .with('isComplete', isComplete)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue([allowance]);
 
     const actual = await target.getTokenApprovals({ chainId, safeAddress });
@@ -126,10 +129,12 @@ describe('TokenApprovalsService', () => {
   it('should name the spender by its address label when there is no entity', async () => {
     const approval = walletApprovalBuilder().build();
     approval.spender.entity = null;
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals: [approval],
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [approval])
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue([
       allowanceFor(approval, faker.number.bigInt({ min: 1n })),
     ]);
@@ -144,10 +149,12 @@ describe('TokenApprovalsService', () => {
       () => walletApprovalBuilder().build(),
       { count: 3 },
     );
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals,
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', approvals)
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue([
       allowanceFor(approvals[0], BigInt(0)),
       allowanceFor(approvals[1], null),
@@ -163,10 +170,12 @@ describe('TokenApprovalsService', () => {
 
   it('should read each token and spender pair once', async () => {
     const approval = walletApprovalBuilder().build();
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals: [approval, structuredClone(approval)],
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [approval, structuredClone(approval)])
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue([
       allowanceFor(approval, faker.number.bigInt({ min: 1n })),
     ]);
@@ -190,10 +199,12 @@ describe('TokenApprovalsService', () => {
     const sameSpenderOtherToken = walletApprovalBuilder().build();
     sameSpenderOtherToken.spender = structuredClone(shared.spender);
     const approvals = [shared, sameTokenOtherSpender, sameSpenderOtherToken];
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals,
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', approvals)
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue(
       approvals.map((approval) =>
         allowanceFor(approval, faker.number.bigInt({ min: 1n })),
@@ -227,10 +238,12 @@ describe('TokenApprovalsService', () => {
     );
     const revoked = allowanceFor(approvals[0], BigInt(0));
     const open = allowanceFor(approvals[1], faker.number.bigInt({ min: 1n }));
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals,
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', approvals)
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockResolvedValue([
       open,
       revoked,
@@ -246,10 +259,12 @@ describe('TokenApprovalsService', () => {
 
   it('should not read allowances when there are no approvals', async () => {
     const isComplete = faker.datatype.boolean();
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals: [],
-      isComplete,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [])
+        .with('isComplete', isComplete)
+        .build(),
+    );
 
     const actual = await target.getTokenApprovals({ chainId, safeAddress });
 
@@ -258,10 +273,12 @@ describe('TokenApprovalsService', () => {
   });
 
   it('should return an empty, incomplete result and log when allowances cannot be read', async () => {
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue({
-      approvals: [walletApprovalBuilder().build()],
-      isComplete: true,
-    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [walletApprovalBuilder().build()])
+        .with('isComplete', true)
+        .build(),
+    );
     mockTokenApprovalsRepository.getAllowances.mockRejectedValue(
       new Error('RPC unavailable'),
     );

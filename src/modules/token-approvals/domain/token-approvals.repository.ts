@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import { type Address, ContractFunctionExecutionError, erc20Abi } from 'viem';
-import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
 import {
@@ -10,6 +9,10 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import { MoralisApi } from '#/modules/token-approvals/datasources/moralis-api.service';
+import {
+  AllowanceResultSchema,
+  DecimalsResultSchema,
+} from '#/modules/token-approvals/domain/entities/multicall-result.entity';
 import type { TokenAllowance } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
 import {
   type WalletApproval,
@@ -17,16 +20,6 @@ import {
 } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import type { WalletApprovals } from '#/modules/token-approvals/domain/entities/wallet-approvals.entity';
 import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
-
-const AllowanceResultSchema = z.object({
-  status: z.literal('success'),
-  result: z.bigint().nonnegative(),
-});
-
-const DecimalsResultSchema = z.object({
-  status: z.literal('success'),
-  result: z.number().int().nonnegative(),
-});
 
 @Injectable()
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
