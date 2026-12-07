@@ -372,6 +372,11 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
+    SPACES_TRANSACTION_NOTES_DELETE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     ENCRYPTION_ENABLED: z.string().optional(),
     ENCRYPTION_INDEX_KEY: z.string().optional(),
     CSV_AWS_ACCESS_KEY_ID: z.string().optional(),
