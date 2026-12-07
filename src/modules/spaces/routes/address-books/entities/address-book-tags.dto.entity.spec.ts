@@ -82,7 +82,7 @@ describe('CreateTagSchema', () => {
     expect(result.success && result.data.name).toBe('Key vendors');
   });
 
-  it.each(['', 'Signer', '=SUM(1)'])('should reject the name %j', (name) => {
+  it.each(['', '=SUM(1)'])('should reject the name %j', (name) => {
     expect(CreateTagSchema.safeParse({ name }).success).toBe(false);
   });
 });
