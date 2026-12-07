@@ -168,6 +168,58 @@ export class SpaceEncryptionService {
   }
 
   /**
+   * Encrypts a Workspace transaction note's Safe address, safeTxHash and
+   * text under the space scope, with a blind index for the hash. The caller
+   * lowercases the hash first, so its index matches any casing.
+   */
+  async encryptTransactionNote(
+    spaceId: number,
+    note: { safeAddress: string; safeTxHash: string; note: string },
+  ): Promise<{
+    safeAddress: string;
+    safeTxHash: string;
+    safeTxHashIndex: string | null;
+    note: string;
+  }> {
+    const [safeAddress, safeTxHash, text] = await Promise.all([
+      this.kmsEncryption.encrypt(note.safeAddress, this.context(spaceId)),
+      this.kmsEncryption.encrypt(note.safeTxHash, this.context(spaceId)),
+      this.kmsEncryption.encrypt(note.note, this.context(spaceId)),
+    ]);
+    return {
+      safeAddress,
+      safeTxHash,
+      safeTxHashIndex: this.transactionNoteHashIndex(note.safeTxHash),
+      note: text,
+    };
+  }
+
+  transactionNoteHashIndex(safeTxHash: string): string | null {
+    return this.kmsEncryption.blindIndex(safeTxHash);
+  }
+
+  async decryptTransactionNoteSafeAddress(
+    spaceId: number,
+    value: string,
+  ): Promise<string> {
+    return await this.kmsEncryption.decrypt(value, this.context(spaceId));
+  }
+
+  async decryptTransactionNoteHash(
+    spaceId: number,
+    value: string,
+  ): Promise<string> {
+    return await this.kmsEncryption.decrypt(value, this.context(spaceId));
+  }
+
+  async decryptTransactionNoteText(
+    spaceId: number,
+    value: string,
+  ): Promise<string> {
+    return await this.kmsEncryption.decrypt(value, this.context(spaceId));
+  }
+
+  /**
    * Encrypts an entire audit payload as one blob: the payload is serialized to
    * JSON and encrypted under the row's space scope. Returns the plaintext JSON
    * unchanged when encryption is disabled ({@link KmsEncryptionService}).
