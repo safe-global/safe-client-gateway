@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
+import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { GetPortfolioDto } from '#/modules/portfolio/v1/entities/get-portfolio.dto.entity';
 import { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
 import { GetPortfolioDtoSchema } from '#/modules/portfolio/v1/entities/schemas/get-portfolio.dto.schema';
@@ -46,7 +47,7 @@ export class PortfolioController {
   @ApiOperation({
     summary: 'Get portfolio',
     description:
-      'Retrieves the complete portfolio for an address including token balances and app positions across all supported chains.',
+      'Retrieves the portfolio of a Safe, including token balances and app positions, on the given chains. Only Safes are served, so the paid data behind it cannot be read for any address.',
   })
   @ApiParam({
     name: 'address',
@@ -62,10 +63,9 @@ export class PortfolioController {
   })
   @ApiQuery({
     name: 'chainIds',
-    required: false,
+    required: true,
     type: String,
-    description:
-      'Comma-separated list of chain IDs to filter by. If omitted, returns data for all chains.',
+    description: `Comma-separated list of chain IDs. The address must be a Safe on at least one of the first ${MAX_SAFE_LOOKUP_CHAINS}.`,
     example: '1,137,42161',
   })
   @ApiQuery({
@@ -91,6 +91,12 @@ export class PortfolioController {
     example: false,
   })
   @ApiOkResponse({ type: Portfolio })
+  @ApiNotFoundResponse({
+    description: 'The address is not a Safe on any of chainIds',
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'Invalid address, or chainIds missing or invalid',
+  })
   @Get('/portfolio/:address')
   public getPortfolio(
     @Param('address', new ValidationPipe(AddressSchema))
