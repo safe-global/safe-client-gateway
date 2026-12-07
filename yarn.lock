@@ -783,9 +783,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fastify/static@npm:^10.1.11":
-  version: 10.1.11
-  resolution: "@fastify/static@npm:10.1.11"
+"@fastify/static@npm:^11.0.0":
+  version: 11.0.0
+  resolution: "@fastify/static@npm:11.0.0"
   dependencies:
     "@fastify/accept-negotiator": "npm:^2.0.0"
     "@fastify/error": "npm:^4.0.0"
@@ -794,7 +794,7 @@ __metadata:
     fastify-plugin: "npm:^6.0.0"
     fastq: "npm:^1.17.1"
     glob: "npm:^14.0.0"
-  checksum: 10/6c255c3f0da7814bf9b5151698cf911c15e5c1c8a04aa621573e3b8f2f54b719c6a93357e0d24827155be4cd368776523fb60b3ac236cedbf198f4135b4fba52
+  checksum: 10/c80b180055c72d7871413218b1f7e16494eec1a5db69a5c671a28c3a4f7c49bcc5461a0ad253b1747c17e72b72094a952d33c84ed11d2d0e2c1a9336426837c1
   languageName: node
   linkType: hard
 
@@ -5015,7 +5015,7 @@ __metadata:
     "@blockaid/client": "npm:^1.9.0"
     "@faker-js/faker": "npm:10.6.0"
     "@fastify/cookie": "npm:^11.1.5"
-    "@fastify/static": "npm:^10.1.11"
+    "@fastify/static": "npm:^11.0.0"
     "@fingerprintjs/fingerprintjs-pro-server-api": "npm:6.13.1"
     "@nestjs/bullmq": "npm:^12.0.2"
     "@nestjs/cache-manager": "npm:12.0.5"
