@@ -21,12 +21,12 @@ import {
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
+import { PortfolioRateLimitGuard } from '#/modules/portfolio/routes/guards/portfolio-rate-limit.guard';
 import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { GetPortfolioDto } from '#/modules/portfolio/v1/entities/get-portfolio.dto.entity';
 import { Portfolio } from '#/modules/portfolio/v1/entities/portfolio.entity';
 import { GetPortfolioDtoSchema } from '#/modules/portfolio/v1/entities/schemas/get-portfolio.dto.schema';
 import { PortfolioClearRateLimitGuard } from '#/modules/portfolio/v1/guards/portfolio-clear-rate-limit.guard';
-import { PortfolioRateLimitGuard } from '#/modules/portfolio/v1/guards/portfolio-rate-limit.guard';
 import { PortfolioRouteGuard } from '#/modules/portfolio/v1/guards/portfolio-route.guard';
 import { PortfolioApiService } from '#/modules/portfolio/v1/portfolio.service';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
