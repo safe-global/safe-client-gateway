@@ -119,6 +119,25 @@ export default (): ReturnType<typeof configuration> => ({
       },
     },
   },
+  tokenApprovals: {
+    moralis: {
+      baseUri: faker.internet.url({ appendSlash: false }),
+      apiKey: faker.string.alphanumeric({ length: 32 }),
+      chains: {
+        '1': 'eth',
+        '137': 'polygon',
+        '11155111': 'sepolia',
+      },
+      pageSize: faker.number.int({ min: 10, max: 100 }),
+      maxPages: faker.number.int({ min: 2, max: 5 }),
+      timeoutMilliseconds: faker.number.int({ min: 500, max: 2_000 }),
+    },
+    multicallAddress: faker.finance.ethereumAddress() as `0x${string}`,
+    rateLimit: {
+      max: faker.number.int({ min: 100, max: 200 }),
+      windowSeconds: faker.number.int({ min: 100, max: 200 }),
+    },
+  },
   blockchain: {
     infura: {
       apiKey: faker.string.hexadecimal({ length: 32 }),
@@ -217,6 +236,7 @@ export default (): ReturnType<typeof configuration> => ({
     policyIndexer: faker.number.int({ min: 1, max: 60 }),
     staking: faker.number.int(),
     zerionPositions: faker.number.int(),
+    tokenApprovals: faker.number.int({ min: 1, max: 60 }),
     billing: faker.number.int(),
     entitlements: faker.number.int(),
     decodedData: faker.number.int(),
@@ -265,6 +285,7 @@ export default (): ReturnType<typeof configuration> => ({
     safeShieldCoreDisabled: false,
     safenet: false,
     guardPolicies: true,
+    tokenApprovals: true,
   },
   httpClient: {
     requestTimeout: faker.number.int(),

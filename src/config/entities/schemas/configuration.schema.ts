@@ -151,6 +151,24 @@ export const RootConfigurationSchema = z
     FF_SAFENET: z.string().optional(),
     FF_GUARD_POLICIES: z.string().optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
+    FF_TOKEN_APPROVALS: z.string().optional(),
+    MORALIS_API_KEY: z.string().trim().min(1).optional(),
+    MORALIS_BASE_URI: z.url().optional(),
+    MORALIS_APPROVALS_PAGE_SIZE: z.coerce.number().int().min(1).optional(),
+    MORALIS_APPROVALS_MAX_PAGES: z.coerce.number().int().min(1).optional(),
+    MORALIS_TIMEOUT_MILLISECONDS: z.coerce.number().int().min(1).optional(),
+    TOKEN_APPROVALS_MULTICALL_ADDRESS: AddressSchema.optional(),
+    TOKEN_APPROVALS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    EXPIRATION_TIME_TOKEN_APPROVALS_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),
@@ -408,6 +426,8 @@ export const RootConfigurationSchema = z
     const isSesEnabled = config.FF_SES_EMAIL?.toLowerCase() === 'true';
     const isBillingServiceEnabled =
       config.FF_BILLING_SERVICE?.toLowerCase() === 'true';
+    const isTokenApprovalsEnabled =
+      config.FF_TOKEN_APPROVALS?.toLowerCase() === 'true';
 
     for (const {
       field,
@@ -445,6 +465,12 @@ export const RootConfigurationSchema = z
         requiredWhen: isBillingServiceEnabled,
         message:
           'is required in production and staging environments when the billing service is enabled',
+      },
+      {
+        field: 'MORALIS_API_KEY',
+        requiredWhen: isTokenApprovalsEnabled,
+        message:
+          'is required in production and staging environments when token approvals are enabled',
       },
     ]) {
       if (requiredWhen && !(config as Record<string, unknown>)[field]) {

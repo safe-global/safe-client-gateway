@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { Address } from 'viem';
+
+export class TokenApprovalToken {
+  @ApiProperty()
+  readonly address!: Address;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  readonly name!: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  readonly symbol!: string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  readonly decimals!: number | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  readonly logoUri!: string | null;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    nullable: true,
+    description: 'Provider spam heuristic; null when unknown',
+  })
+  readonly possibleSpam!: boolean | null;
+}
+
+export class TokenApprovalSpender {
+  @ApiProperty()
+  readonly address!: Address;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Provider label for the spender, e.g. the protocol name',
+  })
+  readonly name!: string | null;
+}
+
+export class TokenApproval {
+  @ApiProperty({ type: TokenApprovalToken })
+  readonly token!: TokenApprovalToken;
+
+  @ApiProperty({ type: TokenApprovalSpender })
+  readonly spender!: TokenApprovalSpender;
+
+  @ApiProperty({
+    description:
+      'Current on-chain allowance in base units, as a decimal string',
+  })
+  readonly allowance!: string;
+}
+
+export class TokenApprovals {
+  @ApiProperty({ type: TokenApproval, isArray: true })
+  readonly results!: Array<TokenApproval>;
+
+  @ApiProperty({
+    description:
+      'False when the list may be missing approvals: the provider page cap was hit, a later page failed, or allowances could not be read',
+  })
+  readonly isComplete!: boolean;
+}

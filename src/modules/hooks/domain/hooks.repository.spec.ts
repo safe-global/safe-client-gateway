@@ -37,6 +37,7 @@ import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.build
 import type { SafeRepository } from '#/modules/safe/domain/safe.repository';
 import type { SafeAppsRepository } from '#/modules/safe-apps/domain/safe-apps.repository';
 import type { StakingRepository } from '#/modules/staking/domain/staking.repository';
+import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 import type { TransactionsRepository } from '#/modules/transactions/domain/transactions.repository';
 import type { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.service';
 
@@ -100,6 +101,10 @@ const mockEarnRepository = vi.mocked({
   clearApi: vi.fn(),
   clearStakes: vi.fn(),
 } as MockedObject<EarnRepository>);
+
+const mockTokenApprovalsRepository = vi.mocked({
+  clearApprovals: vi.fn(),
+} as unknown as MockedObject<ITokenApprovalsRepository>);
 
 const mockTransactionsRepository = vi.mocked({
   clearApi: vi.fn(),
@@ -168,6 +173,7 @@ describe('HooksRepository (Unit)', () => {
       mockSafeRepository,
       mockStakingRepository,
       mockEarnRepository,
+      mockTokenApprovalsRepository,
       mockTransactionsRepository,
       mockLoggingService,
       fakeCacheService,
@@ -256,6 +262,47 @@ describe('HooksRepository (Unit)', () => {
       chainId: event.chainId,
       safeAddress: event.address,
     });
+  });
+
+  it('should clear the token approvals of a safe after an executed transaction', async () => {
+    const chain = chainBuilder().build();
+    const event = executedTransactionEventBuilder()
+      .with('chainId', chain.chainId)
+      .build();
+    mockChainsRepository.isSupportedChain.mockResolvedValue(true);
+
+    await hooksRepository.onEvent(event);
+
+    expect(mockTokenApprovalsRepository.clearApprovals).toHaveBeenCalledWith({
+      chainId: event.chainId,
+      safeAddress: event.address,
+    });
+  });
+
+  it('should clear the token approvals of a safe after a module transaction', async () => {
+    const chain = chainBuilder().build();
+    const event = moduleTransactionEventBuilder()
+      .with('chainId', chain.chainId)
+      .build();
+    mockChainsRepository.isSupportedChain.mockResolvedValue(true);
+
+    await hooksRepository.onEvent(event);
+
+    expect(mockTokenApprovalsRepository.clearApprovals).toHaveBeenCalledWith({
+      chainId: event.chainId,
+      safeAddress: event.address,
+    });
+  });
+
+  it('should not clear the token approvals on an unrelated event', async () => {
+    const chain = chainBuilder().build();
+    mockChainsRepository.isSupportedChain.mockResolvedValue(true);
+
+    await hooksRepository.onEvent(
+      incomingTokenEventBuilder().with('chainId', chain.chainId).build(),
+    );
+
+    expect(mockTokenApprovalsRepository.clearApprovals).not.toHaveBeenCalled();
   });
 
   it('should not forget the policy state on an unrelated event', async () => {

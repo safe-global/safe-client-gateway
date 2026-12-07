@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
+import { getAddress } from 'viem';
+import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import type { CacheFirstDataSource } from '#/datasources/cache/cache.first.data.source';
+import { CacheRouter } from '#/datasources/cache/cache.router';
+import type { ICacheService } from '#/datasources/cache/cache.service.interface';
+import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
+import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import { MoralisApi } from '#/modules/token-approvals/datasources/moralis-api.service';
+import { walletApprovalsPageBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
+import { rawify } from '#/validation/entities/raw.entity';
+
+const mockDataSource = vi.mocked({
+  get: vi.fn(),
+} as unknown as MockedObject<CacheFirstDataSource>);
+
+const mockCacheService = vi.mocked({
+  deleteByKey: vi.fn(),
+} as unknown as MockedObject<ICacheService>);
+
+describe('MoralisApi', () => {
+  const baseUri = faker.internet.url({ appendSlash: false });
+  const apiKey = faker.string.alphanumeric({ length: 32 });
+  const chainId = faker.string.numeric({ length: 5 });
+  const chainName = faker.word.noun();
+  const pageSize = faker.number.int({ min: 1, max: 100 });
+  const timeoutMilliseconds = faker.number.int({ min: 100, max: 2_000 });
+  const expireTimeSeconds = faker.number.int({ min: 1, max: 600 });
+  const notFoundExpireTimeSeconds = faker.number.int({ min: 1, max: 600 });
+
+  function buildApi(args?: { apiKey?: string }): MoralisApi {
+    const fakeConfigurationService = new FakeConfigurationService();
+    if (args?.apiKey) {
+      fakeConfigurationService.set(
+        'tokenApprovals.moralis.apiKey',
+        args.apiKey,
+      );
+    }
+    fakeConfigurationService.set('tokenApprovals.moralis.baseUri', baseUri);
+    fakeConfigurationService.set('tokenApprovals.moralis.chains', {
+      [chainId]: chainName,
+    });
+    fakeConfigurationService.set('tokenApprovals.moralis.pageSize', pageSize);
+    fakeConfigurationService.set(
+      'tokenApprovals.moralis.timeoutMilliseconds',
+      timeoutMilliseconds,
+    );
+    fakeConfigurationService.set(
+      'expirationTimeInSeconds.tokenApprovals',
+      expireTimeSeconds,
+    );
+    fakeConfigurationService.set(
+      'expirationTimeInSeconds.notFound.default',
+      notFoundExpireTimeSeconds,
+    );
+    return new MoralisApi(
+      fakeConfigurationService,
+      mockCacheService,
+      mockDataSource,
+      new HttpErrorFactory(),
+    );
+  }
+
+  describe('isSupportedChain', () => {
+    it('should support a configured chain', () => {
+      expect(buildApi().isSupportedChain(chainId)).toBe(true);
+    });
+
+    it('should not support any other chain', () => {
+      const otherChainId = faker.string.numeric({ length: 6 });
+
+      expect(buildApi().isSupportedChain(otherChainId)).toBe(false);
+    });
+
+    it('should not treat inherited object keys as chains', () => {
+      expect(buildApi().isSupportedChain('constructor')).toBe(false);
+    });
+  });
+
+  describe('getWalletApprovals', () => {
+    it('should request the first page with the API key, page size and timeout', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const page = walletApprovalsPageBuilder().build();
+      mockDataSource.get.mockResolvedValue(rawify(page));
+
+      const actual = await buildApi({ apiKey }).getWalletApprovals({
+        chainId,
+        safeAddress,
+        cursor: null,
+      });
+
+      expect(actual).toBe(page);
+      expect(mockDataSource.get).toHaveBeenCalledWith({
+        cacheDir: CacheRouter.getTokenApprovalsCacheDir({
+          chainId,
+          safeAddress,
+          pageSize,
+          cursor: null,
+        }),
+        url: `${baseUri}/wallets/${safeAddress}/approvals`,
+        notFoundExpireTimeSeconds,
+        expireTimeSeconds,
+        networkRequest: {
+          headers: { 'X-API-Key': apiKey },
+          params: { chain: chainName, limit: pageSize },
+          timeout: timeoutMilliseconds,
+        },
+      });
+    });
+
+    it('should pass the cursor of a later page', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const cursor = faker.string.alphanumeric({ length: 40 });
+      mockDataSource.get.mockResolvedValue(
+        rawify(walletApprovalsPageBuilder().build()),
+      );
+
+      await buildApi({ apiKey }).getWalletApprovals({
+        chainId,
+        safeAddress,
+        cursor,
+      });
+
+      expect(mockDataSource.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cacheDir: CacheRouter.getTokenApprovalsCacheDir({
+            chainId,
+            safeAddress,
+            pageSize,
+            cursor,
+          }),
+          networkRequest: expect.objectContaining({
+            params: { chain: chainName, limit: pageSize, cursor },
+          }),
+        }),
+      );
+    });
+
+    it('should send no API key header when none is configured', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      mockDataSource.get.mockResolvedValue(
+        rawify(walletApprovalsPageBuilder().build()),
+      );
+
+      await buildApi().getWalletApprovals({
+        chainId,
+        safeAddress,
+        cursor: null,
+      });
+
+      expect(mockDataSource.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkRequest: expect.objectContaining({ headers: {} }),
+        }),
+      );
+    });
+
+    it('should reject an unsupported chain without calling Moralis', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const otherChainId = faker.string.numeric({ length: 6 });
+
+      await expect(
+        buildApi({ apiKey }).getWalletApprovals({
+          chainId: otherChainId,
+          safeAddress,
+          cursor: null,
+        }),
+      ).rejects.toThrow(
+        new DataSourceError(
+          `Token approvals are not supported on chain ${otherChainId}`,
+          400,
+        ),
+      );
+      expect(mockDataSource.get).not.toHaveBeenCalled();
+    });
+
+    it('should forward an upstream failure as a DataSourceError', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const status = faker.helpers.arrayElement([401, 429, 500, 502]);
+      mockDataSource.get.mockRejectedValue(
+        new NetworkResponseError(
+          new URL(`${baseUri}/wallets/${safeAddress}/approvals`),
+          { status } as Response,
+          { message: faker.lorem.sentence() },
+        ),
+      );
+
+      await expect(
+        buildApi({ apiKey }).getWalletApprovals({
+          chainId,
+          safeAddress,
+          cursor: null,
+        }),
+      ).rejects.toBeInstanceOf(DataSourceError);
+    });
+  });
+
+  describe('clearWalletApprovals', () => {
+    it('should delete every cached page of the Safe', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+      await buildApi().clearWalletApprovals({ chainId, safeAddress });
+
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
+        CacheRouter.getTokenApprovalsCacheKey({ chainId, safeAddress }),
+      );
+    });
+  });
+});

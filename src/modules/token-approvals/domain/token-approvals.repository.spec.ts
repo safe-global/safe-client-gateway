@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
+import { type Address, getAddress, type PublicClient } from 'viem';
+import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import type { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
+import type { ILoggingService } from '#/logging/logging.interface';
+import type { MoralisApi } from '#/modules/token-approvals/datasources/moralis-api.service';
+import { walletApprovalsPageBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
+import { TokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository';
+import { rawify } from '#/validation/entities/raw.entity';
+
+const mockMoralisApi = vi.mocked({
+  isSupportedChain: vi.fn(),
+  getWalletApprovals: vi.fn(),
+  clearWalletApprovals: vi.fn(),
+} as MockedObject<MoralisApi>);
+
+const mockMulticall = vi.fn();
+
+const mockBlockchainApiManager = vi.mocked({
+  getApi: vi.fn(),
+} as unknown as MockedObject<IBlockchainApiManager>);
+
+const mockLoggingService = vi.mocked({
+  warn: vi.fn(),
+} as unknown as MockedObject<ILoggingService>);
+
+function randomAddress(): Address {
+  return getAddress(faker.finance.ethereumAddress());
+}
+
+describe('TokenApprovalsRepository', () => {
+  const chainId = faker.string.numeric();
+  const multicallAddress = randomAddress();
+  let maxPages: number;
+  let target: TokenApprovalsRepository;
+
+  beforeEach(() => {
+    maxPages = faker.number.int({ min: 2, max: 5 });
+    const fakeConfigurationService = new FakeConfigurationService();
+    fakeConfigurationService.set('tokenApprovals.moralis.maxPages', maxPages);
+    fakeConfigurationService.set(
+      'tokenApprovals.multicallAddress',
+      multicallAddress,
+    );
+    mockBlockchainApiManager.getApi.mockResolvedValue({
+      multicall: mockMulticall,
+    } as unknown as PublicClient);
+    target = new TokenApprovalsRepository(
+      fakeConfigurationService,
+      mockBlockchainApiManager,
+      mockLoggingService,
+      mockMoralisApi,
+    );
+  });
+
+  describe('getApprovals', () => {
+    it('should return a single page as complete', async () => {
+      const safeAddress = randomAddress();
+      const page = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals.mockResolvedValue(rawify(page));
+
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual).toEqual({ approvals: page.result, isComplete: true });
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(1);
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledWith({
+        chainId,
+        safeAddress,
+        cursor: null,
+      });
+    });
+
+    it('should follow the cursor until the last page', async () => {
+      const safeAddress = randomAddress();
+      const cursor = faker.string.alphanumeric({ length: 40 });
+      const first = walletApprovalsPageBuilder().with('cursor', cursor).build();
+      const last = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals
+        .mockResolvedValueOnce(rawify(first))
+        .mockResolvedValueOnce(rawify(last));
+
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual).toEqual({
+        approvals: [...first.result, ...last.result],
+        isComplete: true,
+      });
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenNthCalledWith(2, {
+        chainId,
+        safeAddress,
+        cursor,
+      });
+    });
+
+    it('should stop at the page cap and mark the result incomplete', async () => {
+      const safeAddress = randomAddress();
+      mockMoralisApi.getWalletApprovals.mockImplementation(() =>
+        Promise.resolve(
+          rawify(
+            walletApprovalsPageBuilder()
+              .with('cursor', faker.string.alphanumeric({ length: 40 }))
+              .build(),
+          ),
+        ),
+      );
+
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual.isComplete).toBe(false);
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(maxPages);
+    });
+
+    it('should return the pages read so far, incomplete, when a later page fails', async () => {
+      const safeAddress = randomAddress();
+      const first = walletApprovalsPageBuilder()
+        .with('cursor', faker.string.alphanumeric({ length: 40 }))
+        .build();
+      mockMoralisApi.getWalletApprovals
+        .mockResolvedValueOnce(rawify(first))
+        .mockRejectedValueOnce(new DataSourceError('Service unavailable', 503));
+
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual).toEqual({ approvals: first.result, isComplete: false });
+      expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should throw when the first page fails', async () => {
+      const safeAddress = randomAddress();
+      const error = new DataSourceError('Service unavailable', 503);
+      mockMoralisApi.getWalletApprovals.mockRejectedValue(error);
+
+      await expect(target.getApprovals({ chainId, safeAddress })).rejects.toBe(
+        error,
+      );
+    });
+
+    it('should reject a page that does not match the documented shape', async () => {
+      const safeAddress = randomAddress();
+      mockMoralisApi.getWalletApprovals.mockResolvedValue(
+        rawify({ cursor: null, result: [{ token: {}, spender: {} }] }),
+      );
+
+      await expect(
+        target.getApprovals({ chainId, safeAddress }),
+      ).rejects.toThrow();
+    });
+
+    it('should checksum the addresses Moralis returns in lower case', async () => {
+      const safeAddress = randomAddress();
+      const page = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals.mockResolvedValue(
+        rawify({
+          ...page,
+          result: page.result.map((approval) => ({
+            token: {
+              ...approval.token,
+              address: approval.token.address.toLowerCase(),
+            },
+            spender: {
+              ...approval.spender,
+              address: approval.spender.address.toLowerCase(),
+            },
+          })),
+        }),
+      );
+
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual.approvals).toEqual(page.result);
+    });
+  });
+
+  describe('getAllowances', () => {
+    it('should read every allowance and each token decimals in one multicall', async () => {
+      const owner = randomAddress();
+      const token = randomAddress();
+      const spenders = [randomAddress(), randomAddress()];
+      const allowances = [
+        faker.number.bigInt({ min: 1n }),
+        faker.number.bigInt({ min: 1n }),
+      ];
+      const decimals = faker.number.int({ min: 0, max: 18 });
+      mockMulticall.mockResolvedValue([
+        { status: 'success', result: allowances[0] },
+        { status: 'success', result: allowances[1] },
+        { status: 'success', result: decimals },
+      ]);
+
+      const actual = await target.getAllowances({
+        chainId,
+        owner,
+        pairs: spenders.map((spender) => ({ token, spender })),
+      });
+
+      expect(actual).toEqual([
+        { token, spender: spenders[0], allowance: allowances[0], decimals },
+        { token, spender: spenders[1], allowance: allowances[1], decimals },
+      ]);
+      expect(mockBlockchainApiManager.getApi).toHaveBeenCalledWith(chainId);
+      expect(mockMulticall).toHaveBeenCalledTimes(1);
+      expect(mockMulticall).toHaveBeenCalledWith(
+        expect.objectContaining({
+          multicallAddress,
+          allowFailure: true,
+          contracts: [
+            expect.objectContaining({
+              address: token,
+              functionName: 'allowance',
+              args: [owner, spenders[0]],
+            }),
+            expect.objectContaining({
+              address: token,
+              functionName: 'allowance',
+              args: [owner, spenders[1]],
+            }),
+            expect.objectContaining({
+              address: token,
+              functionName: 'decimals',
+            }),
+          ],
+        }),
+      );
+    });
+
+    it('should return a null allowance and decimals for a call that reverts', async () => {
+      const owner = randomAddress();
+      const pair = { token: randomAddress(), spender: randomAddress() };
+      mockMulticall.mockResolvedValue([
+        { status: 'failure', error: new Error('execution reverted') },
+        { status: 'failure', error: new Error('execution reverted') },
+      ]);
+
+      const actual = await target.getAllowances({
+        chainId,
+        owner,
+        pairs: [pair],
+      });
+
+      expect(actual).toEqual([{ ...pair, allowance: null, decimals: null }]);
+    });
+
+    it('should not call the chain when there is nothing to read', async () => {
+      const actual = await target.getAllowances({
+        chainId,
+        owner: randomAddress(),
+        pairs: [],
+      });
+
+      expect(actual).toEqual([]);
+      expect(mockBlockchainApiManager.getApi).not.toHaveBeenCalled();
+    });
+
+    it('should throw when the multicall itself fails', async () => {
+      const error = new Error('RPC unavailable');
+      mockMulticall.mockRejectedValue(error);
+
+      await expect(
+        target.getAllowances({
+          chainId,
+          owner: randomAddress(),
+          pairs: [{ token: randomAddress(), spender: randomAddress() }],
+        }),
+      ).rejects.toBe(error);
+    });
+  });
+
+  describe('clearApprovals', () => {
+    it('should clear the cached pages on a supported chain', async () => {
+      const safeAddress = randomAddress();
+      mockMoralisApi.isSupportedChain.mockReturnValue(true);
+
+      await target.clearApprovals({ chainId, safeAddress });
+
+      expect(mockMoralisApi.clearWalletApprovals).toHaveBeenCalledWith({
+        chainId,
+        safeAddress,
+      });
+    });
+
+    it('should not touch the cache on an unsupported chain', async () => {
+      mockMoralisApi.isSupportedChain.mockReturnValue(false);
+
+      await target.clearApprovals({ chainId, safeAddress: randomAddress() });
+
+      expect(mockMoralisApi.clearWalletApprovals).not.toHaveBeenCalled();
+    });
+  });
+});

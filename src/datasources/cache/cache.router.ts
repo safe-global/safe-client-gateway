@@ -85,6 +85,7 @@ export class CacheRouter {
     'targeted_messaging_submission';
   private static readonly TARGETED_MESSAGING_TARGETED_SAFE_KEY =
     'targeted_messaging_targeted_safe';
+  private static readonly TOKEN_APPROVALS_KEY = 'token_approvals';
   private static readonly TOKEN_KEY = 'token';
   private static readonly TOKEN_PRICE_KEY = 'token_price';
   private static readonly TOKENS_KEY = 'tokens';
@@ -612,6 +613,25 @@ export class CacheRouter {
     safeAddress: Address;
   }): string {
     return `${args.chainId}_${CacheRouter.ALL_TRANSACTIONS_KEY}_${args.safeAddress}`;
+  }
+
+  static getTokenApprovalsCacheKey(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): string {
+    return `${args.chainId}_${CacheRouter.TOKEN_APPROVALS_KEY}_${args.safeAddress}`;
+  }
+
+  static getTokenApprovalsCacheDir(args: {
+    chainId: string;
+    safeAddress: Address;
+    pageSize: number;
+    cursor: string | null;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getTokenApprovalsCacheKey(args),
+      `${args.pageSize}_${args.cursor ?? ''}`,
+    );
   }
 
   static getTokenCacheDir(args: {

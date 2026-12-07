@@ -227,6 +227,44 @@ export default () => ({
       },
     },
   },
+  tokenApprovals: {
+    moralis: {
+      baseUri:
+        process.env.MORALIS_BASE_URI ||
+        'https://deep-index.moralis.io/api/v2.2',
+      apiKey: process.env.MORALIS_API_KEY,
+      // Moralis `chain` name by chain ID; every other chain is unsupported.
+      chains: {
+        '1': 'eth',
+        '137': 'polygon',
+        '11155111': 'sepolia',
+      } as Record<string, string>,
+      pageSize: Number.parseInt(
+        process.env.MORALIS_APPROVALS_PAGE_SIZE ?? `${100}`,
+        10,
+      ),
+      maxPages: Number.parseInt(
+        process.env.MORALIS_APPROVALS_MAX_PAGES ?? `${2}`,
+        10,
+      ),
+      timeoutMilliseconds: Number.parseInt(
+        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${1_000}`,
+        10,
+      ),
+    },
+    multicallAddress: (process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
+      '0xcA11bde05977b3631167028862bE2a173976CA11') as `0x${string}`,
+    rateLimit: {
+      max: Number.parseInt(
+        process.env.TOKEN_APPROVALS_RATE_LIMIT_MAX ?? `${30}`,
+        10,
+      ),
+      windowSeconds: Number.parseInt(
+        process.env.TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        10,
+      ),
+    },
+  },
   blockchain: {
     infura: {
       apiKey: process.env.INFURA_API_KEY,
@@ -429,6 +467,10 @@ export default () => ({
       process.env.EXPIRATION_TIME_POSITIONS_SECONDS ?? `${300}`,
       10,
     ),
+    tokenApprovals: Number.parseInt(
+      process.env.EXPIRATION_TIME_TOKEN_APPROVALS_SECONDS ?? `${60}`,
+      10,
+    ),
     billing: Number.parseInt(
       process.env.EXPIRATION_TIME_BILLING_SECONDS ?? `${30}`,
       10,
@@ -535,6 +577,9 @@ export default () => ({
     // Hides every SafePolicyGuard policy from the active and pending policy
     // endpoints while the guard flow is unreleased.
     guardPolicies: process.env.FF_GUARD_POLICIES?.toLowerCase() === 'true',
+    // Owner: token approvals (WA-4237). Ships the endpoint dark until the
+    // Moralis key (WA-4236) is deployed; remove once it is on everywhere.
+    tokenApprovals: process.env.FF_TOKEN_APPROVALS?.toLowerCase() === 'true',
   },
   httpClient: {
     // Timeout in milliseconds to be used for the HTTP client.

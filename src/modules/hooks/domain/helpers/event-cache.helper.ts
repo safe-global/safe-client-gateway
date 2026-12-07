@@ -35,6 +35,7 @@ import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-index
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { ISafeAppsRepository } from '#/modules/safe-apps/domain/safe-apps.repository.interface';
 import { IStakingRepositoryWithRewardsFee } from '#/modules/staking/domain/staking.repository.interface';
+import { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 import { ITransactionsRepository } from '#/modules/transactions/domain/transactions.repository.interface';
 import { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.service';
 
@@ -70,6 +71,8 @@ export class EventCacheHelper {
     private readonly stakingRepository: IStakingRepositoryWithRewardsFee,
     @Inject(EarnRepository)
     private readonly earnRepository: EarnRepository,
+    @Inject(ITokenApprovalsRepository)
+    private readonly tokenApprovalsRepository: ITokenApprovalsRepository,
     @Inject(ITransactionsRepository)
     private readonly transactionsRepository: ITransactionsRepository,
     @Inject(LoggingService)
@@ -277,12 +280,17 @@ export class EventCacheHelper {
     // - the Zerion-backed portfolio caches
     // - the policy state: an allowance transfer moves what a spending limit has
     //   left, without changing any configuration
+    // - the token approvals of the safe
     return [
       this.policyIndexerRepository.clearState({
         chainId: event.chainId,
         safeAddress: event.address,
       }),
       this.zerionCache.invalidate(event.address, event.type),
+      this.tokenApprovalsRepository.clearApprovals({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      }),
       this.safeRepository.clearAllExecutedTransactions({
         chainId: event.chainId,
         safeAddress: event.address,
@@ -323,12 +331,17 @@ export class EventCacheHelper {
     // - the safe configuration - clear safe info
     // - the stakes of a safe
     // - the Zerion-backed portfolio caches
+    // - the token approvals of the safe
     const promises = [
       this.policyIndexerRepository.clearState({
         chainId: event.chainId,
         safeAddress: event.address,
       }),
       this.zerionCache.invalidate(event.address, event.type),
+      this.tokenApprovalsRepository.clearApprovals({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      }),
       this.collectiblesRepository.clearCollectibles({
         chainId: event.chainId,
         safeAddress: event.address,

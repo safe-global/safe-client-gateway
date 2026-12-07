@@ -14,6 +14,7 @@ import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 import { SafeAppsModule } from '#/modules/safe-apps/safe-apps.module';
 import { StakingModule } from '#/modules/staking/staking.module';
+import { TokenApprovalsRepositoryModule } from '#/modules/token-approvals/domain/token-approvals-repository.module';
 import { TransactionsModule } from '#/modules/transactions/transactions.module';
 import { ZerionModule } from '#/modules/zerion/zerion.module';
 
@@ -30,6 +31,7 @@ import { ZerionModule } from '#/modules/zerion/zerion.module';
     SafeAppsModule,
     SafeRepositoryModule,
     StakingModule,
+    TokenApprovalsRepositoryModule,
     TransactionsModule,
     ZerionModule,
   ],
