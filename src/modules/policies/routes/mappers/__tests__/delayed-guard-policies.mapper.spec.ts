@@ -11,6 +11,7 @@ import {
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import {
   applyConfigurationEncoder,
+  invalidateRootEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
@@ -153,6 +154,41 @@ describe('DelayedGuardPoliciesMapper', () => {
       to,
       data: applyConfigurationEncoder()
         .with('configurations', configurations)
+        .encode(),
+      confirmations,
+    });
+  }
+
+  function invalidate(
+    configurations: Array<PolicyConfiguration>,
+    confirmations = 1,
+  ): MultisigTransaction {
+    return queued({
+      to: guard,
+      data: invalidateRootEncoder()
+        .with('configureRoot', configurationRoot(configurations))
+        .encode(),
+      confirmations,
+    });
+  }
+
+  /** A MultiSend batch of calls on {@link guard}. */
+  function batched(datas: Array<Hex>, confirmations = 1): MultisigTransaction {
+    return queued({
+      to: randomSepoliaMultiSendAddress(),
+      operation: Operation.DELEGATE,
+      data: multiSendEncoder()
+        .with(
+          'transactions',
+          multiSendTransactionsEncoder(
+            datas.map((data) => ({
+              operation: Operation.CALL,
+              to: guard,
+              value: BigInt(0),
+              data,
+            })),
+          ),
+        )
         .encode(),
       confirmations,
     });
@@ -559,33 +595,15 @@ describe('DelayedGuardPoliciesMapper', () => {
 
     it('should find an apply inside a MultiSend batch', () => {
       const config = configurations();
-      const data = multiSendEncoder()
-        .with(
-          'transactions',
-          multiSendTransactionsEncoder([
-            {
-              operation: Operation.CALL,
-              to: guard,
-              value: BigInt(0),
-              data: applyConfigurationEncoder()
-                .with('configurations', config)
-                .encode(),
-            },
-          ]),
-        )
-        .encode();
 
       const [item] = map({
         onChainConfigurations: [
           onChain({ configurations: config, readyAt: now - 60 }),
         ],
         transactions: [
-          queued({
-            to: randomSepoliaMultiSendAddress(),
-            operation: Operation.DELEGATE,
-            data,
-            confirmations: 1,
-          }),
+          batched([
+            applyConfigurationEncoder().with('configurations', config).encode(),
+          ]),
         ],
       });
 
@@ -608,6 +626,213 @@ describe('DelayedGuardPoliciesMapper', () => {
           ],
         }),
       ).toStrictEqual([]);
+    });
+  });
+
+  describe('cancellation', () => {
+    it('should report a queued invalidateRoot of a pending root as being signed', () => {
+      const config = configurations();
+      const root = onChain({ configurations: config });
+      const cancel = invalidate(config, 1);
+
+      expect(
+        map({ onChainConfigurations: [root], transactions: [cancel] }),
+      ).toStrictEqual([
+        {
+          kind: 'delayed-guard-policies',
+          status: 'cancellation-in-signing',
+          safe,
+          guard,
+          root: root.root,
+          configurations: null,
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+          transaction: {
+            safeTxHash: cancel.safeTxHash,
+            nonce: cancel.nonce,
+            confirmations: 1,
+            confirmationsRequired: 2,
+            proposedAt: unixSeconds(cancel.submissionDate),
+            proposer: cancel.proposer,
+          },
+          createdAt: null,
+        },
+      ]);
+    });
+
+    it('should report a fully signed invalidateRoot as ready, even before readyAt', () => {
+      const config = configurations();
+
+      const [item] = map({
+        onChainConfigurations: [
+          onChain({ configurations: config, readyAt: now + 3_600 }),
+        ],
+        transactions: [invalidate(config, 2)],
+      });
+
+      expect(item.status).toBe('cancellation-ready');
+    });
+
+    it.each([
+      ['a lower', 1],
+      ['the same', 0],
+    ])(
+      'should report a cancel over an apply queued at %s nonce',
+      (_, offset) => {
+        const config = configurations();
+        const nonce = faker.number.int({ min: 0, max: 1_000 });
+        const cancel = { ...invalidate(config, 1), nonce: nonce + offset };
+
+        const [item] = map({
+          onChainConfigurations: [
+            onChain({ configurations: config, readyAt: now - 60 }),
+          ],
+          transactions: [{ ...apply(config, 2), nonce }, cancel],
+        });
+
+        expect(item).toStrictEqual(
+          expect.objectContaining({
+            status: 'cancellation-in-signing',
+            transaction: expect.objectContaining({
+              safeTxHash: cancel.safeTxHash,
+            }),
+          }),
+        );
+      },
+    );
+
+    it('should report the first of two queued cancels of a root', () => {
+      const config = configurations();
+      const first = invalidate(config, 1);
+
+      const [item] = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [first, invalidate(config, 2)],
+      });
+
+      expect(item).toStrictEqual(
+        expect.objectContaining({
+          status: 'cancellation-in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: first.safeTxHash,
+          }),
+        }),
+      );
+    });
+
+    it('should find an invalidateRoot inside a MultiSend batch', () => {
+      const root = onChain({ configurations: configurations() });
+
+      const [item] = map({
+        onChainConfigurations: [root],
+        transactions: [
+          batched([
+            invalidateRootEncoder().with('configureRoot', root.root).encode(),
+          ]),
+        ],
+      });
+
+      expect(item.status).toBe('cancellation-in-signing');
+    });
+
+    it("should report both roots of a removal's cancel with the same transaction", () => {
+      const rootA = onChain({ configurations: configurations() });
+      const rootB = onChain({ configurations: configurations() });
+      const cancel = batched([
+        invalidateRootEncoder().with('configureRoot', rootA.root).encode(),
+        invalidateRootEncoder().with('configureRoot', rootB.root).encode(),
+      ]);
+      const transaction = expect.objectContaining({
+        safeTxHash: cancel.safeTxHash,
+      });
+
+      expect(
+        map({ onChainConfigurations: [rootA, rootB], transactions: [cancel] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: rootA.root,
+          status: 'cancellation-in-signing',
+          transaction,
+        }),
+        expect.objectContaining({
+          root: rootB.root,
+          status: 'cancellation-in-signing',
+          transaction,
+        }),
+      ]);
+    });
+
+    it('should report a cancel of an expired root', () => {
+      const config = configurations();
+      const root = onChain({
+        configurations: config,
+        readyAt: now - expiry - 60,
+      });
+
+      expect(
+        map({
+          onChainConfigurations: [root],
+          transactions: [invalidate(config)],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'cancellation-in-signing',
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+        }),
+      ]);
+    });
+
+    it.each(['APPLIED' as const, 'INVALIDATED' as const])(
+      'should ignore a queued invalidateRoot of a %s root',
+      (status) => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, status }),
+            ],
+            storedConfigurations: [stored(config)],
+            transactions: [invalidate(config)],
+          }),
+        ).toStrictEqual([]);
+      },
+    );
+
+    it('should ignore a queued invalidateRoot of a root never requested', () => {
+      const config = configurations();
+      const draft = stored(config);
+      const cancel = invalidate(config);
+
+      expect(
+        map({ storedConfigurations: [draft], transactions: [cancel] }),
+      ).toStrictEqual(map({ storedConfigurations: [draft] }));
+      expect(map({ transactions: [cancel] })).toStrictEqual([]);
+    });
+
+    it('should ignore an invalidateRoot sent to an unknown contract', () => {
+      const config = configurations();
+
+      const [item] = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [
+          queued({
+            to: getAddress(faker.finance.ethereumAddress()),
+            data: invalidateRootEncoder()
+              .with('configureRoot', configurationRoot(config))
+              .encode(),
+            confirmations: 1,
+          }),
+        ],
+      });
+
+      expect(item).toStrictEqual(
+        expect.objectContaining({
+          status: 'pending-application',
+          transaction: null,
+        }),
+      );
     });
   });
 

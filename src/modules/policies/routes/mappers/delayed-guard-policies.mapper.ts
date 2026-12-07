@@ -36,6 +36,7 @@ import {
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import {
   decodeConfigurations,
+  isFullySigned,
   pendingTransactionOf,
   type QueuedCallContext,
   queuedCalls,
@@ -48,16 +49,17 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
  * - The chain has the root (a hash of the configurations), its status and its application window, but not
  * the configurations.
  * - CGW has the configurations.
- * - The transaction queue has the request and apply calls not yet
+ * - The transaction queue has the request, apply and cancel calls not yet
  * executed.
  *
  * Where the sources overlap, the status follows the step closest to running
- * on chain, since that is what the client acts on: a queued apply on an open
- * window, else the open window, else a queued request, else an expired
- * window, else a draft that never reached the chain. A fully signed apply is
- * still `pending-application` before `readyAt`, because the guard rejects it
- * until then. An expired root is reported rather than dropped, so a lapsed
- * change does not vanish.
+ * on chain, since that is what the client acts on: a queued cancel of a
+ * pending root, else a queued apply on an open window, else the open window,
+ * else a queued request, else an expired window, else a draft that never
+ * reached the chain. A fully signed apply is still `pending-application`
+ * before `readyAt`, because the guard rejects it until then; a cancel has no
+ * delay. An expired root is reported rather than dropped, so a lapsed change
+ * does not vanish.
  */
 @Injectable()
 export class DelayedGuardPoliciesMapper {
@@ -96,13 +98,11 @@ export class DelayedGuardPoliciesMapper {
       ...args.guardEnforcedPolicies.map((binding) => binding.guard),
     ];
 
-    const queuedPolicyChanges = this.findQueuedConfigurationRequestOrApplyCalls(
-      {
-        safe: args.safe,
-        transactions: args.transactions,
-        knownGuards,
-      },
-    );
+    const queuedPolicyChanges = this.findQueuedConfigurationCalls({
+      safe: args.safe,
+      transactions: args.transactions,
+      knownGuards,
+    });
 
     const changes = this.changesByGuardAndRoot({
       enabledGuards: [args.guard, args.moduleGuard].filter(
@@ -154,8 +154,10 @@ export class DelayedGuardPoliciesMapper {
   }): Array<DelayedPolicyChange> {
     // Roots are lower-cased by every source; guards are compared the same way.
     const changes = new Map<string, DelayedPolicyChange>();
+    const keyOf = (guard: Address, root: Hex): string =>
+      `${guard.toLowerCase()}:${root}`;
     const changeOf = (guard: Address, root: Hex): DelayedPolicyChange => {
-      const key = `${guard.toLowerCase()}:${root}`;
+      const key = keyOf(guard, root);
       let change = changes.get(key);
       if (!change) {
         change = {
@@ -165,6 +167,7 @@ export class DelayedGuardPoliciesMapper {
           stored: null,
           queuedRequest: null,
           queuedApply: null,
+          queuedInvalidation: null,
         };
         changes.set(key, change);
       }
@@ -182,11 +185,21 @@ export class DelayedGuardPoliciesMapper {
     // The queue is in nonce order, so the first call for a change executes
     // first.
     for (const call of args.queued) {
-      const change = changeOf(call.guard, call.root);
-      if (call.kind === 'request') {
-        change.queuedRequest ??= call;
-      } else {
-        change.queuedApply ??= call;
+      switch (call.kind) {
+        case 'request':
+          changeOf(call.guard, call.root).queuedRequest ??= call;
+          break;
+        case 'apply':
+          changeOf(call.guard, call.root).queuedApply ??= call;
+          break;
+        case 'invalidate': {
+          // A cancel only matters for a root on chain, so it creates no change.
+          const change = changes.get(keyOf(call.guard, call.root));
+          if (change?.onChain) {
+            change.queuedInvalidation ??= call;
+          }
+          break;
+        }
       }
     }
 
@@ -206,6 +219,7 @@ export class DelayedGuardPoliciesMapper {
           stored,
           queuedRequest: null,
           queuedApply: null,
+          queuedInvalidation: null,
         });
       }
     }
@@ -214,11 +228,10 @@ export class DelayedGuardPoliciesMapper {
   }
 
   /**
-   * The `requestConfiguration` and `applyConfiguration` calls queued on a known
-   * guard, in queue order. A call is found directly or one level inside a
-   * MultiSend batch.
+   * The request, apply and invalidate calls queued on a known guard, in queue
+   * order. A call is found directly or one level inside a MultiSend batch.
    */
-  private findQueuedConfigurationRequestOrApplyCalls(args: {
+  private findQueuedConfigurationCalls(args: {
     safe: SafeRef;
     transactions: ReadonlyArray<MultisigTransaction>;
     knownGuards: ReadonlyArray<Address>;
@@ -238,7 +251,7 @@ export class DelayedGuardPoliciesMapper {
           args.knownGuards.some((guard) => isAddressEqual(guard, call.to)),
         )
         .flatMap((call) => {
-          const decoded = this.decodeConfigurationRequestOrApplyCall({
+          const decoded = this.decodeQueuedConfigurationCall({
             call,
             transaction: pendingTransactionOf(transaction),
             context,
@@ -283,10 +296,22 @@ export class DelayedGuardPoliciesMapper {
     change: DelayedPolicyChange,
     now: number,
   ): ResolvedStatus | null {
-    const { onChain, queuedRequest, queuedApply } = change;
+    const { onChain, queuedRequest, queuedApply, queuedInvalidation } = change;
     const window = applicationWindowOf(onChain);
     const openWindow =
       onChain && isRootApplicable(onChain, now) ? window : null;
+
+    // A cancel has no delay and works on an expired root, so it is the next
+    // step whatever else is queued.
+    if (window && queuedInvalidation) {
+      return {
+        status: isFullySigned(queuedInvalidation.transaction)
+          ? PendingDelayedGuardPoliciesStatus.CancellationReady
+          : PendingDelayedGuardPoliciesStatus.CancellationInSigning,
+        ...window,
+        transaction: queuedInvalidation.transaction,
+      };
+    }
 
     // The apply is the next step; its signatures and the delay decide.
     if (openWindow && queuedApply) {
@@ -341,14 +366,14 @@ export class DelayedGuardPoliciesMapper {
   }
 
   /**
-   * The `requestConfiguration` or `applyConfiguration` a queued call is, or
-   * `null` for any other call.
+   * The `requestConfiguration`, `applyConfiguration` or `invalidateRoot` a
+   * queued call is, or `null` for any other call.
    *
    * A call whose selector matches but whose arguments do not decode is a
    * malformed queued transaction: it cannot be reported, so it is skipped and
    * logged.
    */
-  private decodeConfigurationRequestOrApplyCall(args: {
+  private decodeQueuedConfigurationCall(args: {
     call: { to: Address; data: Hex };
     transaction: PendingTransaction;
     context: QueuedCallContext;
@@ -357,24 +382,33 @@ export class DelayedGuardPoliciesMapper {
     const { helpers } = this.safePolicyGuardDecoder;
     const isRequest = helpers.isRequestConfiguration(data);
     const isApply = helpers.isApplyConfiguration(data);
-    if (!(isRequest || isApply)) {
+    const isInvalidate = helpers.isInvalidateRoot(data);
+    if (!(isRequest || isApply || isInvalidate)) {
       return null;
     }
 
     try {
-      if (isRequest) {
+      if (isRequest || isInvalidate) {
         const decoded = this.safePolicyGuardDecoder.decodeFunctionData({
           data,
         });
-        if (decoded.functionName !== 'requestConfiguration') {
-          return null;
+        if (decoded.functionName === 'requestConfiguration') {
+          return {
+            kind: 'request',
+            root: decoded.args[0],
+            guard,
+            transaction: args.transaction,
+          };
         }
-        return {
-          kind: 'request',
-          root: decoded.args[0],
-          guard,
-          transaction: args.transaction,
-        };
+        if (decoded.functionName === 'invalidateRoot') {
+          return {
+            kind: 'invalidate',
+            root: decoded.args[0],
+            guard,
+            transaction: args.transaction,
+          };
+        }
+        return null;
       }
 
       const configurations = decodeConfigurations({

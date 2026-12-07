@@ -26,9 +26,18 @@ export type QueuedApplyConfiguration = {
   transaction: PendingTransaction;
 };
 
+/** An `invalidateRoot(root)` waiting in the queue: a cancel. */
+export type QueuedRootInvalidation = {
+  kind: 'invalidate';
+  root: Hex;
+  guard: Address;
+  transaction: PendingTransaction;
+};
+
 export type QueuedPolicyChangeConfigurationCall =
   | QueuedConfigurationRequest
-  | QueuedApplyConfiguration;
+  | QueuedApplyConfiguration
+  | QueuedRootInvalidation;
 
 /**
  * One delayed configuration change of the Safe, identified by its guard and
@@ -51,6 +60,8 @@ export type DelayedPolicyChange = {
   queuedRequest: QueuedConfigurationRequest | null;
   /** The first queued apply of the root, in nonce order. */
   queuedApply: QueuedApplyConfiguration | null;
+  /** The first queued cancel of the root, in nonce order. */
+  queuedInvalidation: QueuedRootInvalidation | null;
 };
 
 /** When a pending root can be applied, and on which guard. */

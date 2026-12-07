@@ -141,6 +141,7 @@ describe('delayed changes', () => {
       stored: null,
       queuedRequest: null,
       queuedApply: null,
+      queuedInvalidation: null,
       ...overrides,
     };
   }
