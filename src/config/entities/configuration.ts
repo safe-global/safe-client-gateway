@@ -195,9 +195,12 @@ export default () => ({
       ),
     },
     rateLimit: {
-      max: Number.parseInt(process.env.PORTFOLIO_RATE_LIMIT_MAX ?? `${30}`, 10),
+      max: Number.parseInt(
+        process.env.PORTFOLIO_RATE_LIMIT_MAX ?? `${1_000}`,
+        10,
+      ),
       windowSeconds: Number.parseInt(
-        process.env.PORTFOLIO_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        process.env.PORTFOLIO_RATE_LIMIT_WINDOW_SECONDS ?? `${6 * 60 * 60}`,
         10,
       ),
     },
@@ -236,9 +239,12 @@ export default () => ({
   },
   positions: {
     rateLimit: {
-      max: Number.parseInt(process.env.POSITIONS_RATE_LIMIT_MAX ?? `${30}`, 10),
+      max: Number.parseInt(
+        process.env.POSITIONS_RATE_LIMIT_MAX ?? `${1_000}`,
+        10,
+      ),
       windowSeconds: Number.parseInt(
-        process.env.POSITIONS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        process.env.POSITIONS_RATE_LIMIT_WINDOW_SECONDS ?? `${6 * 60 * 60}`,
         10,
       ),
     },
