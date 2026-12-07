@@ -12,7 +12,6 @@ import {
   type BaseMultisigTransaction,
   getBaseMultisigTransaction,
   getSafeTxHash,
-  isQueuedTransaction,
 } from '#/domain/common/utils/safe';
 import { parseSignaturesByType } from '#/domain/common/utils/signatures';
 import {
@@ -81,7 +80,10 @@ export class TransactionVerifierHelper {
     safe: Safe;
     transaction: MultisigTransaction;
   }): void {
-    if (!isQueuedTransaction(args)) {
+    if (
+      args.transaction.isExecuted ||
+      args.transaction.nonce < args.safe.nonce
+    ) {
       return;
     }
     const code = HttpStatus.BAD_GATEWAY;
@@ -124,7 +126,10 @@ export class TransactionVerifierHelper {
   }): void {
     const code = HttpStatus.UNPROCESSABLE_ENTITY;
 
-    if (!isQueuedTransaction(args)) {
+    if (
+      args.transaction.isExecuted ||
+      args.transaction.nonce < args.safe.nonce
+    ) {
       throw new HttpExceptionNoLog(ErrorMessage.InvalidNonce, code);
     }
 

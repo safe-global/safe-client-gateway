@@ -8,9 +8,9 @@ import {
   isAddressEqual,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import { getSafeSignature } from '#/domain/common/utils/client-signature';
 import { getSafeTxHash, isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
@@ -26,31 +26,22 @@ import {
   isRootApplicable,
 } from '#/modules/policies/domain/utils/policy.utils';
 import { queuedCalls } from '#/modules/policies/domain/utils/queued-calls.utils';
+import { PolicyConfigurationRequestErrorMessage as ErrorMessage } from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
-enum ErrorMessage {
-  UnknownTransaction = 'The Safe transaction is unknown for this Safe',
-  Superseded = 'The Safe transaction can no longer be executed',
-  HashMismatch = 'Invalid safeTxHash',
-  NotRequestConfiguration = 'The Safe transaction does not request the configuration root',
-  NotSafeGuard = "The Safe transaction does not target the Safe's policy guard",
-  RootNotOpen = 'The configuration root is not open on-chain',
-  InvalidSignature = 'Invalid signature',
-  EthSignDisabled = 'eth_sign is disabled',
-}
-
 /**
  * Proves a policy configuration request is backed by a Safe transaction
  * calling `requestConfiguration(root)` on the Safe's policy guard, directly or
- * inside a MultiSend batch. It is either queued and signed by a current owner
- * or one of their proposers, or executed with the root still open on-chain
- * and signed by an owner it executed with.
+ * inside a MultiSend batch. It is either queued, and confirmed by a current
+ * owner or proposed by a proposer of one, or executed with the root still
+ * open on-chain and confirmed by a current owner.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
   private readonly isEthSignEnabled: boolean;
+  private readonly indexerLagSeconds: number;
 
   public constructor(
     @Inject(ISafeRepository)
@@ -66,6 +57,9 @@ export class PolicyConfigurationRequestVerifier {
   ) {
     this.isEthSignEnabled =
       this.configurationService.getOrThrow('features.ethSign');
+    this.indexerLagSeconds = this.configurationService.getOrThrow<number>(
+      'policies.indexerLagSeconds',
+    );
   }
 
   /** @throws {HttpExceptionNoLog} 422 when any check fails */
@@ -73,7 +67,6 @@ export class PolicyConfigurationRequestVerifier {
     safe: SafeRef;
     root: Hex;
     safeTxHash: Hash;
-    signature: Hex;
   }): Promise<void> {
     const [safe, transaction] = await Promise.all([
       this.safeRepository.getSafe(args.safe),
@@ -88,14 +81,18 @@ export class PolicyConfigurationRequestVerifier {
       root: args.root,
       transaction,
     });
-    await this.assertSignedByOwnerOrProposer({
+    await this.assertBackedByOwner({
       chainId: args.safe.chainId,
       safe,
       transaction,
-      signature: args.signature,
     });
     if (transaction.isExecuted) {
-      await this.assertRootOpen({ safe: args.safe, guard, root: args.root });
+      await this.assertRootOpen({
+        safe: args.safe,
+        guard,
+        root: args.root,
+        executionDate: transaction.executionDate,
+      });
     }
   }
 
@@ -188,54 +185,74 @@ export class PolicyConfigurationRequestVerifier {
   }
 
   /**
-   * An EOA or eth_sign signature of a queued transaction is recovered here,
-   * from an owner or a proposer an owner registered. Otherwise the signature
-   * must already be one of the transaction's owner confirmations, which the
-   * Transaction Service validated: a contract signature or approved hash
-   * cannot be checked off-chain, and an executed transaction is backed by the
-   * confirmations it executed with.
+   * A current owner confirmed the transaction, or, while it is queued, a
+   * proposer of a current owner proposed it.
    */
-  private async assertSignedByOwnerOrProposer(args: {
+  private async assertBackedByOwner(args: {
     chainId: string;
     safe: Safe;
     transaction: MultisigTransaction;
-    signature: Hex;
   }): Promise<void> {
-    const signature = getSafeSignature({
-      signature: args.signature,
-      hash: args.transaction.safeTxHash,
-      code: HttpStatus.UNPROCESSABLE_ENTITY,
-    });
-
-    if (
-      signature.signatureType === SignatureType.EthSign &&
-      !this.isEthSignEnabled
-    ) {
-      throw this.reject(ErrorMessage.EthSignDisabled);
-    }
-
-    const isOwner = args.safe.owners.some((owner) =>
-      isAddressEqual(owner, signature.owner),
-    );
-    const isRecovered =
-      !args.transaction.isExecuted &&
-      (signature.signatureType === SignatureType.Eoa ||
-        signature.signatureType === SignatureType.EthSign);
-    const isConfirmed = !!args.transaction.confirmations?.some(
+    const isConfirmedByOwner = (args.transaction.confirmations ?? []).some(
       (confirmation) =>
-        isAddressEqual(confirmation.owner, signature.owner) &&
-        confirmation.signature?.toLowerCase() === args.signature.toLowerCase(),
+        this.isOwnerConfirmation({
+          safe: args.safe,
+          safeTxHash: args.transaction.safeTxHash,
+          owner: confirmation.owner,
+          signature: confirmation.signature,
+        }),
     );
-    if (isOwner && (isRecovered || isConfirmed)) {
+    if (isConfirmedByOwner) {
       return;
     }
+    const { proposedByDelegate } = args.transaction;
     if (
-      isRecovered &&
-      (await this.isProposer({ ...args, address: signature.owner }))
+      !args.transaction.isExecuted &&
+      proposedByDelegate &&
+      (await this.isProposer({ ...args, address: proposedByDelegate }))
     ) {
       return;
     }
-    throw this.reject(ErrorMessage.InvalidSignature);
+    throw this.reject(ErrorMessage.NotSigned);
+  }
+
+  /**
+   * An EOA or eth_sign signature is recovered here. A contract signature or
+   * approved hash cannot be checked off-chain, so it is the Transaction
+   * Service's validation that counts.
+   */
+  private isOwnerConfirmation(args: {
+    safe: Safe;
+    safeTxHash: Hash;
+    owner: Address;
+    signature: Hex | null;
+  }): boolean {
+    if (!args.safe.owners.some((owner) => isAddressEqual(owner, args.owner))) {
+      return false;
+    }
+    if (!args.signature) {
+      return false;
+    }
+    let signature: SafeSignature;
+    try {
+      signature = new SafeSignature({
+        signature: args.signature,
+        hash: args.safeTxHash,
+      });
+      switch (signature.signatureType) {
+        case SignatureType.ContractSignature:
+        case SignatureType.ApprovedHash:
+          return true;
+        case SignatureType.EthSign:
+          return (
+            this.isEthSignEnabled && isAddressEqual(signature.owner, args.owner)
+          );
+        case SignatureType.Eoa:
+          return isAddressEqual(signature.owner, args.owner);
+      }
+    } catch {
+      return false;
+    }
   }
 
   /** A delegate of the Safe whose delegator is still one of its owners. */
@@ -259,32 +276,52 @@ export class PolicyConfigurationRequestVerifier {
   /**
    * The chain holds the root of an executed request as long as it can still
    * be applied: requested on the guard, neither applied, invalidated nor
-   * expired. Read uncached, as the state may have been cached before the
-   * indexer caught up with the execution.
+   * expired. The cached state may predate an execution the indexer has not
+   * caught up with yet, so a recent execution is read again uncached.
    */
   private async assertRootOpen(args: {
     safe: SafeRef;
     guard: Address;
     root: Hex;
+    executionDate: Date | null;
   }): Promise<void> {
-    await this.policyIndexerRepository.clearState({
-      chainId: args.safe.chainId,
-      safeAddress: args.safe.address,
-    });
+    if (await this.isRootOpen(args)) {
+      return;
+    }
+    const executedAt = args.executionDate
+      ? toSecondsTimestamp(args.executionDate)
+      : null;
+    const isRecent =
+      executedAt !== null &&
+      toSecondsTimestamp(new Date()) - executedAt <= this.indexerLagSeconds;
+    if (isRecent) {
+      await this.policyIndexerRepository.clearState({
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+      });
+      if (await this.isRootOpen(args)) {
+        return;
+      }
+    }
+    throw this.reject(ErrorMessage.RootNotOpen);
+  }
+
+  private async isRootOpen(args: {
+    safe: SafeRef;
+    guard: Address;
+    root: Hex;
+  }): Promise<boolean> {
     const { roots } = await this.policyIndexerRepository.getState({
       safes: [args.safe],
       guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
     });
     const now = toSecondsTimestamp(new Date());
-    const isOpen = roots.some(
+    return roots.some(
       (onChain) =>
         onChain.root === args.root &&
         isAddressEqual(onChain.guard, args.guard) &&
         isRootApplicable(onChain, now),
     );
-    if (!isOpen) {
-      throw this.reject(ErrorMessage.RootNotOpen);
-    }
   }
 
   private reject(message: ErrorMessage): HttpExceptionNoLog {

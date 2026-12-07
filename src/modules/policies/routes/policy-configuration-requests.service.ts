@@ -98,7 +98,6 @@ export class PolicyConfigurationRequestsService {
       safe: args.safe,
       root,
       safeTxHash: args.payload.safeTxHash,
-      signature: args.payload.signature,
     });
     await this.assertBelowCap({ safe: args.safe, stored });
 

@@ -9,7 +9,6 @@ import {
 } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import { HexBytesSchema } from '#/validation/entities/schemas/hexbytes.schema';
-import { SignatureSchema } from '#/validation/entities/schemas/signature.schema';
 
 const Bytes32Schema = HexBytesSchema.refine((value) => size(value) === 32, {
   error: 'Invalid 32-byte hex',
@@ -20,7 +19,6 @@ export const PolicyConfigurationRootSchema = Bytes32Schema;
 export const CreatePolicyConfigurationRequestSchema = z.object({
   configurations: PolicyConfigurationsSchema,
   safeTxHash: Bytes32Schema,
-  signature: SignatureSchema,
 });
 
 export type CreatePolicyConfigurationRequestPayload = z.infer<
@@ -66,14 +64,9 @@ export class CreatePolicyConfigurationRequestDto
   ];
   @ApiProperty({
     description:
-      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, directly or in a MultiSend batch, queued or executed",
+      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, directly or in a MultiSend batch. Queued, and confirmed by a current owner or proposed by a proposer of one, or executed and confirmed by a current owner.",
   })
   public readonly safeTxHash!: Hex;
-  @ApiProperty({
-    description:
-      'A signature of safeTxHash by a current owner, or for a queued transaction by a proposer whose delegator is an owner. A contract signature or approved hash, or any signature of an executed transaction, must already be one of its confirmations.',
-  })
-  public readonly signature!: Hex;
 }
 
 export class CreatePolicyConfigurationRequestResponse {

@@ -9,10 +9,7 @@ import {
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import {
-  getBaseMultisigTransaction,
-  isQueuedTransaction,
-} from '#/domain/common/utils/safe';
+import { getBaseMultisigTransaction } from '#/domain/common/utils/safe';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
@@ -154,7 +151,7 @@ export class SafenetChecksService {
     if (!isAddressEqual(transaction.safe, safeAddress)) {
       throw unprocessable('Transaction belongs to another Safe');
     }
-    if (!isQueuedTransaction({ safe, transaction })) {
+    if (transaction.isExecuted || transaction.nonce < safe.nonce) {
       throw unprocessable('Transaction is no longer pending');
     }
     // Trusts tx-service, which checks owners and signatures when a confirmation is submitted.

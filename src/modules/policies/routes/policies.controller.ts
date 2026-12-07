@@ -55,7 +55,7 @@ export class PoliciesController {
   @ApiOperation({
     summary: 'Store the configurations of a delayed configuration request',
     description:
-      "Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it after proposing the Safe transaction. The transaction must be this Safe's and call `requestConfiguration(root)` on the Safe's policy guard, directly or one level inside an official MultiSend batch, with the root recomputed from the configurations. It is either queued and signed in `signature` by a current owner or a proposer whose delegator is one, or executed with the root still requested on-chain and neither applied, invalidated nor expired, and signed by an owner it executed with. Idempotent: storing the same root again is a no-op.",
+      "Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it after proposing the Safe transaction. The transaction must be this Safe's and call `requestConfiguration(root)` on the Safe's policy guard, directly or one level inside an official MultiSend batch, with the root recomputed from the configurations. It is either queued, and confirmed by a current owner or proposed by a proposer whose delegator is one, or executed, confirmed by a current owner, with the root still requested on-chain and neither applied, invalidated nor expired. Idempotent: storing the same root again is a no-op.",
   })
   @ApiParam({
     name: 'spaceId',
@@ -82,7 +82,7 @@ export class PoliciesController {
   })
   @ApiUnprocessableEntityResponse({
     description:
-      "Invalid chain ID, Safe address or body, the chain has no policy engine, a policy is neither a known policy contract on the chain nor the zero address, the Safe transaction is unknown for this Safe, can no longer be executed, or does not call `requestConfiguration(root)` on the Safe's policy guard, an executed request's root is not open on-chain, or the signature is neither a current owner's nor, for a queued transaction, a proposer's",
+      "Invalid chain ID, Safe address or body, the chain has no policy engine, a policy is neither a known policy contract on the chain nor the zero address, the Safe transaction is unknown for this Safe, can no longer be executed, or does not call `requestConfiguration(root)` on the Safe's policy guard, an executed request's root is not open on-chain, or it is neither confirmed by a current owner nor, while queued, proposed by a proposer of one",
   })
   @ApiUnauthorizedResponse({ description: 'Authentication required' })
   @ApiForbiddenResponse({

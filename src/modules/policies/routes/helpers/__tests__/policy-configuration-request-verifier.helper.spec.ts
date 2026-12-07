@@ -7,10 +7,7 @@ import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import {
-  getMalformedSignature,
-  getSignature,
-} from '#/domain/common/utils/__tests__/signatures.builder';
+import { getSignature } from '#/domain/common/utils/__tests__/signatures.builder';
 import { getAllMultiSendDeployments } from '#/domain/common/utils/deployments';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import { DataSourceError } from '#/domain/errors/data-source.error';
@@ -49,6 +46,8 @@ const GUARD = faker.helpers.arrayElement(
   getSafePolicyGuardDeployments(CHAIN_ID),
 );
 
+type Call = { operation: Operation; to: `0x${string}`; data: Hex };
+
 describe('PolicyConfigurationRequestVerifier', () => {
   const safeRepository: MockedObject<
     Pick<ISafeRepository, 'getSafe' | 'getMultiSigTransaction'>
@@ -64,6 +63,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
   > = { getDelegates: vi.fn() };
   const loggingService: MockedObject<Pick<ILoggingService, 'debug' | 'warn'>> =
     { debug: vi.fn(), warn: vi.fn() };
+  const indexerLagSeconds = faker.number.int({ min: 60, max: 600 });
 
   function mockDelegates(delegates: Array<Delegate>): void {
     delegatesV3Repository.getDelegates.mockResolvedValue(
@@ -80,6 +80,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
   ): PolicyConfigurationRequestVerifier {
     const configurationService = new FakeConfigurationService();
     configurationService.set('features.ethSign', args.ethSign);
+    configurationService.set('policies.indexerLagSeconds', indexerLagSeconds);
     return new PolicyConfigurationRequestVerifier(
       safeRepository as MockedObject<ISafeRepository>,
       policyIndexerRepository as MockedObject<IPolicyIndexerRepository>,
@@ -90,6 +91,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
   }
 
   const owner = privateKeyToAccount(generatePrivateKey());
+  const proposer = privateKeyToAccount(generatePrivateKey());
   const root = keccak256(toHex(faker.string.alphanumeric(32)));
 
   function aSafe(): Safe {
@@ -103,70 +105,10 @@ describe('PolicyConfigurationRequestVerifier', () => {
       .build();
   }
 
-  /** A transaction queued on {@link safe} requesting {@link root}, confirmed by the owner. */
-  async function aQueuedRequest(
-    safe: Safe,
-    signatureType: SignatureType = SignatureType.Eoa,
-  ): Promise<MultisigTransaction> {
-    return await multisigTransactionBuilder()
-      .with('safe', safe.address)
-      .with('to', GUARD)
-      .with(
-        'data',
-        requestConfigurationEncoder().with('configureRoot', root).encode(),
-      )
-      .with('operation', Operation.CALL)
-      .with('isExecuted', false)
-      .with('nonce', safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe,
-        signers: [owner],
-        signatureType,
-      });
-  }
-
-  /** A MultiSend batch queued on {@link safe}, delegatecalled on {@link args.multiSend}. */
-  async function aBatchedRequest(args: {
-    safe: Safe;
-    calls: Array<{ operation: Operation; to: `0x${string}`; data: Hex }>;
-    multiSend?: `0x${string}`;
-  }): Promise<MultisigTransaction> {
-    return await multisigTransactionBuilder()
-      .with('safe', args.safe.address)
-      .with(
-        'to',
-        args.multiSend ??
-          faker.helpers.arrayElement(
-            getAllMultiSendDeployments({ chainId: CHAIN_ID }),
-          ),
-      )
-      .with(
-        'data',
-        multiSendEncoder()
-          .with(
-            'transactions',
-            multiSendTransactionsEncoder(
-              args.calls.map((call) => ({ ...call, value: BigInt(0) })),
-            ),
-          )
-          .encode(),
-      )
-      .with('operation', Operation.DELEGATE)
-      .with('isExecuted', false)
-      .with('nonce', args.safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe: args.safe,
-        signers: [owner],
-        signatureType: SignatureType.Eoa,
-      });
-  }
-
   function aRequestCall(
     to: `0x${string}` = GUARD,
     operation: Operation = Operation.CALL,
-  ): { operation: Operation; to: `0x${string}`; data: Hex } {
+  ): Call {
     return {
       operation,
       to,
@@ -174,11 +116,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
     };
   }
 
-  function anUnrelatedCall(): {
-    operation: Operation;
-    to: `0x${string}`;
-    data: Hex;
-  } {
+  function anUnrelatedCall(): Call {
     return {
       operation: Operation.CALL,
       to: getAddress(faker.finance.ethereumAddress()),
@@ -186,29 +124,86 @@ describe('PolicyConfigurationRequestVerifier', () => {
     };
   }
 
+  /** A transaction queued on {@link safe} making {@link call}, confirmed by the owner. */
+  async function aQueuedRequest(
+    safe: Safe,
+    args: { signatureType?: SignatureType; call?: Call } = {},
+  ): Promise<MultisigTransaction> {
+    const call = args.call ?? aRequestCall();
+    return await multisigTransactionBuilder()
+      .with('safe', safe.address)
+      .with('to', call.to)
+      .with('data', call.data)
+      .with('operation', call.operation)
+      .with('isExecuted', false)
+      .with('nonce', safe.nonce)
+      .with('proposedByDelegate', null)
+      .buildWithConfirmations({
+        chainId: CHAIN_ID,
+        safe,
+        signers: [owner],
+        signatureType: args.signatureType ?? SignatureType.Eoa,
+      });
+  }
+
+  /** A MultiSend batch queued on {@link args.safe}, delegatecalled on {@link args.multiSend}. */
+  async function aBatchedRequest(args: {
+    safe: Safe;
+    calls: Array<Call>;
+    multiSend?: `0x${string}`;
+  }): Promise<MultisigTransaction> {
+    return await aQueuedRequest(args.safe, {
+      call: {
+        operation: Operation.DELEGATE,
+        to:
+          args.multiSend ??
+          faker.helpers.arrayElement(
+            getAllMultiSendDeployments({ chainId: CHAIN_ID }),
+          ),
+        data: multiSendEncoder()
+          .with(
+            'transactions',
+            multiSendTransactionsEncoder(
+              args.calls.map((call) => ({ ...call, value: BigInt(0) })),
+            ),
+          )
+          .encode(),
+      },
+    });
+  }
+
+  /** {@link transaction} proposed by {@link proposer} and not yet confirmed. */
+  function proposedByProposer(
+    transaction: MultisigTransaction,
+  ): MultisigTransaction {
+    return {
+      ...transaction,
+      confirmations: [],
+      proposedByDelegate: proposer.address,
+    };
+  }
+
+  function aProposerOf(delegator: `0x${string}`): Delegate {
+    return delegateBuilder()
+      .with('delegate', proposer.address)
+      .with('delegator', delegator)
+      .build();
+  }
+
   function mockUpstream(safe: Safe, transaction: MultisigTransaction): void {
     safeRepository.getSafe.mockResolvedValue(safe);
     safeRepository.getMultiSigTransaction.mockResolvedValue(transaction);
   }
 
-  async function verify(args: {
+  function verify(args: {
     safe: Safe;
     transaction: MultisigTransaction;
-    signature?: Hex;
     verifier?: PolicyConfigurationRequestVerifier;
-  }): Promise<unknown> {
-    const signature =
-      args.signature ??
-      (await getSignature({
-        signer: owner,
-        hash: args.transaction.safeTxHash,
-        signatureType: SignatureType.Eoa,
-      }));
+  }): Promise<void> {
     return (args.verifier ?? verifierWith()).verify({
       safe: { chainId: CHAIN_ID, address: args.safe.address },
       root,
       safeTxHash: args.transaction.safeTxHash,
-      signature,
     });
   }
 
@@ -216,506 +211,331 @@ describe('PolicyConfigurationRequestVerifier', () => {
     return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
   }
 
-  it('should accept a queued request of the root signed by an owner', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
+  const notSigned = rejection(
+    'The Safe transaction is not signed by an owner or proposed by a proposer of one',
+  );
 
-    await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-    expect(safeRepository.getMultiSigTransaction).toHaveBeenCalledWith({
-      chainId: CHAIN_ID,
-      safeTransactionHash: transaction.safeTxHash,
-    });
-  });
+  describe('queued request', () => {
+    it('should accept one an owner confirmed', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe);
+      mockUpstream(safe, transaction);
 
-  it('should accept a request on the policy guard in the module guard slot', async () => {
-    const safe = { ...aSafe(), guard: zeroAddress, moduleGuard: GUARD };
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-  });
-
-  it('should accept an eth_sign signature when eth_sign is enabled', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-    const signature = await getSignature({
-      signer: owner,
-      hash: transaction.safeTxHash,
-      signatureType: SignatureType.EthSign,
-    });
-
-    await expect(
-      verify({ safe, transaction, signature }),
-    ).resolves.toBeUndefined();
-  });
-
-  it('should reject an eth_sign signature when eth_sign is disabled', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-    const signature = await getSignature({
-      signer: owner,
-      hash: transaction.safeTxHash,
-      signatureType: SignatureType.EthSign,
-    });
-
-    await expect(
-      verify({
-        safe,
-        transaction,
-        signature,
-        verifier: verifierWith({ ethSign: false }),
-      }),
-    ).rejects.toThrow(rejection('eth_sign is disabled'));
-  });
-
-  describe.each([SignatureType.ContractSignature, SignatureType.ApprovedHash])(
-    '%s',
-    (signatureType) => {
-      it('should accept a signature the queued transaction is confirmed with', async () => {
-        const safe = aSafe();
-        const transaction = await aQueuedRequest(safe, signatureType);
-        mockUpstream(safe, transaction);
-        const [confirmation] = transaction.confirmations ?? [];
-
-        await expect(
-          verify({ safe, transaction, signature: confirmation.signature! }),
-        ).resolves.toBeUndefined();
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+      expect(safeRepository.getMultiSigTransaction).toHaveBeenCalledWith({
+        chainId: CHAIN_ID,
+        safeTransactionHash: transaction.safeTxHash,
       });
+      expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+    });
 
-      it('should reject a signature the queued transaction is not confirmed with', async () => {
-        const safe = aSafe();
-        const transaction = {
-          ...(await aQueuedRequest(safe, signatureType)),
-          confirmations: [],
-        };
-        mockUpstream(safe, transaction);
-        const signature = await getSignature({
-          signer: owner,
-          hash: transaction.safeTxHash,
-          signatureType,
-        });
+    it('should accept one on the policy guard in the module guard slot', async () => {
+      const safe = { ...aSafe(), guard: zeroAddress, moduleGuard: GUARD };
+      const transaction = await aQueuedRequest(safe);
+      mockUpstream(safe, transaction);
 
-        await expect(verify({ safe, transaction, signature })).rejects.toThrow(
-          rejection('Invalid signature'),
-        );
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+    });
+
+    it('should accept an eth_sign confirmation when eth_sign is enabled', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe, {
+        signatureType: SignatureType.EthSign,
       });
+      mockUpstream(safe, transaction);
 
-      it('should reject the confirmation of a signer who is no longer an owner', async () => {
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+    });
+
+    it('should not count an eth_sign confirmation when eth_sign is disabled', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe, {
+        signatureType: SignatureType.EthSign,
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(
+        verify({
+          safe,
+          transaction,
+          verifier: verifierWith({ ethSign: false }),
+        }),
+      ).rejects.toThrow(notSigned);
+    });
+
+    it.each([SignatureType.ContractSignature, SignatureType.ApprovedHash])(
+      'should accept a %s confirmation of an owner',
+      async (signatureType) => {
         const safe = aSafe();
-        const transaction = await aQueuedRequest(safe, signatureType);
+        const transaction = await aQueuedRequest(safe, { signatureType });
+        mockUpstream(safe, transaction);
+
+        await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+      },
+    );
+
+    it.each([
+      SignatureType.Eoa,
+      SignatureType.ContractSignature,
+      SignatureType.ApprovedHash,
+    ])(
+      'should not count a %s confirmation of a signer who is no longer an owner',
+      async (signatureType) => {
+        const safe = aSafe();
+        const transaction = await aQueuedRequest(safe, { signatureType });
         const withoutSigner = {
           ...safe,
           owners: safe.owners.filter((address) => address !== owner.address),
         };
         mockUpstream(withoutSigner, transaction);
-        const [confirmation] = transaction.confirmations ?? [];
 
         await expect(
-          verify({
-            safe: withoutSigner,
-            transaction,
-            signature: confirmation.signature!,
-          }),
-        ).rejects.toThrow(rejection('Invalid signature'));
-      });
-    },
-  );
-
-  it('should reject a contract signature other than the one the owner confirmed with', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(
-      safe,
-      SignatureType.ContractSignature,
-    );
-    mockUpstream(safe, transaction);
-    const signature = await getSignature({
-      signer: owner,
-      hash: transaction.safeTxHash,
-      signatureType: SignatureType.ContractSignature,
-    });
-
-    await expect(verify({ safe, transaction, signature })).rejects.toThrow(
-      rejection('Invalid signature'),
-    );
-  });
-
-  it('should reject a transaction the Transaction Service does not hold', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    safeRepository.getSafe.mockResolvedValue(safe);
-    safeRepository.getMultiSigTransaction.mockRejectedValue(
-      new DataSourceError('Not found', HttpStatus.NOT_FOUND),
+          verify({ safe: withoutSigner, transaction }),
+        ).rejects.toThrow(notSigned);
+      },
     );
 
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction is unknown for this Safe'),
-    );
-  });
-
-  it('should reject a transaction the Safe Queue Service holds on another chain', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    safeRepository.getSafe.mockResolvedValue(safe);
-    safeRepository.getMultiSigTransaction.mockRejectedValue(
-      new HttpExceptionNoLog('Transaction not found', HttpStatus.NOT_FOUND),
-    );
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction is unknown for this Safe'),
-    );
-  });
-
-  it('should forward a Transaction Service failure other than not found', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    const error = new DataSourceError(
-      'Service unavailable',
-      HttpStatus.SERVICE_UNAVAILABLE,
-    );
-    safeRepository.getSafe.mockResolvedValue(safe);
-    safeRepository.getMultiSigTransaction.mockRejectedValue(error);
-
-    await expect(verify({ safe, transaction })).rejects.toBe(error);
-  });
-
-  it('should reject a transaction queued on another Safe', async () => {
-    const safe = aSafe();
-    const otherSafe = {
-      ...aSafe(),
-      address: getAddress(faker.finance.ethereumAddress()),
-    };
-    const transaction = await aQueuedRequest(otherSafe);
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction is unknown for this Safe'),
-    );
-  });
-
-  it('should reject an unexecuted transaction below the Safe nonce', async () => {
-    const safe = { ...aSafe(), nonce: faker.number.int({ min: 1 }) };
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream({ ...safe, nonce: safe.nonce + 1 }, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction can no longer be executed'),
-    );
-  });
-
-  it('should not read the chain for a queued request', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-
-    await verify({ safe, transaction });
-
-    expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
-  });
-
-  describe('executed request', () => {
-    const now = faker.date.recent();
-    const nowSeconds = Math.floor(now.getTime() / 1_000);
-
-    beforeEach(() => {
-      vi.useFakeTimers({ now });
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    /** The request executed: the Safe nonce moved past it. */
-    async function anExecutedRequest(
-      safe: Safe,
-    ): Promise<{ safe: Safe; transaction: MultisigTransaction }> {
+    it('should not count an EOA confirmation that does not recover to its owner', async () => {
+      const safe = aSafe();
       const transaction = await aQueuedRequest(safe);
-      return {
-        safe: { ...safe, nonce: safe.nonce + 1 },
-        transaction: { ...transaction, isExecuted: true },
-      };
-    }
-
-    function anOpenRoot(): PolicyIndexerConfigurationRoot {
-      return policyIndexerConfigurationRootBuilder()
-        .with('chainId', CHAIN_ID)
-        .with('guard', GUARD)
-        .with('root', root)
-        .with('status', 'PENDING')
-        .with(
-          'expiresAt',
-          nowSeconds + faker.number.int({ min: 1, max: 1_000 }),
-        )
-        .build();
-    }
-
-    function mockRoots(roots: Array<PolicyIndexerConfigurationRoot>): void {
-      policyIndexerRepository.getState.mockResolvedValue(
-        policyIndexerResponseBuilder().with('roots', roots).build(),
-      );
-    }
-
-    it('should accept it with the signature it was confirmed with while the root is open', async () => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
-      mockUpstream(safe, transaction);
-      mockRoots([anOpenRoot()]);
       const [confirmation] = transaction.confirmations ?? [];
+      const forged = {
+        ...transaction,
+        confirmations: [
+          {
+            ...confirmation,
+            signature: await getSignature({
+              signer: privateKeyToAccount(generatePrivateKey()),
+              hash: transaction.safeTxHash,
+              signatureType: SignatureType.Eoa,
+            }),
+          },
+        ],
+      };
+      mockUpstream(safe, forged);
 
-      await expect(
-        verify({ safe, transaction, signature: confirmation.signature! }),
-      ).resolves.toBeUndefined();
-      expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
+      await expect(verify({ safe, transaction: forged })).rejects.toThrow(
+        notSigned,
+      );
+    });
+
+    it('should not count a confirmation without a signature', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe);
+      const unsigned = {
+        ...transaction,
+        confirmations: (transaction.confirmations ?? []).map(
+          (confirmation) => ({ ...confirmation, signature: null }),
+        ),
+      };
+      mockUpstream(safe, unsigned);
+
+      await expect(verify({ safe, transaction: unsigned })).rejects.toThrow(
+        notSigned,
+      );
+    });
+
+    it('should accept one proposed by a proposer of an owner', async () => {
+      const safe = aSafe();
+      const transaction = proposedByProposer(await aQueuedRequest(safe));
+      mockUpstream(safe, transaction);
+      mockDelegates([aProposerOf(owner.address)]);
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+      expect(delegatesV3Repository.getDelegates).toHaveBeenCalledWith({
         chainId: CHAIN_ID,
         safeAddress: safe.address,
+        delegate: proposer.address,
       });
-      expect(policyIndexerRepository.getState).toHaveBeenCalledWith({
-        safes: [{ chainId: CHAIN_ID, address: safe.address }],
-        guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
-      });
-      expect(policyIndexerRepository.clearState).toHaveBeenCalledBefore(
-        policyIndexerRepository.getState,
-      );
     });
 
-    it.each([
-      ['applied', 'APPLIED' as const, 1],
-      ['invalidated', 'INVALIDATED' as const, 1],
-      ['expired', 'PENDING' as const, 0],
-    ])('should reject it once the root is %s', async (_, status, expiresIn) => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
+    it('should reject one proposed by a proposer whose delegator is no longer an owner', async () => {
+      const safe = aSafe();
+      const transaction = proposedByProposer(await aQueuedRequest(safe));
       mockUpstream(safe, transaction);
-      mockRoots([
-        {
-          ...anOpenRoot(),
-          status,
-          expiresAt: nowSeconds + expiresIn,
-        },
-      ]);
+      mockDelegates([aProposerOf(getAddress(faker.finance.ethereumAddress()))]);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(notSigned);
+    });
+
+    it('should reject one neither confirmed nor proposed by a proposer', async () => {
+      const safe = aSafe();
+      const transaction = {
+        ...(await aQueuedRequest(safe)),
+        confirmations: [],
+      };
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(notSigned);
+      expect(delegatesV3Repository.getDelegates).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('transaction', () => {
+    it('should reject one neither upstream holds', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe);
+      safeRepository.getSafe.mockResolvedValue(safe);
+      safeRepository.getMultiSigTransaction.mockRejectedValue(
+        new DataSourceError('Not found', HttpStatus.NOT_FOUND),
+      );
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
-        rejection('The configuration root is not open on-chain'),
+        rejection('The Safe transaction is unknown for this Safe'),
       );
     });
 
-    it('should reject it when the chain holds no such root', async () => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
-      mockUpstream(safe, transaction);
-      mockRoots([]);
+    it('should reject one the Safe Queue Service holds on another chain', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe);
+      safeRepository.getSafe.mockResolvedValue(safe);
+      safeRepository.getMultiSigTransaction.mockRejectedValue(
+        new HttpExceptionNoLog('Transaction not found', HttpStatus.NOT_FOUND),
+      );
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
-        rejection('The configuration root is not open on-chain'),
+        rejection('The Safe transaction is unknown for this Safe'),
       );
     });
 
-    it('should reject it when the root is open on another guard', async () => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
-      mockUpstream(safe, transaction);
-      mockRoots([
-        {
-          ...anOpenRoot(),
-          guard: getAddress(faker.finance.ethereumAddress()),
-        },
-      ]);
-
-      await expect(verify({ safe, transaction })).rejects.toThrow(
-        rejection('The configuration root is not open on-chain'),
-      );
-    });
-
-    it('should reject a signature it was not confirmed with', async () => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
-      const unconfirmed = { ...transaction, confirmations: [] };
-      mockUpstream(safe, unconfirmed);
-      mockRoots([anOpenRoot()]);
-
-      await expect(verify({ safe, transaction: unconfirmed })).rejects.toThrow(
-        rejection('Invalid signature'),
-      );
-      expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
-    });
-
-    it('should forward a policy indexer failure', async () => {
-      const { safe, transaction } = await anExecutedRequest(aSafe());
-      mockUpstream(safe, transaction);
+    it('should forward an upstream failure other than not found', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe);
       const error = new DataSourceError(
         'Service unavailable',
         HttpStatus.SERVICE_UNAVAILABLE,
       );
-      policyIndexerRepository.getState.mockRejectedValue(error);
+      safeRepository.getSafe.mockResolvedValue(safe);
+      safeRepository.getMultiSigTransaction.mockRejectedValue(error);
 
       await expect(verify({ safe, transaction })).rejects.toBe(error);
     });
-  });
 
-  it('should reject a transaction whose fields do not hash to its safeTxHash', async () => {
-    const safe = aSafe();
-    const transaction = {
-      ...(await aQueuedRequest(safe)),
-      value: faker.string.numeric({ length: 3, exclude: ['0'] }),
-    };
-    mockUpstream(safe, transaction);
+    it('should reject one queued on another Safe', async () => {
+      const safe = aSafe();
+      const otherSafe = {
+        ...aSafe(),
+        address: getAddress(faker.finance.ethereumAddress()),
+      };
+      const transaction = await aQueuedRequest(otherSafe);
+      mockUpstream(safe, transaction);
 
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('Invalid safeTxHash'),
-    );
-  });
-
-  it('should reject a transaction requesting another root', async () => {
-    const safe = aSafe();
-    const transaction = await multisigTransactionBuilder()
-      .with('safe', safe.address)
-      .with('to', GUARD)
-      .with('data', requestConfigurationEncoder().encode())
-      .with('operation', Operation.CALL)
-      .with('isExecuted', false)
-      .with('nonce', safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe,
-        signers: [owner],
-        signatureType: SignatureType.Eoa,
-      });
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction does not request the configuration root'),
-    );
-  });
-
-  it('should reject a delegatecall of the request', async () => {
-    const safe = aSafe();
-    const transaction = await multisigTransactionBuilder()
-      .with('safe', safe.address)
-      .with('to', GUARD)
-      .with(
-        'data',
-        requestConfigurationEncoder().with('configureRoot', root).encode(),
-      )
-      .with('operation', Operation.DELEGATE)
-      .with('isExecuted', false)
-      .with('nonce', safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe,
-        signers: [owner],
-        signatureType: SignatureType.Eoa,
-      });
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction does not request the configuration root'),
-    );
-  });
-
-  it('should reject a transaction without data', async () => {
-    const safe = aSafe();
-    const transaction = await multisigTransactionBuilder()
-      .with('safe', safe.address)
-      .with('to', GUARD)
-      .with('data', null)
-      .with('operation', Operation.CALL)
-      .with('isExecuted', false)
-      .with('nonce', safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe,
-        signers: [owner],
-        signatureType: SignatureType.Eoa,
-      });
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection('The Safe transaction does not request the configuration root'),
-    );
-  });
-
-  it('should reject a request on a policy guard the Safe has not enabled', async () => {
-    const otherGuard = getSafePolicyGuardDeployments(CHAIN_ID).find(
-      (guard) => guard !== GUARD,
-    )!;
-    const safe = { ...aSafe(), guard: otherGuard };
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection("The Safe transaction does not target the Safe's policy guard"),
-    );
-  });
-
-  it('should reject a request on an enabled guard that is not a known policy guard', async () => {
-    const unknownGuard = getAddress(faker.finance.ethereumAddress());
-    const safe = { ...aSafe(), guard: unknownGuard };
-    const transaction = await multisigTransactionBuilder()
-      .with('safe', safe.address)
-      .with('to', unknownGuard)
-      .with(
-        'data',
-        requestConfigurationEncoder().with('configureRoot', root).encode(),
-      )
-      .with('operation', Operation.CALL)
-      .with('isExecuted', false)
-      .with('nonce', safe.nonce)
-      .buildWithConfirmations({
-        chainId: CHAIN_ID,
-        safe,
-        signers: [owner],
-        signatureType: SignatureType.Eoa,
-      });
-    mockUpstream(safe, transaction);
-
-    await expect(verify({ safe, transaction })).rejects.toThrow(
-      rejection("The Safe transaction does not target the Safe's policy guard"),
-    );
-  });
-
-  it('should reject a signature of someone who is not an owner', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-    const signature = await getSignature({
-      signer: privateKeyToAccount(generatePrivateKey()),
-      hash: transaction.safeTxHash,
-      signatureType: SignatureType.Eoa,
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection('The Safe transaction is unknown for this Safe'),
+      );
     });
 
-    await expect(verify({ safe, transaction, signature })).rejects.toThrow(
-      rejection('Invalid signature'),
-    );
-  });
+    it('should reject an unexecuted one below the Safe nonce', async () => {
+      const safe = { ...aSafe(), nonce: faker.number.int({ min: 1 }) };
+      const transaction = await aQueuedRequest(safe);
+      mockUpstream({ ...safe, nonce: safe.nonce + 1 }, transaction);
 
-  it('should reject a signature of another hash', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
-    const signature = await getSignature({
-      signer: owner,
-      hash: keccak256(toHex(faker.string.alphanumeric(32))),
-      signatureType: SignatureType.Eoa,
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection('The Safe transaction can no longer be executed'),
+      );
     });
 
-    await expect(verify({ safe, transaction, signature })).rejects.toThrow(
-      rejection('Invalid signature'),
-    );
+    it('should reject one whose fields do not hash to its safeTxHash', async () => {
+      const safe = aSafe();
+      const transaction = {
+        ...(await aQueuedRequest(safe)),
+        value: faker.string.numeric({ length: 3, exclude: ['0'] }),
+      };
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection('Invalid safeTxHash'),
+      );
+    });
   });
 
-  it('should reject a malformed signature', async () => {
-    const safe = aSafe();
-    const transaction = await aQueuedRequest(safe);
-    mockUpstream(safe, transaction);
+  describe('calls', () => {
+    it('should reject one requesting another root', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe, {
+        call: {
+          ...aRequestCall(),
+          data: requestConfigurationEncoder().encode(),
+        },
+      });
+      mockUpstream(safe, transaction);
 
-    await expect(
-      verify({
-        safe,
-        transaction,
-        signature: getMalformedSignature('Could not recover address'),
-      }),
-    ).rejects.toThrow(rejection('Invalid signature'));
-  });
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection(
+          'The Safe transaction does not request the configuration root',
+        ),
+      );
+    });
 
-  describe('MultiSend batch', () => {
-    it('should accept a batch that requests the root on the Safe guard among other calls', async () => {
+    it('should reject a delegatecall of the request', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe, {
+        call: aRequestCall(GUARD, Operation.DELEGATE),
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection(
+          'The Safe transaction does not request the configuration root',
+        ),
+      );
+    });
+
+    it('should reject one without data', async () => {
+      const safe = aSafe();
+      const transaction = await multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('to', GUARD)
+        .with('data', null)
+        .with('operation', Operation.CALL)
+        .with('isExecuted', false)
+        .with('nonce', safe.nonce)
+        .buildWithConfirmations({
+          chainId: CHAIN_ID,
+          safe,
+          signers: [owner],
+          signatureType: SignatureType.Eoa,
+        });
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection(
+          'The Safe transaction does not request the configuration root',
+        ),
+      );
+    });
+
+    it('should reject one on a policy guard the Safe has not enabled', async () => {
+      const otherGuard = getSafePolicyGuardDeployments(CHAIN_ID).find(
+        (guard) => guard !== GUARD,
+      )!;
+      const safe = { ...aSafe(), guard: otherGuard };
+      const transaction = await aQueuedRequest(safe);
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection(
+          "The Safe transaction does not target the Safe's policy guard",
+        ),
+      );
+    });
+
+    it('should reject one on an enabled guard that is not a known policy guard', async () => {
+      const unknownGuard = getAddress(faker.finance.ethereumAddress());
+      const safe = { ...aSafe(), guard: unknownGuard };
+      const transaction = await aQueuedRequest(safe, {
+        call: aRequestCall(unknownGuard),
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection(
+          "The Safe transaction does not target the Safe's policy guard",
+        ),
+      );
+    });
+
+    it('should accept a MultiSend batch that requests the root among other calls', async () => {
       const safe = aSafe();
       const transaction = await aBatchedRequest({
         safe,
@@ -724,38 +544,6 @@ describe('PolicyConfigurationRequestVerifier', () => {
       mockUpstream(safe, transaction);
 
       await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-    });
-
-    it('should check an executed batch against the guard of its request call', async () => {
-      const now = faker.date.recent();
-      vi.useFakeTimers({ now });
-      const safe = aSafe();
-      const queued = await aBatchedRequest({ safe, calls: [aRequestCall()] });
-      const transaction = { ...queued, isExecuted: true };
-      mockUpstream({ ...safe, nonce: safe.nonce + 1 }, transaction);
-      policyIndexerRepository.getState.mockResolvedValue(
-        policyIndexerResponseBuilder()
-          .with('roots', [
-            policyIndexerConfigurationRootBuilder()
-              .with('chainId', CHAIN_ID)
-              .with('guard', GUARD)
-              .with('root', root)
-              .with('status', 'PENDING')
-              .with('expiresAt', Math.floor(now.getTime() / 1_000) + 60)
-              .build(),
-          ])
-          .build(),
-      );
-      const [confirmation] = transaction.confirmations ?? [];
-
-      await expect(
-        verify({
-          safe: { ...safe, nonce: safe.nonce + 1 },
-          transaction,
-          signature: confirmation.signature!,
-        }),
-      ).resolves.toBeUndefined();
-      vi.useRealTimers();
     });
 
     it('should reject a batch delegatecalled on a contract other than MultiSend', async () => {
@@ -805,87 +593,178 @@ describe('PolicyConfigurationRequestVerifier', () => {
     });
   });
 
-  describe('proposer', () => {
-    const proposer = privateKeyToAccount(generatePrivateKey());
+  describe('executed request', () => {
+    const now = faker.date.recent();
+    const nowSeconds = Math.floor(now.getTime() / 1_000);
 
-    async function proposerSignature(
-      transaction: MultisigTransaction,
-    ): Promise<Hex> {
-      return await getSignature({
-        signer: proposer,
-        hash: transaction.safeTxHash,
-        signatureType: SignatureType.Eoa,
-      });
+    beforeEach(() => {
+      vi.useFakeTimers({ now });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A request built for a new Safe by {@link build}, executed {@link secondsAgo} ago. */
+    async function executed(
+      build: (safe: Safe) => Promise<MultisigTransaction> = aQueuedRequest,
+      secondsAgo = faker.number.int({ min: 0, max: indexerLagSeconds }),
+    ): Promise<{ safe: Safe; transaction: MultisigTransaction }> {
+      const safe = aSafe();
+      const transaction = await build(safe);
+      return {
+        safe: { ...safe, nonce: safe.nonce + 1 },
+        transaction: {
+          ...transaction,
+          isExecuted: true,
+          executionDate: new Date((nowSeconds - secondsAgo) * 1_000),
+        },
+      };
     }
 
-    it('should accept a queued request signed by a proposer of an owner', async () => {
-      const safe = aSafe();
-      const transaction = await aQueuedRequest(safe);
-      mockUpstream(safe, transaction);
-      mockDelegates([
-        delegateBuilder()
-          .with('safe', safe.address)
-          .with('delegate', proposer.address)
-          .with('delegator', owner.address)
-          .build(),
-      ]);
+    function anOpenRoot(): PolicyIndexerConfigurationRoot {
+      return policyIndexerConfigurationRootBuilder()
+        .with('chainId', CHAIN_ID)
+        .with('guard', GUARD)
+        .with('root', root)
+        .with('status', 'PENDING')
+        .with(
+          'expiresAt',
+          nowSeconds + faker.number.int({ min: 1, max: 1_000 }),
+        )
+        .build();
+    }
 
-      await expect(
-        verify({
-          safe,
-          transaction,
-          signature: await proposerSignature(transaction),
-        }),
-      ).resolves.toBeUndefined();
-      expect(delegatesV3Repository.getDelegates).toHaveBeenCalledWith({
+    function stateWith(
+      roots: Array<PolicyIndexerConfigurationRoot>,
+    ): ReturnType<ReturnType<typeof policyIndexerResponseBuilder>['build']> {
+      return policyIndexerResponseBuilder().with('roots', roots).build();
+    }
+
+    it('should accept one an owner confirmed while the root is open, from the cached state', async () => {
+      const { safe, transaction } = await executed();
+      mockUpstream(safe, transaction);
+      policyIndexerRepository.getState.mockResolvedValue(
+        stateWith([anOpenRoot()]),
+      );
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+      expect(policyIndexerRepository.getState).toHaveBeenCalledWith({
+        safes: [{ chainId: CHAIN_ID, address: safe.address }],
+        guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
+      });
+      expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+    });
+
+    it('should read the indexer again uncached for a recent execution it has not seen yet', async () => {
+      const { safe, transaction } = await executed();
+      mockUpstream(safe, transaction);
+      let isCleared = false;
+      policyIndexerRepository.clearState.mockImplementation(() => {
+        isCleared = true;
+        return Promise.resolve();
+      });
+      policyIndexerRepository.getState.mockImplementation(() =>
+        Promise.resolve(stateWith(isCleared ? [anOpenRoot()] : [])),
+      );
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+      expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
         chainId: CHAIN_ID,
         safeAddress: safe.address,
-        delegate: proposer.address,
       });
+      expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(2);
     });
 
-    it('should reject a proposer whose delegator is no longer an owner', async () => {
-      const safe = aSafe();
-      const transaction = await aQueuedRequest(safe);
+    it('should not clear the cache for an execution older than the indexer lag', async () => {
+      const { safe, transaction } = await executed(
+        aQueuedRequest,
+        indexerLagSeconds + faker.number.int({ min: 1, max: 1_000 }),
+      );
       mockUpstream(safe, transaction);
-      mockDelegates([
-        delegateBuilder()
-          .with('safe', safe.address)
-          .with('delegate', proposer.address)
-          .with('delegator', getAddress(faker.finance.ethereumAddress()))
-          .build(),
-      ]);
+      policyIndexerRepository.getState.mockResolvedValue(stateWith([]));
 
-      await expect(
-        verify({
-          safe,
-          transaction,
-          signature: await proposerSignature(transaction),
-        }),
-      ).rejects.toThrow(rejection('Invalid signature'));
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection('The configuration root is not open on-chain'),
+      );
+      expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+      expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(1);
     });
 
-    it('should not accept a proposer signature for an executed request', async () => {
-      const safe = aSafe();
-      const queued = await aQueuedRequest(safe);
-      const transaction = { ...queued, isExecuted: true };
-      mockUpstream({ ...safe, nonce: safe.nonce + 1 }, transaction);
-      mockDelegates([
-        delegateBuilder()
-          .with('safe', safe.address)
-          .with('delegate', proposer.address)
-          .with('delegator', owner.address)
-          .build(),
-      ]);
+    it.each([
+      ['applied', 'APPLIED' as const, 1],
+      ['invalidated', 'INVALIDATED' as const, 1],
+      ['expired', 'PENDING' as const, 0],
+    ])(
+      'should reject one once the root is %s',
+      async (_, status, expiresIn) => {
+        const { safe, transaction } = await executed();
+        mockUpstream(safe, transaction);
+        policyIndexerRepository.getState.mockResolvedValue(
+          stateWith([
+            { ...anOpenRoot(), status, expiresAt: nowSeconds + expiresIn },
+          ]),
+        );
 
-      await expect(
-        verify({
-          safe: { ...safe, nonce: safe.nonce + 1 },
-          transaction,
-          signature: await proposerSignature(transaction),
-        }),
-      ).rejects.toThrow(rejection('Invalid signature'));
+        await expect(verify({ safe, transaction })).rejects.toThrow(
+          rejection('The configuration root is not open on-chain'),
+        );
+      },
+    );
+
+    it('should reject one whose root is open on another guard', async () => {
+      const { safe, transaction } = await executed();
+      mockUpstream(safe, transaction);
+      policyIndexerRepository.getState.mockResolvedValue(
+        stateWith([
+          {
+            ...anOpenRoot(),
+            guard: getAddress(faker.finance.ethereumAddress()),
+          },
+        ]),
+      );
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(
+        rejection('The configuration root is not open on-chain'),
+      );
+    });
+
+    it('should check an executed MultiSend batch on the guard of its request call', async () => {
+      const { safe, transaction } = await executed((safe) =>
+        aBatchedRequest({ safe, calls: [aRequestCall()] }),
+      );
+      mockUpstream(safe, transaction);
+      policyIndexerRepository.getState.mockResolvedValue(
+        stateWith([anOpenRoot()]),
+      );
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+    });
+
+    it('should not accept a proposer for an executed request', async () => {
+      const { safe, transaction } = await executed(async (safe) =>
+        proposedByProposer(await aQueuedRequest(safe)),
+      );
+      mockUpstream(safe, transaction);
+      mockDelegates([aProposerOf(owner.address)]);
+      policyIndexerRepository.getState.mockResolvedValue(
+        stateWith([anOpenRoot()]),
+      );
+
+      await expect(verify({ safe, transaction })).rejects.toThrow(notSigned);
       expect(delegatesV3Repository.getDelegates).not.toHaveBeenCalled();
+    });
+
+    it('should forward a policy indexer failure', async () => {
+      const { safe, transaction } = await executed();
+      mockUpstream(safe, transaction);
+      const error = new DataSourceError(
+        'Service unavailable',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      policyIndexerRepository.getState.mockRejectedValue(error);
+
+      await expect(verify({ safe, transaction })).rejects.toBe(error);
     });
   });
 });

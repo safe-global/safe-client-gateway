@@ -385,7 +385,6 @@ describe('Space Policies Controller', () => {
     body: {
       configurations: Array<PolicyConfiguration>;
       safeTxHash: Hex;
-      signature: Hex;
     };
   }> {
     const configurations: [PolicyConfiguration] = [
@@ -413,15 +412,10 @@ describe('Space Policies Controller', () => {
         signatureType: SignatureType.Eoa,
       });
     mockMultisigTransaction(transaction);
-    const [confirmation] = transaction.confirmations ?? [];
     return {
       root,
       transaction,
-      body: {
-        configurations,
-        safeTxHash: transaction.safeTxHash,
-        signature: confirmation.signature!,
-      },
+      body: { configurations, safeTxHash: transaction.safeTxHash },
     };
   }
 
@@ -429,7 +423,6 @@ describe('Space Policies Controller', () => {
   function unverifiedBody(policy: Address = KNOWN_POLICY): {
     configurations: Array<PolicyConfiguration>;
     safeTxHash: Hex;
-    signature: Hex;
   } {
     return {
       configurations: [
@@ -437,10 +430,6 @@ describe('Space Policies Controller', () => {
       ],
       safeTxHash: faker.string.hexadecimal({
         length: 64,
-        casing: 'lower',
-      }) as Hex,
-      signature: faker.string.hexadecimal({
-        length: 130,
         casing: 'lower',
       }) as Hex,
     };
@@ -1598,7 +1587,7 @@ describe('Space Policies Controller', () => {
         .expect(422);
     });
 
-    it('should reject a body without a transaction and signature', async () => {
+    it('should reject a body without a transaction', async () => {
       mockUpstream();
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,

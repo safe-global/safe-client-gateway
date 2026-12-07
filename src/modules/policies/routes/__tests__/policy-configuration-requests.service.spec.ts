@@ -94,7 +94,7 @@ describe('PolicyConfigurationRequestsService', () => {
     ),
   };
 
-  /** A payload binding one policy, its transaction and signature verified by default. */
+  /** A payload binding one policy, its transaction verified by default. */
   function validPayload(
     policy: Address = KNOWN_POLICY,
   ): CreatePolicyConfigurationRequestPayload {
@@ -104,10 +104,6 @@ describe('PolicyConfigurationRequestsService', () => {
       ],
       safeTxHash: faker.string.hexadecimal({
         length: 64,
-        casing: 'lower',
-      }) as Hex,
-      signature: faker.string.hexadecimal({
-        length: 130,
         casing: 'lower',
       }) as Hex,
     };
@@ -139,7 +135,6 @@ describe('PolicyConfigurationRequestsService', () => {
       safe,
       root: rootOf(payload),
       safeTxHash: payload.safeTxHash,
-      signature: payload.signature,
     });
     expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledWith({
       spaceId,
@@ -158,7 +153,7 @@ describe('PolicyConfigurationRequestsService', () => {
 
   it('should not store configurations the verifier rejects', async () => {
     const error = new HttpExceptionNoLog(
-      'Invalid signature',
+      'The Safe transaction is not signed by an owner or proposed by a proposer of one',
       HttpStatus.UNPROCESSABLE_ENTITY,
     );
     verifier.verify.mockRejectedValue(error);
