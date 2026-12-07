@@ -849,15 +849,36 @@ export class TransactionsService {
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
   }): Promise<TransactionDetails> {
+    await this.submitProposal(args);
+    return await this.getProposedTransactionDetails({
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      safeTxHash: args.proposeTransactionDto.safeTxHash,
+    });
+  }
+
+  /** Sends a proposal upstream: the step a Workspace note is saved after. */
+  async submitProposal(args: {
+    chainId: string;
+    safeAddress: Address;
+    proposeTransactionDto: ProposeTransactionDto;
+  }): Promise<void> {
     this.logProposeTx(args);
     args.proposeTransactionDto.origin = this.verifyOrigin(
       args.proposeTransactionDto,
     );
     await this.safeRepository.proposeTransaction(args);
+  }
 
+  /** The details of a transaction {@link submitProposal} just proposed. */
+  async getProposedTransactionDetails(args: {
+    chainId: string;
+    safeAddress: Address;
+    safeTxHash: string;
+  }): Promise<TransactionDetails> {
     const domainTransaction = await this.safeRepository.getMultiSigTransaction({
       chainId: args.chainId,
-      safeTransactionHash: args.proposeTransactionDto.safeTxHash,
+      safeTransactionHash: args.safeTxHash,
     });
     const [safe, dataDecoded] = await Promise.all([
       this.safeRepository.getSafe({
