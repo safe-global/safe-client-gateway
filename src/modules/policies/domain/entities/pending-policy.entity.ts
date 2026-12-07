@@ -97,9 +97,9 @@ export const PendingDelayedGuardPoliciesStatus = {
   /** Stored in CGW; `requestConfiguration` is not queued or executed. */
   Draft: 'draft',
   /**
-   * A queued transaction calls `requestConfiguration(root)`, with any number of
-   * confirmations, and the root has no open window on the guard: a request
-   * while one is open would revert, so the window is reported instead.
+   * A queued `requestConfiguration(root)`, with any number of confirmations,
+   * while the root has no open window and no cancel is queued. A re-request
+   * batch (`invalidateRoot` + `requestConfiguration`) counts as a request.
    */
   ConfigurationInSigning: 'configuration-in-signing',
   /**
@@ -111,8 +111,18 @@ export const PendingDelayedGuardPoliciesStatus = {
   ApplicationInSigning: 'application-in-signing',
   /** A queued `applyConfiguration` with every confirmation in, from `readyAt`. */
   ApplicationReady: 'application-ready',
-  /** Requested on-chain and `now >= expiresAt`. */
+  /** Requested on-chain, `now >= expiresAt`, and no cancel queued. */
   Expired: 'expired',
+  /**
+   * A queued `invalidateRoot(root)` of a pending root, expired or not, with
+   * fewer confirmations than required.
+   */
+  CancellationInSigning: 'cancellation-in-signing',
+  /**
+   * A queued `invalidateRoot(root)` with every confirmation in. No delay
+   * applies, so it can execute before `readyAt`.
+   */
+  CancellationReady: 'cancellation-ready',
 };
 
 export type PendingDelayedGuardPoliciesStatus =
@@ -135,7 +145,7 @@ export type PendingDelayedGuardPolicies = {
   readyAt: number | null;
   /** Unix seconds the application window closes; `null` until requested. */
   expiresAt: number | null;
-  /** The queued request or apply transaction, if one is queued. */
+  /** The queued request, apply or cancel transaction, if any. */
   transaction: PendingTransaction | null;
   /**
    * Unix seconds the change was first seen: when CGW stored its

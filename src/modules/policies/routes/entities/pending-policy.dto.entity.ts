@@ -338,7 +338,7 @@ export class PendingDelayedGuardPoliciesDto
   @ApiProperty({
     enum: Object.values(PendingDelayedGuardPoliciesStatus),
     description:
-      'draft: stored in CGW, no transaction in signing yet. configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed.',
+      'draft: stored in CGW, no transaction in signing yet. configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed. cancellation-in-signing: invalidateRoot is queued and collecting signatures. cancellation-ready: invalidateRoot is signed and can execute. readyAt and expiresAt stay those of the root, which may have expired.',
   })
   public readonly status!: PendingDelayedGuardPolicies['status'];
   @ApiProperty({
@@ -379,7 +379,7 @@ export class PendingDelayedGuardPoliciesDto
   @ApiProperty({
     type: PendingTransactionDto,
     nullable: true,
-    description: 'The queued request or apply transaction, if any',
+    description: 'The queued request, apply or cancel transaction, if any',
   })
   public readonly transaction!: PendingTransactionDto | null;
   @ApiProperty({
