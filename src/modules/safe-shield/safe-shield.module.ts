@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Module } from '@nestjs/common';
-import { ConfigApiModule } from '#/datasources/config-api/config-api.module';
+import { FeatureFlagsModule } from '#/modules/chains/feature-flags/feature-flags.module';
 import { ContractAnalysisModule } from '#/modules/safe-shield/contract-analysis/contract-analysis.module';
 import { DeadlockAnalysisModule } from '#/modules/safe-shield/deadlock-analysis/deadlock-analysis.module';
 import { SafeShieldCoreDisabledExceptionFilter } from '#/modules/safe-shield/domain/exception-filters/safe-shield-core-disabled.exception-filter';
@@ -15,9 +15,9 @@ import { SafeShieldService } from './safe-shield.service';
 
 @Module({
   imports: [
-    ConfigApiModule,
     ContractAnalysisModule,
     DeadlockAnalysisModule,
+    FeatureFlagsModule,
     RecipientAnalysisModule,
     BlockaidApiModule,
     ThreatAnalysisModule,

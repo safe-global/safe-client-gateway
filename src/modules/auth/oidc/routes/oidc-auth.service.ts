@@ -26,6 +26,7 @@ import {
   type RedirectConfig,
   resolveAndValidateRedirectUrl,
 } from '#/modules/auth/utils/auth-redirect.helper';
+import { createPkcePair } from '#/modules/auth/utils/pkce.utils';
 import {
   assertExpirationTime,
   getMaxExpirationTime,
@@ -85,6 +86,9 @@ export class OidcAuthService {
   }
 
   /**
+   * @param code - Authorization code received from the provider callback.
+   * @param codeVerifier - PKCE code verifier from the state cookie, matching
+   *   the challenge sent with the authorization request.
    * @param elevate - Whether this callback completes a step-up round-trip. When
    *   true the provider must have performed a multi-factor challenge, and the
    *   request is rejected if it did not.
@@ -95,6 +99,7 @@ export class OidcAuthService {
    */
   public async authenticateWithOidc(
     code: string,
+    codeVerifier: string,
     elevate = false,
     priorAccessToken?: string,
   ): Promise<OidcAuthTokenResponse> {
@@ -106,7 +111,10 @@ export class OidcAuthService {
       nbf,
       iat,
       amr,
-    } = await this.auth0Repository.authenticateWithAuthorizationCode(code);
+    } = await this.auth0Repository.authenticateWithAuthorizationCode(
+      code,
+      codeVerifier,
+    );
 
     if (!(email && emailVerified)) {
       throw new UnauthorizedException(
@@ -332,6 +340,10 @@ export class OidcAuthService {
    *
    * Generates a CSRF token and encodes it — together with the optional
    * redirect URL — as a base64url JSON payload in the OAuth {@link https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1 state} parameter.
+   * Also generates a PKCE ({@link https://datatracker.ietf.org/doc/html/rfc7636 RFC 7636})
+   * code verifier; only its S256 challenge is sent to the provider. The
+   * caller must keep the verifier server-side (the HttpOnly state cookie)
+   * and never put it in a URL.
    *
    * @param redirectUrl - Optional post-login redirect URL. Must be
    *   same-origin as the configured {@link postLoginRedirectUri}.
@@ -344,7 +356,8 @@ export class OidcAuthService {
    * @param options.elevate - When true, requests step-up authentication: the
    *   provider re-challenges a second factor even though the session is
    *   already established, and the callback elevates the session.
-   * @returns The OIDC authorization URL, the encoded state, and its TTL.
+   * @returns The OIDC authorization URL, the encoded state, the PKCE code
+   *   verifier, and the state TTL.
    * @throws {BadRequestException} If {@link redirectUrl} is not same-origin.
    */
   public createOidcAuthorizationRequest(
@@ -361,6 +374,7 @@ export class OidcAuthService {
   ): {
     authorizationUrl: string;
     state: string;
+    codeVerifier: string;
     stateMaxAge: number;
   } {
     const resolvedRedirectUrl = redirectUrl
@@ -377,14 +391,16 @@ export class OidcAuthService {
     const state = Buffer.from(JSON.stringify(statePayload)).toString(
       'base64url',
     );
+    const { codeVerifier, codeChallenge } = createPkcePair();
 
     return {
-      authorizationUrl: this.auth0Repository.getAuthorizationUrl(state, {
-        connection,
-        enroll,
-        elevate,
-      }),
+      authorizationUrl: this.auth0Repository.getAuthorizationUrl(
+        state,
+        codeChallenge,
+        { connection, enroll, elevate },
+      ),
       state,
+      codeVerifier,
       stateMaxAge: this.stateTtlMs,
     };
   }

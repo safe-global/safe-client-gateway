@@ -36,6 +36,7 @@ export const BINARY_FEATURES = [
   'copilot_scans',
   'policies',
   'safenet_checks',
+  'workspace_notes',
 ] as const satisfies ReadonlyArray<(typeof FEATURE_KEYS)[number]>;
 
 export type BinaryFeature = (typeof BINARY_FEATURES)[number];

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import type { Address, Hex } from 'viem';
-import { IConfigApi } from '#/domain/interfaces/config-api.interface';
 import {
   type ILoggingService,
   LoggingService,
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
-import { ChainSchema } from '#/modules/chains/domain/entities/schemas/chain.schema';
+import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import type { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import type { ISafeShieldAnalysis } from '#/modules/safe-shield/domain/safe-shield-analysis.interface';
 import type { ThreatAnalysisRequest } from '#/modules/safe-shield/entities/analysis-requests.entity';
@@ -60,8 +59,8 @@ export class SafeShieldService implements ISafeShieldAnalysis {
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
     private readonly transactionsService: TransactionsService,
-    @Inject(IConfigApi)
-    private readonly configApi: IConfigApi,
+    @Inject(IFeatureFlagService)
+    private readonly featureFlagService: IFeatureFlagService,
   ) {}
 
   /**
@@ -290,12 +289,11 @@ export class SafeShieldService implements ISafeShieldAnalysis {
     }
   }
 
-  private async isBlockaidEnabled(chainId: string): Promise<boolean> {
-    const chain = await this.configApi
-      .getChain(chainId)
-      .then(ChainSchema.parse);
-
-    return chain.features.includes(FF_RISK_MITIGATION);
+  private isBlockaidEnabled(chainId: string): Promise<boolean> {
+    return this.featureFlagService.isFeatureEnabled(
+      chainId,
+      FF_RISK_MITIGATION,
+    );
   }
 
   /**

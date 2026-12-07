@@ -22,21 +22,33 @@ export type AuthorizationUrlOptions = {
 
 export interface IAuth0Api {
   /**
-   * Builds the Auth0 authorization URL used to start the Authorization Code Flow.
+   * Builds the Auth0 authorization URL used to start the Authorization Code
+   * Flow with PKCE (RFC 7636).
    *
    * @param state - Opaque anti-CSRF state value that will be echoed back by Auth0.
+   * @param codeChallenge - S256 PKCE code challenge. Never pass the verifier
+   *   here: it is a secret and must never appear in a URL.
    * @param options - Optional flow modifiers, see {@link AuthorizationUrlOptions}.
    * @returns The fully qualified Auth0 `/authorize` URL.
    */
-  getAuthorizationUrl(state: string, options?: AuthorizationUrlOptions): string;
+  getAuthorizationUrl(
+    state: string,
+    codeChallenge: string,
+    options?: AuthorizationUrlOptions,
+  ): string;
 
   /**
    * Exchanges an OAuth 2.0 authorization code for Auth0 tokens.
    *
    * @param code - Authorization code received from the Auth0 callback.
+   * @param codeVerifier - PKCE code verifier whose challenge was sent with the
+   *   authorization request. Sent only in the token request body.
    * @returns The raw Auth0 token response.
    */
-  exchangeAuthorizationCode(code: string): Promise<Raw<Auth0TokenResponse>>;
+  exchangeAuthorizationCode(
+    code: string,
+    codeVerifier: string,
+  ): Promise<Raw<Auth0TokenResponse>>;
 
   /**
    * Lists the MFA authentication methods (e.g. `totp`, `recovery-code`) of

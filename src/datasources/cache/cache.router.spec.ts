@@ -57,19 +57,17 @@ describe('CacheRouter', () => {
       const dir = CacheRouter.getPortfolioCacheDir({
         address,
         fiatCode: 'USD',
-        trusted: true,
         isTestnet: false,
       });
 
       expect(dir.key).toBe(`portfolio_${address}_zerion`);
-      expect(dir.field).toBe('usd_trusted');
+      expect(dir.field).toBe('usd');
     });
 
     it('should produce correct cache dir for wallet portfolio endpoint', () => {
       const dir = CacheRouter.getZerionWalletPortfolioCacheDir({
         address,
         fiatCode: 'EUR',
-        trusted: false,
         isTestnet: true,
       });
 
@@ -480,17 +478,12 @@ describe('CacheRouter', () => {
     const chainId = '1';
     const messageHash = faker.string.hexadecimal({ length: 64 });
 
-    it('Should produce a key under the safe_queue_message namespace, distinct from the tx-service key', () => {
+    it('Should produce a key under the safe_queue_message namespace', () => {
       const queueDir = CacheRouter.getSafeQueueMessageByHashCacheDir({
         chainId,
         messageHash,
       });
-      const txDir = CacheRouter.getMessageByHashCacheDir({
-        chainId,
-        messageHash,
-      });
 
-      expect(queueDir.key).not.toBe(txDir.key);
       expect(queueDir.key).toBe(`${chainId}_safe_queue_message_${messageHash}`);
     });
   });
@@ -499,21 +492,14 @@ describe('CacheRouter', () => {
     const chainId = '1';
     const safeAddress = getAddress(faker.finance.ethereumAddress());
 
-    it('Should produce a key under the safe_queue_messages namespace, distinct from the tx-service key', () => {
+    it('Should produce a key under the safe_queue_messages namespace', () => {
       const queueDir = CacheRouter.getSafeQueueMessagesBySafeCacheDir({
         chainId,
         safeAddress,
         limit: 5,
         offset: 0,
       });
-      const txDir = CacheRouter.getMessagesBySafeCacheDir({
-        chainId,
-        safeAddress,
-        limit: 5,
-        offset: 0,
-      });
 
-      expect(queueDir.key).not.toBe(txDir.key);
       expect(queueDir.key).toBe(
         `${chainId}_safe_queue_messages_${safeAddress}`,
       );

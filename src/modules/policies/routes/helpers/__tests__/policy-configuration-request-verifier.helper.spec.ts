@@ -267,6 +267,19 @@ describe('PolicyConfigurationRequestVerifier', () => {
     );
   });
 
+  it('should reject a transaction the Safe Queue Service holds on another chain', async () => {
+    const safe = aSafe();
+    const transaction = await aQueuedRequest(safe);
+    safeRepository.getSafe.mockResolvedValue(safe);
+    safeRepository.getMultiSigTransaction.mockRejectedValue(
+      new HttpExceptionNoLog('Transaction not found', HttpStatus.NOT_FOUND),
+    );
+
+    await expect(verify({ safe, transaction })).rejects.toThrow(
+      rejection('The Safe transaction is unknown for this Safe'),
+    );
+  });
+
   it('should forward a Transaction Service failure other than not found', async () => {
     const safe = aSafe();
     const transaction = await aQueuedRequest(safe);

@@ -28,6 +28,10 @@ import {
   type OidcConnection,
   OidcConnectionSchema,
 } from '#/modules/auth/oidc/routes/entities/oidc-connection.entity';
+import {
+  parseOidcStateCookie,
+  serializeOidcStateCookie,
+} from '#/modules/auth/oidc/routes/entities/oidc-state-cookie.entity';
 import { OidcAuthRateLimitGuard } from '#/modules/auth/oidc/routes/guards/oidc-auth-rate-limit.guard';
 import { OidcAuthService } from '#/modules/auth/oidc/routes/oidc-auth.service';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
@@ -42,16 +46,10 @@ import { RedirectUrlSchema } from '#/validation/entities/schemas/redirect-url.sc
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
 
 /**
- * The OidcAuthController handles OIDC (Auth0) authentication:
- *
- * 1. Calling `/v1/auth/oidc/authorize` redirects the browser to the
- *    OIDC provider login page with a generated state value stored in
- *    an HTTP-only cookie.
- * 2. The provider redirects back to `/v1/auth/oidc/callback` with an
- *    authorization code, which is exchanged for user information.
- * 3. If verification succeeds, a JWT token is added to the
- *    `access_token` Set-Cookie.
- * 4. Finally, the user is redirected to the post-login URL.
+ * The OidcAuthController handles OIDC (Auth0) authentication: the
+ * Authorization Code Flow with PKCE, ending in the `access_token` cookie.
+ * See `src/modules/auth/AUTH.md` for the full flow, the state cookie and the
+ * callback error handling.
  *
  * Note: OIDC authentication is gated by the `FF_OIDC_AUTH` feature flag.
  */
@@ -77,7 +75,7 @@ export class OidcAuthController {
   @ApiOperation({
     summary: 'Start OIDC authorization code flow',
     description:
-      'Redirects the browser to OIDC provider login page with a generated state value stored in an HTTP-only cookie.',
+      'Redirects the browser to OIDC provider login page with a generated state value and PKCE code verifier stored in an HTTP-only cookie.',
   })
   @ApiQuery({
     name: 'redirect_url',
@@ -124,7 +122,7 @@ export class OidcAuthController {
     @Query('elevate', new ValidationPipe(z.literal('true').optional()))
     elevate?: 'true',
   ): void {
-    const { authorizationUrl, state, stateMaxAge } =
+    const { authorizationUrl, state, codeVerifier, stateMaxAge } =
       this.oidcAuthService.createOidcAuthorizationRequest(redirectUrl, {
         connection,
         enroll: enroll === 'true',
@@ -133,7 +131,7 @@ export class OidcAuthController {
 
     res.setCookie(
       OidcAuthController.OIDC_STATE_COOKIE_NAME,
-      state,
+      serializeOidcStateCookie({ state, codeVerifier }),
       // `stateMaxAge` is in milliseconds; cookies expect seconds. Floor to at
       // least 1s so a sub-second TTL never collapses to `Max-Age=0`, which a
       // browser drops immediately and would break the callback state check.
@@ -148,7 +146,7 @@ export class OidcAuthController {
   @ApiOperation({
     summary: 'Handle OIDC authorization callback',
     description:
-      'Exchanges the OIDC authorization code for user information, mints the internal JWT cookie, and redirects to the provided post-login URL or a configured default one.',
+      'Exchanges the OIDC authorization code (with the PKCE code verifier from the state cookie) for user information, mints the internal JWT cookie, and redirects to the provided post-login URL or a configured default one.',
   })
   @ApiQuery({
     name: 'code',
@@ -193,8 +191,9 @@ export class OidcAuthController {
     @Query('error') error?: string,
     @Query('error_description') errorDescription?: string,
   ): Promise<void> {
-    const expectedState: string | undefined =
-      req.cookies?.[OidcAuthController.OIDC_STATE_COOKIE_NAME];
+    const stateCookie = parseOidcStateCookie(
+      req.cookies?.[OidcAuthController.OIDC_STATE_COOKIE_NAME],
+    );
     // Always clear the one-time state cookie
     res.setCookie(
       OidcAuthController.OIDC_STATE_COOKIE_NAME,
@@ -207,7 +206,7 @@ export class OidcAuthController {
         `Auth callback: provider error: ${error}${errorDescription ? ` - ${errorDescription}` : ''}`,
       );
       res.redirect(
-        this.buildErrorRedirectUrl(error, expectedState, errorDescription),
+        this.buildErrorRedirectUrl(error, stateCookie?.state, errorDescription),
         302,
       );
       return;
@@ -216,14 +215,18 @@ export class OidcAuthController {
     if (!(code && state)) {
       this.loggingService.warn('Auth callback: missing code or state');
       res.redirect(
-        this.buildErrorRedirectUrl('invalid_request', expectedState),
+        this.buildErrorRedirectUrl('invalid_request', stateCookie?.state),
         302,
       );
       return;
     }
 
-    if (!expectedState || expectedState !== state) {
-      this.loggingService.warn('Auth callback: state mismatch');
+    // A parsed cookie always carries a PKCE verifier; a missing or old-format
+    // cookie parses to undefined and is rejected here.
+    if (stateCookie?.state !== state) {
+      this.loggingService.warn(
+        `Auth callback: ${stateCookie ? 'state mismatch' : 'missing or malformed state cookie'}`,
+      );
       res.redirect(this.buildErrorRedirectUrl('invalid_request'), 302);
       return;
     }
@@ -234,6 +237,7 @@ export class OidcAuthController {
       const { accessToken, maxAge, userId } =
         await this.oidcAuthService.authenticateWithOidc(
           code,
+          stateCookie.codeVerifier,
           this.oidcAuthService.isElevationState(state),
           req.cookies?.[ACCESS_TOKEN_COOKIE_NAME],
         );

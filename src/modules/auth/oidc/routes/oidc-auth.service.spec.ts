@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { createHash } from 'node:crypto';
 import { faker } from '@faker-js/faker';
 import {
   BadRequestException,
@@ -47,15 +48,22 @@ const auth0RepositoryMock = {
   deleteUserAuthenticationMethod: vi.fn(),
 } as MockedObject<IAuth0Repository>;
 
+function getS256CodeChallenge(codeVerifier: string): string {
+  return createHash('sha256').update(codeVerifier).digest('base64url');
+}
+
 describe('OidcAuthService', () => {
   let target: OidcAuthService;
   let maxValidityPeriodInSeconds: number;
   let stateTtlMs: number;
   let postLoginRedirectUri: string;
+  let codeVerifier: string;
 
   beforeEach(() => {
     vi.resetAllMocks();
     vi.useFakeTimers();
+
+    codeVerifier = faker.string.alphanumeric(43);
 
     maxValidityPeriodInSeconds = faker.number.int({ min: 3600, max: 86400 });
     stateTtlMs = faker.number.int({ min: 60_000, max: 300_000 });
@@ -114,11 +122,13 @@ describe('OidcAuthService', () => {
       );
       authRepositoryMock.signToken.mockReturnValue(accessToken);
 
-      const result = await target.authenticateWithOidc(
-        faker.string.alphanumeric(32),
-      );
+      const code = faker.string.alphanumeric(32);
+      const result = await target.authenticateWithOidc(code, codeVerifier);
 
       expect(result).toEqual(expect.objectContaining({ accessToken }));
+      expect(
+        auth0RepositoryMock.authenticateWithAuthorizationCode,
+      ).toHaveBeenCalledWith(code, codeVerifier);
       expect(authRepositoryMock.signToken).toHaveBeenCalledWith(
         expect.objectContaining({
           auth_method: AuthMethod.Oidc,
@@ -163,6 +173,7 @@ describe('OidcAuthService', () => {
 
       const result = await target.authenticateWithOidc(
         faker.string.alphanumeric(32),
+        codeVerifier,
       );
 
       expect(result).toEqual(expect.objectContaining({ accessToken }));
@@ -203,7 +214,10 @@ describe('OidcAuthService', () => {
       );
       authRepositoryMock.signToken.mockReturnValue('token');
 
-      await target.authenticateWithOidc(faker.string.alphanumeric(32));
+      await target.authenticateWithOidc(
+        faker.string.alphanumeric(32),
+        codeVerifier,
+      );
 
       expect(
         usersRepositoryMock.findOrCreateByExtUserIdAndEmail,
@@ -227,7 +241,10 @@ describe('OidcAuthService', () => {
       });
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(UnauthorizedException);
 
       expect(
@@ -252,7 +269,10 @@ describe('OidcAuthService', () => {
       });
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(UnauthorizedException);
     });
 
@@ -271,7 +291,10 @@ describe('OidcAuthService', () => {
       });
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(UnauthorizedException);
 
       expect(
@@ -300,7 +323,10 @@ describe('OidcAuthService', () => {
       );
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(error);
 
       expect(
@@ -328,7 +354,10 @@ describe('OidcAuthService', () => {
       });
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(ForbiddenException);
 
       expect(
@@ -360,7 +389,10 @@ describe('OidcAuthService', () => {
       authRepositoryMock.signToken.mockReturnValue('token');
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).resolves.toEqual(expect.objectContaining({ accessToken: 'token' }));
     });
 
@@ -371,7 +403,10 @@ describe('OidcAuthService', () => {
       );
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(error);
 
       expect(
@@ -401,7 +436,10 @@ describe('OidcAuthService', () => {
       );
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32)),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+        ),
       ).rejects.toThrow(error);
 
       expect(authRepositoryMock.signToken).not.toHaveBeenCalled();
@@ -433,7 +471,10 @@ describe('OidcAuthService', () => {
       vi.setSystemTime(now);
       arrange(['pwd', 'mfa']);
 
-      await target.authenticateWithOidc(faker.string.alphanumeric(32));
+      await target.authenticateWithOidc(
+        faker.string.alphanumeric(32),
+        codeVerifier,
+      );
 
       expectStamp(Math.floor(now.getTime() / 1_000));
     });
@@ -443,7 +484,11 @@ describe('OidcAuthService', () => {
       vi.setSystemTime(now);
       arrange(['mfa']);
 
-      await target.authenticateWithOidc(faker.string.alphanumeric(32), false);
+      await target.authenticateWithOidc(
+        faker.string.alphanumeric(32),
+        codeVerifier,
+        false,
+      );
 
       expectStamp(Math.floor(now.getTime() / 1_000));
     });
@@ -453,7 +498,10 @@ describe('OidcAuthService', () => {
       // challenge, which must not count as a fresh second factor.
       arrange(undefined);
 
-      await target.authenticateWithOidc(faker.string.alphanumeric(32));
+      await target.authenticateWithOidc(
+        faker.string.alphanumeric(32),
+        codeVerifier,
+      );
 
       expectStamp(undefined);
     });
@@ -461,7 +509,10 @@ describe('OidcAuthService', () => {
     it('should not stamp mfa_verified_at when amr lacks mfa', async () => {
       arrange(['pwd']);
 
-      await target.authenticateWithOidc(faker.string.alphanumeric(32));
+      await target.authenticateWithOidc(
+        faker.string.alphanumeric(32),
+        codeVerifier,
+      );
 
       expectStamp(undefined);
     });
@@ -472,7 +523,11 @@ describe('OidcAuthService', () => {
       arrange(['pwd']);
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32), true),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+          true,
+        ),
       ).rejects.toThrow(UnauthorizedException);
       expect(authRepositoryMock.signToken).not.toHaveBeenCalled();
     });
@@ -481,7 +536,11 @@ describe('OidcAuthService', () => {
       arrange(undefined);
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32), true),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+          true,
+        ),
       ).rejects.toThrow(UnauthorizedException);
       expect(authRepositoryMock.signToken).not.toHaveBeenCalled();
     });
@@ -501,6 +560,7 @@ describe('OidcAuthService', () => {
       await expect(
         target.authenticateWithOidc(
           faker.string.alphanumeric(32),
+          codeVerifier,
           true,
           faker.string.alphanumeric(64),
         ),
@@ -552,6 +612,7 @@ describe('OidcAuthService', () => {
 
       const result = await target.authenticateWithOidc(
         faker.string.alphanumeric(32),
+        codeVerifier,
         true,
         priorAccessToken,
       );
@@ -584,6 +645,7 @@ describe('OidcAuthService', () => {
 
       await target.authenticateWithOidc(
         faker.string.alphanumeric(32),
+        codeVerifier,
         true,
         faker.string.alphanumeric(64),
       );
@@ -610,6 +672,7 @@ describe('OidcAuthService', () => {
       await expect(
         target.authenticateWithOidc(
           faker.string.alphanumeric(32),
+          codeVerifier,
           true,
           faker.string.alphanumeric(64),
         ),
@@ -624,7 +687,11 @@ describe('OidcAuthService', () => {
       arrange();
 
       await expect(
-        target.authenticateWithOidc(faker.string.alphanumeric(32), true),
+        target.authenticateWithOidc(
+          faker.string.alphanumeric(32),
+          codeVerifier,
+          true,
+        ),
       ).rejects.toThrow(UnauthorizedException);
 
       expect(authRepositoryMock.signToken).not.toHaveBeenCalled();
@@ -637,6 +704,7 @@ describe('OidcAuthService', () => {
 
       const result = await target.authenticateWithOidc(
         faker.string.alphanumeric(32),
+        codeVerifier,
         false,
         faker.string.alphanumeric(64),
       );
@@ -704,8 +772,42 @@ describe('OidcAuthService', () => {
       expect(decoded.elevate).toBeUndefined();
       expect(auth0RepositoryMock.getAuthorizationUrl).toHaveBeenCalledWith(
         result.state,
+        getS256CodeChallenge(result.codeVerifier),
         { connection: undefined, enroll: undefined, elevate: undefined },
       );
+    });
+
+    it('should generate a 43-character base64url PKCE code verifier', () => {
+      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
+        faker.internet.url(),
+      );
+
+      const result = target.createOidcAuthorizationRequest();
+
+      expect(result.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
+
+    it('should generate a new PKCE code verifier on each call', () => {
+      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
+        faker.internet.url(),
+      );
+
+      const first = target.createOidcAuthorizationRequest();
+      const second = target.createOidcAuthorizationRequest();
+
+      expect(first.codeVerifier).not.toBe(second.codeVerifier);
+    });
+
+    it('should not put the PKCE code verifier in the state', () => {
+      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
+        faker.internet.url(),
+      );
+
+      const result = target.createOidcAuthorizationRequest();
+
+      expect(
+        Buffer.from(result.state, 'base64url').toString('utf-8'),
+      ).not.toContain(result.codeVerifier);
     });
 
     it('should pass connection through to the repository', () => {
@@ -719,6 +821,7 @@ describe('OidcAuthService', () => {
       expect(result.authorizationUrl).toBe(authorizationUrl);
       expect(auth0RepositoryMock.getAuthorizationUrl).toHaveBeenCalledWith(
         result.state,
+        getS256CodeChallenge(result.codeVerifier),
         { connection: 'google-oauth2', enroll: undefined, elevate: undefined },
       );
     });

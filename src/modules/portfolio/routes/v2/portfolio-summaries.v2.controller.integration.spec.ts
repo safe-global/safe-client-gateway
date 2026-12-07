@@ -88,6 +88,7 @@ describe('PortfolioSummariesV2Controller', () => {
   let app: INestApplication<Server>;
   let networkService: MockedObject<INetworkService>;
   let safeConfigUrl: string;
+  let queueBaseUri: string;
   let zerionBaseUri: string;
   let currencies: Array<string>;
   let ttlSeconds: number;
@@ -125,6 +126,7 @@ describe('PortfolioSummariesV2Controller', () => {
       IConfigurationService,
     );
     safeConfigUrl = configurationService.getOrThrow('safeConfig.baseUri');
+    queueBaseUri = configurationService.getOrThrow('safeQueueService.baseUri');
     zerionBaseUri = configurationService.getOrThrow(
       'balances.providers.zerion.baseUri',
     );
@@ -147,7 +149,7 @@ describe('PortfolioSummariesV2Controller', () => {
     rows: Array<ZerionBalance>;
   }): Mock<() => void> => {
     const getPositions = vi.fn<() => void>();
-    networkService.get.mockImplementation(({ url }) => {
+    networkService.get.mockImplementation(({ url, networkRequest }) => {
       const chain = args.chains.find(
         ({ chainId, transactionService }) =>
           url === `${safeConfigUrl}/api/v1/chains/${chainId}` ||
@@ -161,9 +163,9 @@ describe('PortfolioSummariesV2Controller', () => {
         return Promise.resolve({ data: rawify(safe), status: 200 });
       }
       const queueOf = args.chains.find(
-        ({ transactionService }) =>
-          url ===
-          `${transactionService}/api/v2/safes/${args.address}/multisig-transactions/`,
+        ({ chainId }) =>
+          url === `${queueBaseUri}/api/v1/multisig-transactions/queue` &&
+          networkRequest?.params?.safes === `${args.address}:${chainId}`,
       );
       if (queueOf) {
         return Promise.resolve({
@@ -264,42 +266,42 @@ describe('PortfolioSummariesV2Controller', () => {
     );
   });
 
-  it('counts untrusted tokens when trusted=false', async () => {
+  it('makes one Zerion call for trusted=true, trusted=false and the GET /v2/safes default', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
     const chain = chainBuilder()
       .with('chainId', String(firstChainId))
       .with('isTestnet', false)
       .build();
-    const [trustedValue, untrustedValue] = [fiat(), fiat()];
-    mockUpstreams({
+    const value = fiat();
+    const getPositions = mockUpstreams({
       chains: [chain],
       address,
-      rows: [
-        zerionRow(firstNetwork, trustedValue),
-        zerionRow(firstNetwork, untrustedValue, { isTrash: true }),
-      ],
+      rows: [zerionRow(firstNetwork, value)],
     });
+    const safes = `${chain.chainId}:${address}`;
+    const currency = faker.helpers.arrayElement(currencies);
+    const fiatTotal = getNumberString(value);
 
+    for (const trusted of ['true', 'false']) {
+      await request(app.getHttpServer())
+        .get('/v2/portfolio/summaries')
+        .query({ safes, currency, trusted })
+        .expect(200)
+        .expect(({ body }) => expect(body).toMatchObject([{ fiatTotal }]));
+    }
     await request(app.getHttpServer())
-      .get('/v2/portfolio/summaries')
-      .query({
-        safes: `${chain.chainId}:${address}`,
-        currency: faker.helpers.arrayElement(currencies),
-        trusted: 'false',
-      })
+      .get('/v2/safes')
+      .query({ safes, currency })
       .expect(200)
-      .expect(({ body }) =>
-        expect(body).toMatchObject([
-          { fiatTotal: getNumberString(trustedValue + untrustedValue) },
-        ]),
-      );
+      .expect(({ body }) => expect(body).toMatchObject([{ fiatTotal }]));
 
+    expect(getPositions).toHaveBeenCalledTimes(1);
     expect(networkService.get).toHaveBeenCalledWith(
       expect.objectContaining({
         url: `${zerionBaseUri}/v1/wallets/${address}/positions/`,
         networkRequest: expect.objectContaining({
-          params: expect.not.objectContaining({
-            'filter[trash]': expect.anything(),
+          params: expect.objectContaining({
+            'filter[trash]': 'only_non_trash',
           }),
         }),
       }),
@@ -361,7 +363,7 @@ describe('PortfolioSummariesV2Controller', () => {
         );
       }
       expect(Number(summaries[0].snapshot.fiatTotal)).toBeCloseTo(
-        await getAssetsTotal(),
+        await getAssetsTotal(chains.map(({ chainId }) => chainId).join(',')),
         6,
       );
     },

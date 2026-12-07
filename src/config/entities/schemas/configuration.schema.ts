@@ -208,6 +208,18 @@ export const RootConfigurationSchema = z
     // negative budget would reject every caller, so fail at boot instead.
     TOKENS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
     TOKENS_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).optional(),
+    PORTFOLIO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    PORTFOLIO_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    POSITIONS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    POSITIONS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     PORTFOLIO_SUMMARIES_RATE_LIMIT_MAX: z.coerce
       .number()
       .int()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
   type Address,
   encodeFunctionData,
@@ -105,10 +105,13 @@ export class PolicyConfigurationRequestVerifier {
         safeTransactionHash: args.safeTxHash,
       });
     } catch (error) {
-      if (
-        error instanceof DataSourceError &&
-        error.code === HttpStatus.NOT_FOUND
-      ) {
+      // The Safe Queue Service path reports a transaction of another chain as an HTTP 404.
+      const isNotFound =
+        (error instanceof DataSourceError &&
+          error.code === HttpStatus.NOT_FOUND) ||
+        (error instanceof HttpException &&
+          error.getStatus() === HttpStatus.NOT_FOUND);
+      if (isNotFound) {
         throw this.reject(ErrorMessage.UnknownTransaction);
       }
       throw error;
