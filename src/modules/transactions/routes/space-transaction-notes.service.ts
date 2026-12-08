@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
-import { type Address, getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -52,6 +52,7 @@ import {
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+import { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
 
 /**
  * Workspace notes: a note readable by the members of a Workspace only, written
@@ -82,6 +83,8 @@ export class SpaceTransactionNotesService {
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
+    @Inject(IWalletsRepository)
+    private readonly walletsRepository: IWalletsRepository,
   ) {
     this.isEnabled = this.configurationService.getOrThrow<boolean>(
       'features.workspaceNotes',
@@ -120,8 +123,13 @@ export class SpaceTransactionNotesService {
       address: target.safeAddress,
     });
     if (workspaceNote) {
+      await this.assertSenderIsCaller({
+        userId,
+        sender: proposeTransactionDto.sender,
+      });
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
+        parentSafeAddress: args.safeAddress,
         target,
         proposal: proposeTransactionDto,
       });
@@ -131,6 +139,7 @@ export class SpaceTransactionNotesService {
       chainId: args.chainId,
       safeAddress: args.safeAddress,
       proposeTransactionDto,
+      isStrict: workspaceNote !== null,
     });
 
     const savedNote = workspaceNote
@@ -395,12 +404,35 @@ export class SpaceTransactionNotesService {
   }
 
   /**
+   * A note is the proposer's own: the sender must be a wallet the caller
+   * proved control of, or anyone could annotate a transaction with an owner's
+   * signature taken from the queue.
+   */
+  private async assertSenderIsCaller(args: {
+    userId: number;
+    sender: Address;
+  }): Promise<void> {
+    const wallets = await this.walletsRepository.findByUser(args.userId);
+    const sender = getAddress(args.sender);
+    const isCallerWallet = wallets.some(
+      ({ address }) => getAddress(address) === sender,
+    );
+    if (!isCallerWallet) {
+      throw new HttpExceptionNoLog(
+        'The proposal sender is not a wallet of the caller',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  /**
    * A nested proposal's note goes on the hash its `approveHash` call names.
    * That hash must be the nested transaction the proposal carries, hashed on
-   * the child Safe; otherwise the note could go on any hash of any Workspace
-   * Safe.
+   * the child Safe, and the parent must own the child; otherwise the note
+   * could go on any hash of any Workspace Safe.
    */
   private async assertNestedTargetProposed(args: {
+    parentSafeAddress: Address;
     target: SpaceTransactionNoteTarget;
     proposal: ProposeTransactionDto;
   }): Promise<void> {
@@ -412,6 +444,15 @@ export class SpaceTransactionNotesService {
       chainId: args.target.chainId,
       address: args.target.safeAddress,
     });
+    const isParentOwner = safe.owners.some((owner) =>
+      isAddressEqual(owner, args.parentSafeAddress),
+    );
+    if (!isParentOwner) {
+      throw new HttpExceptionNoLog(
+        'The proposing Safe is not an owner of the nested Safe',
+        HttpStatus.FORBIDDEN,
+      );
+    }
     let safeTxHash: Hex | null = null;
     if (nested.to) {
       try {

@@ -1685,6 +1685,208 @@ describe('TransactionVerifierHelper', () => {
         source: 'PROPOSAL',
       });
     });
+
+    describe('isStrict', () => {
+      beforeEach(() => {
+        const defaultConfiguration = configuration();
+        initTarget(() => ({
+          ...defaultConfiguration,
+          features: {
+            ...defaultConfiguration.features,
+            hashVerification: {
+              ...defaultConfiguration.features.hashVerification,
+              proposal: false,
+            },
+            signatureVerification: {
+              ...defaultConfiguration.features.signatureVerification,
+              proposal: false,
+            },
+          },
+        }));
+      });
+
+      /** A proposal of a single-owner Safe, signed by its owner. */
+      async function signedProposal(): Promise<{
+        chainId: string;
+        safe: ReturnType<ReturnType<typeof safeBuilder>['build']>;
+        owner: Address;
+        proposal: ReturnType<
+          ReturnType<typeof proposeTransactionDtoBuilder>['build']
+        >;
+      }> {
+        const chainId = faker.string.numeric();
+        const signer = privateKeyToAccount(generatePrivateKey());
+        const safe = safeBuilder().with('owners', [signer.address]).build();
+        const transaction = multisigTransactionBuilder()
+          .with('safe', safe.address)
+          .with('nonce', safe.nonce)
+          .with('operation', Operation.CALL)
+          .build();
+        const safeTxHash = getSafeTxHash({ chainId, safe, transaction });
+        const proposal = proposeTransactionDtoBuilder()
+          .with('to', transaction.to)
+          .with('value', transaction.value)
+          .with('data', transaction.data)
+          .with('nonce', transaction.nonce.toString())
+          .with('operation', transaction.operation)
+          .with('safeTxGas', String(transaction.safeTxGas))
+          .with('baseGas', String(transaction.baseGas))
+          .with('gasPrice', String(transaction.gasPrice))
+          .with('gasToken', getAddress(String(transaction.gasToken)))
+          .with('refundReceiver', transaction.refundReceiver)
+          .with('safeTxHash', safeTxHash)
+          .with('sender', signer.address)
+          .with(
+            'signature',
+            await getSignature({
+              signer,
+              hash: safeTxHash,
+              signatureType: SignatureType.Eoa,
+            }),
+          )
+          .build();
+        return { chainId, safe, owner: signer.address, proposal };
+      }
+
+      it('should allow a valid proposal', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal,
+            transaction: null,
+            isStrict: true,
+          }),
+        ).resolves.not.toThrow();
+      });
+
+      it('should verify the signature with signature verification disabled', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+        const forged = {
+          ...proposal,
+          signature: await getSignature({
+            signer: privateKeyToAccount(generatePrivateKey()),
+            hash: proposal.safeTxHash,
+            signatureType: SignatureType.Eoa,
+          }),
+        };
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: forged,
+            transaction: null,
+          }),
+        ).resolves.not.toThrow();
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: forged,
+            transaction: null,
+            isStrict: true,
+          }),
+        ).rejects.toThrow(new HttpExceptionNoLog('Invalid signature', 422));
+      });
+
+      it('should verify the safeTxHash with hash verification disabled', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+        const mismatched = {
+          ...proposal,
+          value: (BigInt(proposal.value) + BigInt(1)).toString(),
+        };
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: mismatched,
+            transaction: null,
+          }),
+        ).resolves.not.toThrow();
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: mismatched,
+            transaction: null,
+            isStrict: true,
+          }),
+        ).rejects.toThrow(new HttpExceptionNoLog('Invalid safeTxHash', 422));
+      });
+
+      it('should allow an unsigned proposal from an owner', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: { ...proposal, signature: null },
+            transaction: null,
+            isStrict: true,
+          }),
+        ).resolves.not.toThrow();
+        expect(mockDelegatesRepository.getDelegates).not.toHaveBeenCalled();
+      });
+
+      it('should allow an unsigned proposal from a delegate', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+        const delegate = getAddress(faker.finance.ethereumAddress());
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>()
+            .with('results', [
+              delegateBuilder().with('delegate', delegate).build(),
+            ])
+            .build(),
+        );
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: { ...proposal, sender: delegate, signature: null },
+            transaction: null,
+            isStrict: true,
+          }),
+        ).resolves.not.toThrow();
+      });
+
+      it('should throw for an unsigned proposal from neither an owner nor a delegate', async () => {
+        const { chainId, safe, proposal } = await signedProposal();
+        const unsigned = {
+          ...proposal,
+          sender: getAddress(faker.finance.ethereumAddress()),
+          signature: null,
+        };
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>().with('results', []).build(),
+        );
+
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: unsigned,
+            transaction: null,
+          }),
+        ).resolves.not.toThrow();
+        await expect(
+          target.verifyProposal({
+            chainId,
+            safe,
+            proposal: unsigned,
+            transaction: null,
+            isStrict: true,
+          }),
+        ).rejects.toThrow(
+          new HttpExceptionNoLog('Sender is not an owner or delegate', 422),
+        );
+      });
+    });
   });
 
   describe('verifyConfirmation', () => {

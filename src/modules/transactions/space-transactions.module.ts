@@ -30,7 +30,9 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
  * Workspace notes live here too, next to the queue that carries them: their
  * storage comes from `SpaceTransactionNotesModule`, the plan check from
  * `EntitlementsModule`, the author names from `MemberEncryptionModule` and
- * the child Safe of a nested proposal from `SafeRepositoryModule`.
+ * the child Safe of a nested proposal from `SafeRepositoryModule`, and the
+ * caller's wallets, which a note's proposal sender must be one of, from
+ * `IWalletsRepository`.
  */
 @Module({
   imports: [

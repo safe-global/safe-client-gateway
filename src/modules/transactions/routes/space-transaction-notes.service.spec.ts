@@ -55,6 +55,8 @@ import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/me
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+import { walletBuilder } from '#/modules/wallets/datasources/entities/__tests__/wallets.entity.db.builder';
+import type { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
 import { AddressInfo } from '#/routes/common/entities/address-info.entity';
 
 const APPROVE_HASH_ABI = parseAbi([
@@ -69,6 +71,7 @@ describe('SpaceTransactionNotesService', () => {
   const authPayloadDto = siweAuthPayloadDtoBuilder().build();
   const userId = Number(authPayloadDto.sub);
   const authPayload = new AuthPayload(authPayloadDto);
+  const callerAddress = getAddress(faker.finance.ethereumAddress());
 
   let membersRepository: MockedObject<IMembersRepository>;
   let spaceSafesRepository: MockedObject<ISpaceSafesRepository>;
@@ -78,6 +81,7 @@ describe('SpaceTransactionNotesService', () => {
   let transactionsService: MockedObject<TransactionsService>;
   let safeRepository: MockedObject<ISafeRepository>;
   let loggingService: MockedObject<ILoggingService>;
+  let walletsRepository: MockedObject<IWalletsRepository>;
   let configurationService: FakeConfigurationService;
   let target: SpaceTransactionNotesService;
 
@@ -94,19 +98,28 @@ describe('SpaceTransactionNotesService', () => {
       createMockMemberEncryptionService(),
       configurationService,
       loggingService,
+      walletsRepository,
     );
   }
 
   /**
    * A proposal on the route Safe whose parent call approves its nested
    * transaction, hashed on the child Safe (the parent call's `to`), which
-   * `getSafe` returns. `approvedHash` makes the call approve another hash.
+   * `getSafe` returns, owned by `parent`. `approvedHash` makes the call
+   * approve another hash.
    */
-  function nestedProposal(args: { chainId: string; approvedHash?: Hex }): {
+  function nestedProposal(args: {
+    chainId: string;
+    parent: Address;
+    approvedHash?: Hex;
+  }): {
     dto: SpaceProposeTransactionDto;
     childHash: Hex;
   } {
-    const childSafe = safeBuilder().with('version', '1.3.0').build();
+    const childSafe = safeBuilder()
+      .with('version', '1.3.0')
+      .with('owners', [args.parent])
+      .build();
     const nestedTo = getAddress(faker.finance.ethereumAddress());
     const nestedTransaction = nestedTransactionDtoBuilder()
       .with('to', nestedTo)
@@ -127,6 +140,7 @@ describe('SpaceTransactionNotesService', () => {
       childHash,
       dto: {
         ...proposeTransactionDtoBuilder()
+          .with('sender', callerAddress)
           .with('to', childSafe.address)
           .with(
             'data',
@@ -146,7 +160,10 @@ describe('SpaceTransactionNotesService', () => {
   function proposal(
     workspaceNote: string | null = faker.lorem.sentence(),
   ): SpaceProposeTransactionDto {
-    return { ...proposeTransactionDtoBuilder().build(), workspaceNote };
+    return {
+      ...proposeTransactionDtoBuilder().with('sender', callerAddress).build(),
+      workspaceNote,
+    };
   }
 
   function transactionDetails(safeAddress: Address): TransactionDetails {
@@ -193,6 +210,13 @@ describe('SpaceTransactionNotesService', () => {
       info: vi.fn(),
       warn: vi.fn(),
     } as MockedObject<ILoggingService>;
+    walletsRepository = {
+      findByUser: vi
+        .fn()
+        .mockResolvedValue([
+          walletBuilder().with('address', callerAddress).build(),
+        ]),
+    } as MockedObject<IWalletsRepository>;
     configurationService = new FakeConfigurationService();
     configurationService.set('features.workspaceNotes', true);
     configurationService.set(
@@ -232,7 +256,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('checks the child Safe for a nested proposal', async () => {
-      const { dto } = nestedProposal({ chainId });
+      const { dto } = nestedProposal({ chainId, parent: safeAddress });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
@@ -247,7 +271,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('rejects a nested proposal whose child Safe is not in the Workspace, before proposing', async () => {
-      const { dto } = nestedProposal({ chainId });
+      const { dto } = nestedProposal({ chainId, parent: safeAddress });
       spaceSafesRepository.existsInSpace.mockResolvedValue(false);
 
       await expect(
@@ -338,11 +362,75 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         safeAddress,
         proposeTransactionDto,
+        isStrict: true,
       });
     });
 
+    it('rejects with 403 a note whose proposal sender is not a wallet of the caller, before proposing', async () => {
+      walletsRepository.findByUser.mockResolvedValue([
+        walletBuilder()
+          .with('address', getAddress(faker.finance.ethereumAddress()))
+          .build(),
+      ]);
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: proposal(),
+          authPayload,
+        }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'The proposal sender is not a wallet of the caller',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(walletsRepository.findByUser).toHaveBeenCalledWith(userId);
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 403 a nested proposal whose parent Safe does not own the child, before proposing', async () => {
+      const { dto } = nestedProposal({
+        chainId,
+        parent: getAddress(faker.finance.ethereumAddress()),
+      });
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'The proposing Safe is not an owner of the nested Safe',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+    });
+
+    it('neither checks the sender nor verifies strictly without a note', async () => {
+      const dto = {
+        ...proposeTransactionDtoBuilder().build(),
+        workspaceNote: null,
+      };
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        transactionDetails(safeAddress),
+      );
+
+      await target.propose({ spaceId, chainId, safeAddress, dto, authPayload });
+
+      expect(walletsRepository.findByUser).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ isStrict: false }),
+      );
+    });
+
     it('saves the note on the child transaction only for a nested proposal', async () => {
-      const { dto, childHash } = nestedProposal({ chainId });
+      const { dto, childHash } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
@@ -373,6 +461,7 @@ describe('SpaceTransactionNotesService', () => {
     it('rejects a nested proposal whose approveHash call names a hash other than its nested transaction, before proposing', async () => {
       const { dto } = nestedProposal({
         chainId,
+        parent: safeAddress,
         approvedHash: safeTxHashBuilder(),
       });
 
@@ -391,6 +480,7 @@ describe('SpaceTransactionNotesService', () => {
     it('does not check the nested transaction when there is no note', async () => {
       const { dto } = nestedProposal({
         chainId,
+        parent: safeAddress,
         approvedHash: safeTxHashBuilder(),
       });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(

@@ -8,7 +8,11 @@ import { HttpStatus } from '@nestjs/common';
 import type postgres from 'postgres';
 import request from 'supertest';
 import type { Hex } from 'viem';
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import {
+  generatePrivateKey,
+  type PrivateKeyAccount,
+  privateKeyToAccount,
+} from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { TestDbFactory } from '#/__tests__/db.factory';
 import {
@@ -69,9 +73,17 @@ type Proposable = {
   transaction: SafeQueueMultisigTransactionEntity;
 };
 
+type Member = {
+  accessToken: string;
+  name: string;
+  signer: PrivateKeyAccount;
+};
+
 /** A proposal of a single-owner Safe signed by its owner, and its queue entry. */
-async function buildProposable(chain: Chain): Promise<Proposable> {
-  const signer = privateKeyToAccount(generatePrivateKey());
+async function buildProposable(
+  chain: Chain,
+  signer: PrivateKeyAccount = privateKeyToAccount(generatePrivateKey()),
+): Promise<Proposable> {
   const safe = safeBuilder()
     .with('owners', [signer.address])
     .with('threshold', 1)
@@ -362,33 +374,27 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     return { adminAccessToken: accessToken, spaceUuid, spaceId };
   }
 
-  async function inviteMember(workspace: Workspace): Promise<{
-    accessToken: string;
-    name: string;
-  }> {
+  /** A member invited by the address of a wallet they hold the key of. */
+  async function inviteMember(workspace: Workspace): Promise<Member> {
     const name = nameBuilder();
-    const authPayloadDto = siweAuthPayloadDtoBuilder().build();
+    const signer = privateKeyToAccount(generatePrivateKey());
     const response = await request(app.getHttpServer())
       .post(`/v1/spaces/${workspace.spaceUuid}/members/invite`)
       .set('Cookie', [`access_token=${workspace.adminAccessToken}`])
       .send({
-        users: [
-          { role: 'MEMBER', name, address: authPayloadDto.signer_address },
-        ],
+        users: [{ role: 'MEMBER', name, address: signer.address }],
       })
       .expect(HttpStatus.CREATED);
     const accessToken = jwtService.sign(
       siweAuthPayloadDtoBuilder()
         .with('sub', response.body[0].userId.toString())
+        .with('signer_address', signer.address)
         .build(),
     );
-    return { accessToken, name };
+    return { accessToken, name, signer };
   }
 
-  async function addActiveMember(workspace: Workspace): Promise<{
-    accessToken: string;
-    name: string;
-  }> {
+  async function addActiveMember(workspace: Workspace): Promise<Member> {
     const member = await inviteMember(workspace);
     await request(app.getHttpServer())
       .post(`/v1/spaces/${workspace.spaceUuid}/members/accept`)
@@ -488,13 +494,13 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
    */
   async function setUpNote(): Promise<{
     workspace: Workspace;
-    member: { accessToken: string; name: string };
+    member: Member;
     proposable: Proposable;
     note: string;
   }> {
     const workspace = await createWorkspace();
     const member = await addActiveMember(workspace);
-    const proposable = await buildProposable(uniqueChain());
+    const proposable = await buildProposable(uniqueChain(), member.signer);
     await addSafe(workspace, proposable);
     await grantNotes(workspace);
     mockUpstreams({ proposables: [proposable] });
@@ -512,7 +518,7 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     it('returns the transaction details with workspaceNote', async () => {
       const workspace = await createWorkspace();
       const member = await addActiveMember(workspace);
-      const proposable = await buildProposable(uniqueChain());
+      const proposable = await buildProposable(uniqueChain(), member.signer);
       await addSafe(workspace, proposable);
       await grantNotes(workspace);
       mockUpstreams({ proposables: [proposable] });
@@ -566,13 +572,14 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
 
     it('returns 402 with a note but without the plan, and the queue service is not called', async () => {
       const workspace = await createWorkspace();
-      const proposable = await buildProposable(uniqueChain());
+      const member = await addActiveMember(workspace);
+      const proposable = await buildProposable(uniqueChain(), member.signer);
       await addSafe(workspace, proposable);
       mockUpstreams({ proposables: [proposable] });
 
       await propose({
         workspace,
-        accessToken: workspace.adminAccessToken,
+        accessToken: member.accessToken,
         proposable,
         workspaceNote: faker.lorem.sentence(),
       }).expect(HttpStatus.PAYMENT_REQUIRED);
@@ -581,12 +588,12 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     });
 
     it('returns 409 when the transaction already has a note, and the queue service is not called again', async () => {
-      const { workspace, proposable } = await setUpNote();
+      const { workspace, member, proposable } = await setUpNote();
       networkService.post.mockClear();
 
       await propose({
         workspace,
-        accessToken: workspace.adminAccessToken,
+        accessToken: member.accessToken,
         proposable,
         workspaceNote: faker.lorem.sentence(),
       }).expect(HttpStatus.CONFLICT);
@@ -596,14 +603,15 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
 
     it('saves no note when the queue service rejects the proposal', async () => {
       const workspace = await createWorkspace();
-      const proposable = await buildProposable(uniqueChain());
+      const member = await addActiveMember(workspace);
+      const proposable = await buildProposable(uniqueChain(), member.signer);
       await addSafe(workspace, proposable);
       await grantNotes(workspace);
       mockUpstreams({ proposables: [proposable], rejectProposals: true });
 
       const response = await propose({
         workspace,
-        accessToken: workspace.adminAccessToken,
+        accessToken: member.accessToken,
         proposable,
         workspaceNote: faker.lorem.sentence(),
       });
@@ -617,6 +625,59 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
       })
         .expect(HttpStatus.OK)
         .expect({ notes: [] });
+    });
+
+    it("returns 403 for a note on another wallet's signed proposal, and the queue service is not called", async () => {
+      const workspace = await createWorkspace();
+      const member = await addActiveMember(workspace);
+      const proposable = await buildProposable(uniqueChain());
+      await addSafe(workspace, proposable);
+      await grantNotes(workspace);
+      mockUpstreams({ proposables: [proposable] });
+
+      await propose({
+        workspace,
+        accessToken: member.accessToken,
+        proposable,
+        workspaceNote: faker.lorem.sentence(),
+      })
+        .expect(HttpStatus.FORBIDDEN)
+        .expect(({ body }) =>
+          expect(body.message).toBe(
+            'The proposal sender is not a wallet of the caller',
+          ),
+        );
+
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
+    it("returns 422 for a note on a proposal whose signature is not the sender's, and the queue service is not called", async () => {
+      const workspace = await createWorkspace();
+      const member = await addActiveMember(workspace);
+      const proposable = await buildProposable(uniqueChain(), member.signer);
+      await addSafe(workspace, proposable);
+      await grantNotes(workspace);
+      mockUpstreams({ proposables: [proposable] });
+      const forged: Proposable = {
+        ...proposable,
+        proposal: {
+          ...proposable.proposal,
+          signature: await getSignature({
+            signer: privateKeyToAccount(generatePrivateKey()),
+            hash: proposable.proposal.safeTxHash,
+            signatureType: SignatureType.Eoa,
+          }),
+        },
+      };
+
+      await propose({
+        workspace,
+        accessToken: member.accessToken,
+        proposable: forged,
+        workspaceNote: faker.lorem.sentence(),
+      }).expect(HttpStatus.UNPROCESSABLE_ENTITY);
+
+      expect(networkService.post).not.toHaveBeenCalled();
     });
   });
 

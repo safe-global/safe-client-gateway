@@ -32,6 +32,7 @@ enum ErrorMessage {
   EthSignDisabled = 'eth_sign is disabled',
   DelegateCallDisabled = 'Delegate call is disabled',
   InvalidNonce = 'Invalid nonce',
+  InvalidSender = 'Sender is not an owner or delegate',
 }
 
 @Injectable()
@@ -96,11 +97,16 @@ export class TransactionVerifierHelper {
     }
   }
 
+  /**
+   * With `isStrict`, the hash and signature are verified whatever the feature
+   * flags, and an unsigned proposal needs an owner or delegate as sender.
+   */
   public async verifyProposal(args: {
     chainId: string;
     safe: Safe;
     proposal: ProposeTransactionDto;
     transaction: MultisigTransaction | null;
+    isStrict?: boolean;
   }): Promise<void> {
     const code = HttpStatus.UNPROCESSABLE_ENTITY;
 
@@ -110,10 +116,10 @@ export class TransactionVerifierHelper {
 
     await this.verifyProposalDelegateCall({ ...args, code });
 
-    if (this.isProposalHashVerificationEnabled) {
+    if (this.isProposalHashVerificationEnabled || args.isStrict) {
       this.verifyProposalSafeTxHash({ ...args, code });
     }
-    if (this.isProposalSignatureVerificationEnabled) {
+    if (this.isProposalSignatureVerificationEnabled || args.isStrict) {
       await this.verifyProposalSignature({ ...args, code });
     }
   }
@@ -316,9 +322,13 @@ export class TransactionVerifierHelper {
     safe: Safe;
     proposal: ProposeTransactionDto;
     transaction: MultisigTransaction | null;
+    isStrict?: boolean;
     code: HttpStatus;
   }): Promise<void> {
     if (!args.proposal.signature) {
+      if (args.isStrict) {
+        await this.verifyUnsignedProposalSender(args);
+      }
       return;
     }
 
@@ -372,18 +382,7 @@ export class TransactionVerifierHelper {
         return isAddressEqual(owner, signature.owner);
       });
     });
-    if (areOwners) {
-      return;
-    }
-
-    const delegates = await this.delegatesV3Repository.getDelegates({
-      chainId: args.chainId,
-      safeAddress: args.safe.address,
-    });
-    const isDelegate = delegates.results.some(({ delegate }) => {
-      return isAddressEqual(delegate, args.proposal.sender);
-    });
-    if (isDelegate) {
+    if (areOwners || (await this.isDelegate(args))) {
       return;
     }
 
@@ -395,6 +394,35 @@ export class TransactionVerifierHelper {
       source: LogSource.Proposal,
     });
     throw new HttpExceptionNoLog(ErrorMessage.InvalidSignature, args.code);
+  }
+
+  private async verifyUnsignedProposalSender(args: {
+    chainId: string;
+    safe: Safe;
+    proposal: ProposeTransactionDto;
+    code: HttpStatus;
+  }): Promise<void> {
+    const isOwner = args.safe.owners.some((owner) => {
+      return isAddressEqual(owner, args.proposal.sender);
+    });
+    if (isOwner || (await this.isDelegate(args))) {
+      return;
+    }
+    throw new HttpExceptionNoLog(ErrorMessage.InvalidSender, args.code);
+  }
+
+  private async isDelegate(args: {
+    chainId: string;
+    safe: Safe;
+    proposal: ProposeTransactionDto;
+  }): Promise<boolean> {
+    const delegates = await this.delegatesV3Repository.getDelegates({
+      chainId: args.chainId,
+      safeAddress: args.safe.address,
+    });
+    return delegates.results.some(({ delegate }) => {
+      return isAddressEqual(delegate, args.proposal.sender);
+    });
   }
 
   private verifyConfirmationSignature(args: {
