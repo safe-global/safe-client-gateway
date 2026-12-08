@@ -598,9 +598,7 @@ export default () => ({
     guardPolicies: process.env.FF_GUARD_POLICIES?.toLowerCase() === 'true',
     // Owner: Workspace Reports. Loads MonthEndCaptureModule. Remove the flag
     // after the first complete month end in production.
-    // STAGING TEST ONLY: on unless set to false.
-    monthEndCapture:
-      process.env.FF_MONTH_END_CAPTURE?.toLowerCase() !== 'false',
+    monthEndCapture: process.env.FF_MONTH_END_CAPTURE?.toLowerCase() === 'true',
     // Owner: Workspace Reports. Loads ReportsModule. Remove the flag after the
     // Reports page is released to all users.
     workspaceReports:

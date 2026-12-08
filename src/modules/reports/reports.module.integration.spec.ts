@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import { UnknownElementException } from '@nestjs/core/errors/exceptions/unknown-element.exception';
 import type { TestingModule } from '@nestjs/testing';
 import { createTestModule } from '#/__tests__/testing-module';
 import configuration from '#/config/entities/__tests__/configuration';
@@ -30,12 +29,12 @@ describe('ReportsModule wiring', () => {
     await moduleFixture.close();
   });
 
-  it('leaves the reports out when FF_WORKSPACE_REPORTS is off', async () => {
+  it('loads the reports even when FF_WORKSPACE_REPORTS is off', async () => {
     const moduleFixture = await compile(false);
 
-    expect(() =>
+    expect(
       moduleFixture.get(ReportsController, { strict: false }),
-    ).toThrow(UnknownElementException);
+    ).toBeInstanceOf(ReportsController);
     await moduleFixture.close();
   });
 });

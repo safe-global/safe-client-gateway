@@ -94,8 +94,6 @@ export class AppModule implements NestModule {
       billingService: isBillingServiceFeatureEnabled,
       safenet: isSafenetFeatureEnabled,
       sesEmail: isSesEmailFeatureEnabled,
-      monthEndCapture: isMonthEndCaptureFeatureEnabled,
-      workspaceReports: isWorkspaceReportsFeatureEnabled,
     } = configFactory().features;
 
     return {
@@ -139,10 +137,10 @@ export class AppModule implements NestModule {
               SpaceTransactionsModule,
               PoliciesModule,
               SurveysModule,
-              ...(isMonthEndCaptureFeatureEnabled
-                ? [MonthEndCaptureModule]
-                : []),
-              ...(isWorkspaceReportsFeatureEnabled ? [ReportsModule] : []),
+              // STAGING TEST ONLY: loaded without FF_MONTH_END_CAPTURE or
+              // FF_WORKSPACE_REPORTS.
+              MonthEndCaptureModule,
+              ReportsModule,
             ]
           : []),
         ...(isBillingServiceFeatureEnabled && isUsersFeatureEnabled
