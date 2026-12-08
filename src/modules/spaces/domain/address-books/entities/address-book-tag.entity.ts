@@ -21,9 +21,6 @@ export const MAX_TAGS_PER_CONTACT = 3;
 export const MAX_TAGS_PER_WORKSPACE = TAG_COLORS.length;
 export const TAG_NAME_MAX_LENGTH = 32;
 
-/** The automatic labels; no tag may take their names, in any case. */
-export const RESERVED_TAG_NAMES = ['Workspace Safe', 'Signer'] as const;
-
 export const TAG_NAME_TAKEN_MESSAGE = 'A tag with this name already exists.';
 
 export const WORKSPACE_TAG_LIMIT_MESSAGE = `Your workspace has ${MAX_TAGS_PER_WORKSPACE} tags. Rename or delete one to add another.`;
@@ -39,10 +36,6 @@ const normalizeTagName = (name: string): string =>
 export const normalizeTagNameKey = (name: string): string =>
   normalizeTagName(name).toLowerCase();
 
-const RESERVED_TAG_NAME_KEYS = new Set(
-  RESERVED_TAG_NAMES.map(normalizeTagNameKey),
-);
-
 export const TagNameSchema = z
   .string()
   .transform(normalizeTagName)
@@ -50,13 +43,6 @@ export const TagNameSchema = z
     const length = [...name].length;
     if (length === 0) {
       ctx.addIssue({ code: 'custom', message: 'Tags cannot be empty' });
-      return;
-    }
-    if (RESERVED_TAG_NAME_KEYS.has(normalizeTagNameKey(name))) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `'${name}' is added automatically and can't be used as a tag name`,
-      });
       return;
     }
     if (length > TAG_NAME_MAX_LENGTH) {

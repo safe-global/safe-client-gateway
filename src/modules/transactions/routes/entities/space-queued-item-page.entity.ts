@@ -5,7 +5,7 @@ import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe
 import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-item.entity';
 import { ConflictHeaderQueuedItem } from '#/modules/transactions/routes/entities/queued-items/conflict-header-queued-item.entity';
 import { LabelQueuedItem } from '#/modules/transactions/routes/entities/queued-items/label-queued-item.entity';
-import { TransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/transaction-queued-item.entity';
+import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
 
 export class SpaceQueueSafe implements ChainSafeAddress {
   @ApiProperty()
@@ -100,7 +100,7 @@ export type SpaceQueueItems = {
 @ApiExtraModels(
   ConflictHeaderQueuedItem,
   LabelQueuedItem,
-  TransactionQueuedItem,
+  SpaceTransactionQueuedItem,
 )
 export class SpaceQueuedItemPage {
   @ApiProperty({
@@ -133,7 +133,7 @@ export class SpaceQueuedItemPage {
           oneOf: [
             { $ref: getSchemaPath(ConflictHeaderQueuedItem) },
             { $ref: getSchemaPath(LabelQueuedItem) },
-            { $ref: getSchemaPath(TransactionQueuedItem) },
+            { $ref: getSchemaPath(SpaceTransactionQueuedItem) },
           ],
         },
       },

@@ -16,6 +16,7 @@ import {
   type SpaceQueueSearch,
   someFiltersSet,
 } from '#/modules/transactions/routes/helpers/space-queue.helper';
+import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
@@ -34,6 +35,7 @@ export class SpaceTransactionsService {
     private readonly addressBookItemsRepository: IAddressBookItemsRepository,
     @Inject(IChainsRepository)
     private readonly chainsRepository: IChainsRepository,
+    private readonly spaceTransactionNotesService: SpaceTransactionNotesService,
   ) {}
 
   public async getTransactionQueue(args: {
@@ -89,13 +91,19 @@ export class SpaceTransactionsService {
       now,
     });
 
+    const results =
+      isFiltered && args.limit !== undefined
+        ? limitSpaceQueue({ results: filtered.results, limit: args.limit })
+        : filtered.results;
+
     return {
       ...queue,
       unavailableSafes: filtered.unavailableSafes,
-      results:
-        isFiltered && args.limit !== undefined
-          ? limitSpaceQueue({ results: filtered.results, limit: args.limit })
-          : filtered.results,
+      results: await this.spaceTransactionNotesService.attachToQueue({
+        spaceId: args.spaceId,
+        userId,
+        results,
+      }),
       counts: getSpaceQueueCounts({
         results: queue.results,
         filters,

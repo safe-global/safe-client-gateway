@@ -6,11 +6,18 @@ import {
   Param,
   ParseBoolPipe,
   Query,
+  UseGuards,
 } from '@nestjs/common';
-import { ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiQuery,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import type { Address } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
 import { Protocol } from '#/modules/positions/routes/entities/protocol.entity';
+import { PositionsRateLimitGuard } from '#/modules/positions/routes/guards/positions-rate-limit.guard';
 import { PositionsService } from '#/modules/positions/routes/positions.service';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
@@ -40,6 +47,8 @@ export class PositionsController {
       'If true, waits for position data to be aggregated before responding (up to 30s)',
     example: false,
   })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @UseGuards(PositionsRateLimitGuard)
   @Get('chains/:chainId/safes/:safeAddress/positions/:fiatCode')
   getPositions(
     @Param('chainId', new ValidationPipe(ChainIdSchema)) chainId: string,
