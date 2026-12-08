@@ -786,13 +786,18 @@ describe('SafeQueueService', () => {
       );
     });
 
-    it('sends a null note when the origin has no note', async () => {
+    it.each([
+      ['no note', {}],
+      ['an empty note', { note: '' }],
+      ['a whitespace-only note', { note: ' \n\t ' }],
+    ])('sends a null note when the origin has %s', async (_, fields) => {
       const dto = proposeTransactionDtoBuilder()
         .with(
           'origin',
           JSON.stringify({
             name: faker.company.name(),
             url: faker.internet.url({ appendSlash: false }),
+            ...fields,
           }),
         )
         .build();
@@ -816,6 +821,36 @@ describe('SafeQueueService', () => {
   });
 
   describe('proposeTransaction nestedTransaction handling', () => {
+    it.each([
+      ['an empty', ''],
+      ['a whitespace-only', ' \n\t '],
+    ])('sends a null nested note for %s note', async (_, notes) => {
+      const dto = proposeTransactionDtoBuilder()
+        .with(
+          'nestedTransaction',
+          nestedTransactionDtoBuilder().with('notes', notes).build(),
+        )
+        .build();
+      networkService.post.mockResolvedValueOnce({
+        data: rawify(safeQueueMultisigTransactionBuilder().build()),
+        status: 201,
+      });
+
+      await service.proposeTransaction({
+        chainId,
+        safeAddress,
+        proposeTransactionDto: dto,
+      });
+
+      expect(networkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            nestedTransaction: expect.objectContaining({ notes: null }),
+          }),
+        }),
+      );
+    });
+
     it('sends the nested transaction field-by-field with a numeric nonce and its note', async () => {
       const nested = nestedTransactionDtoBuilder()
         .with('notes', faker.lorem.words(3))

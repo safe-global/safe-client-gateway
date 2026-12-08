@@ -579,7 +579,7 @@ describe('TransactionsService', () => {
       });
     }
 
-    it.each([
+    const publicNoteCases: Array<[string, () => ProposeTransactionDto]> = [
       [
         'on the proposal',
         (): ProposeTransactionDto =>
@@ -599,7 +599,9 @@ describe('TransactionsService', () => {
             )
             .build(),
       ],
-    ])(
+    ];
+
+    it.each(publicNoteCases)(
       'rejects a public note %s on a chain with Workspace notes, without proposing',
       async (_, buildProposal) => {
         const chainId = faker.string.numeric();
@@ -626,30 +628,31 @@ describe('TransactionsService', () => {
       },
     );
 
-    it('proposes a public note on a chain without Workspace notes', async () => {
-      const chainId = faker.string.numeric();
-      const safeAddress = getAddress(faker.finance.ethereumAddress());
-      const proposeTransactionDto = proposeTransactionDtoBuilder()
-        .with('origin', originWithNote())
-        .build();
-      mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(false);
+    it.each(publicNoteCases)(
+      'proposes a public note %s on a chain without Workspace notes',
+      async (_, buildProposal) => {
+        const chainId = faker.string.numeric();
+        const safeAddress = getAddress(faker.finance.ethereumAddress());
+        const proposeTransactionDto = buildProposal();
+        mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(false);
 
-      await target.submitProposal({
-        chainId,
-        safeAddress,
-        proposeTransactionDto,
-      });
+        await target.submitProposal({
+          chainId,
+          safeAddress,
+          proposeTransactionDto,
+        });
 
-      expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
-        chainId,
-        WORKSPACE_NOTES_FLAG,
-      );
-      expect(mockSafeRepository.proposeTransaction).toHaveBeenCalledWith({
-        chainId,
-        safeAddress,
-        proposeTransactionDto,
-      });
-    });
+        expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+          chainId,
+          WORKSPACE_NOTES_FLAG,
+        );
+        expect(mockSafeRepository.proposeTransaction).toHaveBeenCalledWith({
+          chainId,
+          safeAddress,
+          proposeTransactionDto,
+        });
+      },
+    );
 
     it('proposes without reading the flag when the proposal has no public note', async () => {
       const chainId = faker.string.numeric();

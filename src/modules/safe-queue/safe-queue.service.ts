@@ -103,7 +103,7 @@ export class SafeQueueService implements ISafeQueueService {
           refundReceiver: dto.refundReceiver,
           originName,
           originUrl,
-          notes: note ?? null,
+          notes: note?.trim() ? note : null,
           declared: dto.declared,
           signatures: dto.signature ? [dto.signature] : [],
           // Mapped field-by-field: the queue service forbids unknown keys on
@@ -121,7 +121,7 @@ export class SafeQueueService implements ISafeQueueService {
                 gasToken: nested.gasToken,
                 refundReceiver: nested.refundReceiver,
                 nonce: Number(nested.nonce),
-                notes: nested.notes,
+                notes: nested.notes?.trim() ? nested.notes : null,
               }
             : null,
         },
