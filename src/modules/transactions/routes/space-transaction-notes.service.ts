@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
-import { type Address, getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -125,6 +125,7 @@ export class SpaceTransactionNotesService {
       await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
+        parentSafeAddress: args.safeAddress,
         target,
         proposal: proposeTransactionDto,
       });
@@ -426,10 +427,11 @@ export class SpaceTransactionNotesService {
   /**
    * A nested proposal's note goes on the hash its `approveHash` call names.
    * That hash must be the nested transaction the proposal carries, hashed on
-   * the child Safe; otherwise the note could go on any hash of any Workspace
-   * Safe.
+   * the child Safe, and the parent must own the child; otherwise the note
+   * could go on any hash of any Workspace Safe.
    */
   private async assertNestedTargetProposed(args: {
+    parentSafeAddress: Address;
     target: SpaceTransactionNoteTarget;
     proposal: ProposeTransactionDto;
   }): Promise<void> {
@@ -441,6 +443,15 @@ export class SpaceTransactionNotesService {
       chainId: args.target.chainId,
       address: args.target.safeAddress,
     });
+    const isParentOwner = safe.owners.some((owner) =>
+      isAddressEqual(owner, args.parentSafeAddress),
+    );
+    if (!isParentOwner) {
+      throw new HttpExceptionNoLog(
+        'The proposing Safe is not an owner of the nested Safe',
+        HttpStatus.FORBIDDEN,
+      );
+    }
     let safeTxHash: Hex | null = null;
     if (nested.to) {
       try {

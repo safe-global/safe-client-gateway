@@ -673,6 +673,44 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
         .expect(HttpStatus.OK)
         .expect({ notes: [] });
     });
+
+    it("returns 422 for a signature that is not the sender's, saving no note and not calling the queue service", async () => {
+      const workspace = await createWorkspace();
+      const proposable = await buildProposable(uniqueChain());
+      await addSafe(workspace, proposable);
+      await grantNotes(workspace);
+      mockUpstreams({ proposables: [proposable] });
+      const forged: Proposable = {
+        ...proposable,
+        proposal: {
+          ...proposable.proposal,
+          signature: await getSignature({
+            signer: privateKeyToAccount(generatePrivateKey()),
+            hash: proposable.proposal.safeTxHash,
+            signatureType: SignatureType.Eoa,
+          }),
+        },
+      };
+
+      await propose({
+        workspace,
+        accessToken: workspace.adminAccessToken,
+        proposable: forged,
+        workspaceNote: faker.lorem.sentence(),
+      })
+        .expect(HttpStatus.UNPROCESSABLE_ENTITY)
+        .expect(({ body }) => expect(body.message).toBe('Invalid signature'));
+
+      expect(networkService.post).not.toHaveBeenCalled();
+      await getNotes({
+        workspace,
+        accessToken: workspace.adminAccessToken,
+        chainId: proposable.chain.chainId,
+        safeTxHashes: [proposable.transaction.safeTxHash],
+      })
+        .expect(HttpStatus.OK)
+        .expect({ notes: [] });
+    });
   });
 
   describe('GET /v1/spaces/:spaceId/transactions/notes', () => {
