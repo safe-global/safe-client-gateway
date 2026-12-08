@@ -69,9 +69,11 @@ describe('MonthEndFetchSession', () => {
       },
       {
         zerionChainIds: new Set([chain.chainId]),
+        isMissingZerionChains: false,
         isFresh: faker.datatype.boolean(),
         retriesRateLimited: true,
         zerionThrottle: new CountingThrottle(),
+        txServiceThrottle: new CountingThrottle(),
         ...options,
       },
     );
@@ -110,6 +112,23 @@ describe('MonthEndFetchSession', () => {
     await startSession({ zerionThrottle }).fetch({ safe, fiatCode });
 
     expect(zerionThrottle.requests).toBe(2);
+  });
+
+  it('sends every Transaction Service request through its throttle', async () => {
+    balancesRepository.getBalances
+      .mockRejectedValueOnce(new DataSourceError('Bad gateway', 502))
+      .mockResolvedValueOnce([]);
+    const zerionThrottle = new CountingThrottle();
+    const txServiceThrottle = new CountingThrottle();
+
+    await startSession({
+      zerionChainIds: new Set(),
+      zerionThrottle,
+      txServiceThrottle,
+    }).fetch({ safe, fiatCode });
+
+    expect(txServiceThrottle.requests).toBe(2);
+    expect(zerionThrottle.requests).toBe(0);
   });
 
   it('fetches one snapshot for the Safes of one address on many chains', async () => {

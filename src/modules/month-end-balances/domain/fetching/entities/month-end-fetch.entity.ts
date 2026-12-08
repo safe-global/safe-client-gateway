@@ -16,6 +16,11 @@ export type RequestThrottle = {
   run<T>(request: () => Promise<T>): Promise<T>;
 };
 
+/** Sends every request at once. */
+export const UNTHROTTLED: RequestThrottle = {
+  run: <T>(request: () => Promise<T>): Promise<T> => request(),
+};
+
 /** Where a session fetches holdings from. */
 export type MonthEndFetchSources = {
   chainsRepository: IChainsRepository;
@@ -28,10 +33,17 @@ export type MonthEndFetchSources = {
 export type MonthEndFetchOptions = {
   /** The mainnet chains Zerion supports; other chains use the Transaction Service. */
   zerionChainIds: Set<string>;
+  /**
+   * Zerion is on but its chain list is unknown, so every Safe is fetched from
+   * the Transaction Service, without its positions.
+   */
+  isMissingZerionChains: boolean;
   /** Skip the cache, so the snapshot is what Zerion holds now. */
   isFresh: boolean;
   /** Retry a 429 response once; a 5xx response is always retried once. */
   retriesRateLimited: boolean;
   /** Applied to every Zerion request. */
   zerionThrottle: RequestThrottle;
+  /** Applied to every Transaction Service request; may be the Zerion one. */
+  txServiceThrottle: RequestThrottle;
 };

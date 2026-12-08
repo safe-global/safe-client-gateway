@@ -31,6 +31,21 @@ function toUnits(value: string | undefined): bigint {
 }
 
 /**
+ * Subtracts decimal strings exactly, as {@link sumDecimalStrings} adds them.
+ *
+ * @returns `minuend - subtrahend` as a decimal string
+ */
+export function subtractDecimalStrings(
+  minuend: string,
+  subtrahend: string,
+): string {
+  const negated = subtrahend.startsWith('-')
+    ? subtrahend.slice(1)
+    : `-${subtrahend}`;
+  return sumDecimalStrings([minuend, negated]);
+}
+
+/**
  * Sums fiat balances as an upstream returns them. A null or non-numeric value
  * counts as 0; a number in another notation, such as `1E-7`, is converted.
  *

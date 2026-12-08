@@ -79,6 +79,18 @@ export interface IMonthEndBalancesRepository {
   }): Promise<Array<MonthEndBalanceTotals>>;
 
   /**
+   * Reads the newest complete row of a Workspace, however old, with its
+   * payload decrypted.
+   *
+   * @param spaceId - The Workspace ID
+   * @returns The row, or null when the Workspace has no complete row
+   * @throws When the payload has another schema version or fails validation
+   */
+  findNewestComplete(
+    spaceId: MonthEndBalanceRow['spaceId'],
+  ): Promise<MonthEndBalance | null>;
+
+  /**
    * Locks an open row, applies `advance` to it and saves the result, in
    * one transaction. Two writers of one row run one after the other, each on
    * the result of the one before.
