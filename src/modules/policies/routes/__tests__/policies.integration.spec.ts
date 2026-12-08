@@ -41,6 +41,7 @@ import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/dom
 import {
   applyConfigurationEncoder,
   configureImmediatelyEncoder,
+  invalidateRootEncoder,
   requestConfigurationEncoder,
   setModuleGuardEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
@@ -1760,6 +1761,46 @@ describe('Space Policies Controller', () => {
         ]),
       );
       expect(statuses).toHaveLength(2);
+    });
+
+    it('should report a queued invalidateRoot as a cancellation', async () => {
+      const readyAt = nowInSeconds() + 60;
+      const configurations = [policyConfigurationBuilder().build()];
+      const cancel = queued({
+        to: guard,
+        data: invalidateRootEncoder()
+          .with('configureRoot', configurationRoot(configurations))
+          .encode(),
+        confirmations: 1,
+      });
+      mockUpstream({ threshold, guard, queuedTransactions: [cancel] });
+      mockIndexer(
+        rawPolicyIndexerResponse({
+          ConfigurationRoot: [aRoot({ configurations, readyAt })],
+        }),
+      );
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      const body = await getPending({
+        accessToken,
+        spaceId,
+        types: Object.values(PolicyType).join(','),
+      });
+
+      expect(body).toStrictEqual([
+        expect.objectContaining({
+          kind: 'delayed-guard-policies',
+          root: configurationRoot(configurations),
+          status: 'cancellation-in-signing',
+          readyAt,
+          expiresAt: readyAt + expiry,
+          transaction: expect.objectContaining({
+            safeTxHash: cancel.safeTxHash,
+          }),
+        }),
+      ]);
     });
   });
 
