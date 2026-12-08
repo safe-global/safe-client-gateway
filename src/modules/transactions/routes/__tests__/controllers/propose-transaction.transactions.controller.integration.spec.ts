@@ -40,11 +40,12 @@ import { safeQueueMultisigTransactionFrom } from '#/modules/safe-queue/entities/
 import { safeQueueDelegateBuilder } from '#/modules/safe-queue/entities/__tests__/safe-queue-delegate.builder';
 import type { SafeQueueDelegate } from '#/modules/safe-queue/entities/delegate.entity';
 import { tokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
+import { WORKSPACE_NOTES_FLAG } from '#/modules/transactions/routes/constants';
 import {
   nestedTransactionDtoBuilder,
   proposeTransactionDtoBuilder,
 } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
-import { PUBLIC_NOTES_READ_ONLY_MESSAGE } from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
+import { PUBLIC_NOTES_READ_ONLY_MESSAGE } from '#/modules/transactions/routes/helpers/public-note.helper';
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -53,6 +54,7 @@ describe('Propose transaction - Transactions Controller', () => {
   let safeConfigUrl: string;
   let safeDecoderUrl: string;
   let queueBaseUri: string;
+  let cgwServiceKey: string;
   let networkService: MockedObject<INetworkService>;
   let loggingService: MockedObject<ILoggingService>;
 
@@ -74,6 +76,7 @@ describe('Propose transaction - Transactions Controller', () => {
     safeConfigUrl = configurationService.getOrThrow('safeConfig.baseUri');
     safeDecoderUrl = configurationService.getOrThrow('safeDataDecoder.baseUri');
     queueBaseUri = configurationService.getOrThrow('safeQueueService.baseUri');
+    cgwServiceKey = configurationService.getOrThrow('safeConfig.cgwServiceKey');
     networkService = moduleFixture.get(NetworkService);
     loggingService = moduleFixture.get(LoggingService);
 
@@ -121,56 +124,196 @@ describe('Propose transaction - Transactions Controller', () => {
       });
   });
 
-  it('should reject a proposal with a public note, without proposing it', async () => {
-    const chainId = faker.string.numeric();
-    const safeAddress = getAddress(faker.finance.ethereumAddress());
-    const proposeTransactionDto = proposeTransactionDtoBuilder()
-      .with(
-        'origin',
-        JSON.stringify({
-          name: faker.company.name(),
-          url: faker.internet.url({ appendSlash: false }),
-          note: faker.lorem.sentence(),
-        }),
-      )
-      .build();
-
-    await request(app.getHttpServer())
-      .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
-      .send(proposeTransactionDto)
-      .expect(422)
-      .expect({
-        statusCode: 422,
-        code: 'custom',
-        path: ['origin'],
-        message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+  describe('on a chain with Workspace notes', () => {
+    function serveChainWithWorkspaceNotes(chainId: string): void {
+      const chain = chainBuilder()
+        .with('chainId', chainId)
+        .with('features', [WORKSPACE_NOTES_FLAG])
+        .build();
+      networkService.get.mockImplementation(({ url }) => {
+        return url ===
+          `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chainId}`
+          ? Promise.resolve({ data: rawify(chain), status: 200 })
+          : Promise.reject(new Error(`Could not match ${url}`));
       });
-    expect(networkService.post).not.toHaveBeenCalled();
+    }
+
+    it('should reject a proposal with a public note, without proposing it', async () => {
+      const chainId = faker.string.numeric();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const proposeTransactionDto = proposeTransactionDtoBuilder()
+        .with(
+          'origin',
+          JSON.stringify({
+            name: faker.company.name(),
+            url: faker.internet.url({ appendSlash: false }),
+            note: faker.lorem.sentence(),
+          }),
+        )
+        .build();
+      serveChainWithWorkspaceNotes(chainId);
+
+      await request(app.getHttpServer())
+        .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
+        .send(proposeTransactionDto)
+        .expect(422)
+        .expect({
+          statusCode: 422,
+          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+        });
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
+    it('should reject a nested proposal with a public note on the child, without proposing it', async () => {
+      const chainId = faker.string.numeric();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const proposeTransactionDto = proposeTransactionDtoBuilder()
+        .with(
+          'nestedTransaction',
+          nestedTransactionDtoBuilder()
+            .with('notes', faker.lorem.sentence())
+            .build(),
+        )
+        .build();
+      serveChainWithWorkspaceNotes(chainId);
+
+      await request(app.getHttpServer())
+        .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
+        .send(proposeTransactionDto)
+        .expect(422)
+        .expect({
+          statusCode: 422,
+          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+        });
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
   });
 
-  it('should reject a nested proposal with a public note on the child, without proposing it', async () => {
+  it('should propose a public note on a chain without Workspace notes, sending it to the queue service', async () => {
     const chainId = faker.string.numeric();
     const safeAddress = getAddress(faker.finance.ethereumAddress());
-    const proposeTransactionDto = proposeTransactionDtoBuilder()
-      .with(
-        'nestedTransaction',
-        nestedTransactionDtoBuilder()
-          .with('notes', faker.lorem.sentence())
-          .build(),
-      )
+    const chain = chainBuilder()
+      .with('chainId', chainId)
+      .with('features', [])
       .build();
+    const signer = privateKeyToAccount(generatePrivateKey());
+    const safe = safeBuilder()
+      .with('address', safeAddress)
+      .with('owners', [signer.address])
+      .build();
+    const note = faker.lorem.sentence();
+    const origin = JSON.stringify({
+      name: faker.company.name(),
+      url: faker.internet.url({ appendSlash: false }),
+      note,
+    });
+    const transaction = await multisigTransactionBuilder()
+      .with('safe', safeAddress)
+      .with('nonce', safe.nonce)
+      .with('origin', origin)
+      .with('operation', Operation.CALL)
+      .buildWithConfirmations({
+        chainId,
+        safe,
+        signers: [signer],
+        signatureType: SignatureType.Eoa,
+      });
+    const proposeTransactionDto = proposeTransactionDtoBuilder()
+      .with('to', transaction.to)
+      .with('value', transaction.value)
+      .with('data', transaction.data)
+      .with('nonce', transaction.nonce.toString())
+      .with('operation', transaction.operation)
+      .with('safeTxGas', transaction.safeTxGas!.toString())
+      .with('baseGas', transaction.baseGas!.toString())
+      .with('gasPrice', transaction.gasPrice as string)
+      .with('gasToken', transaction.gasToken as Address)
+      .with('refundReceiver', transaction.refundReceiver)
+      .with('safeTxHash', transaction.safeTxHash)
+      .with('sender', transaction.confirmations![0].owner)
+      .with('signature', transaction.confirmations![0].signature)
+      .with('origin', origin)
+      .build();
+    const queueTransaction = safeQueueMultisigTransactionFrom(
+      transaction,
+      chain.chainId,
+    ).build();
+    networkService.get.mockImplementation(({ url }) => {
+      switch (url) {
+        case `${safeConfigUrl}/api/v2/chains/${cgwServiceKey}/${chainId}`:
+        case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+          return Promise.resolve({ data: rawify(chain), status: 200 });
+        case `${queueBaseUri}/api/v1/multisig-transactions/${proposeTransactionDto.safeTxHash}`:
+          return Promise.resolve({
+            data: rawify(queueTransaction),
+            status: 200,
+          });
+        case `${chain.transactionService}/api/v2/safes/${safe.address}/multisig-transactions/`:
+          return Promise.resolve({
+            data: rawify(pageBuilder().build()),
+            status: 200,
+          });
+        case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+          return Promise.resolve({ data: rawify(safe), status: 200 });
+        case `${safeConfigUrl}/api/v1/safe-apps/`:
+          return Promise.resolve({
+            data: rawify([safeAppBuilder().build()]),
+            status: 200,
+          });
+        case `${safeDecoderUrl}/api/v1/contracts/${transaction.to}`:
+          return Promise.resolve({
+            data: rawify(
+              pageBuilder()
+                .with('results', [contractBuilder().build()])
+                .build(),
+            ),
+            status: 200,
+          });
+        case `${chain.transactionService}/api/v1/tokens/${transaction.to}/`:
+        case `${chain.transactionService}/api/v1/tokens/${transaction.gasToken}/`:
+          return Promise.resolve({
+            data: rawify(tokenBuilder().build()),
+            status: 200,
+          });
+        default:
+          return Promise.reject(new Error(`Could not match ${url}`));
+      }
+    });
+    networkService.post.mockImplementation(({ url }) => {
+      switch (url) {
+        case `${queueBaseUri}/api/v1/multisig-transactions`:
+          return Promise.resolve({
+            data: rawify(queueTransaction),
+            status: 201,
+          });
+        case `${safeDecoderUrl}/api/v1/data-decoder`:
+          return Promise.resolve({
+            data: rawify(dataDecodedBuilder().build()),
+            status: 200,
+          });
+        default:
+          return Promise.reject(new Error(`Could not match ${url}`));
+      }
+    });
 
     await request(app.getHttpServer())
       .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
       .send(proposeTransactionDto)
-      .expect(422)
-      .expect({
-        statusCode: 422,
-        code: 'custom',
-        path: ['nestedTransaction', 'notes'],
-        message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
-      });
-    expect(networkService.post).not.toHaveBeenCalled();
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body).toEqual(
+          expect.objectContaining({
+            txId: `multisig_${safeAddress}_${transaction.safeTxHash}`,
+            note,
+          }),
+        ),
+      );
+    expect(networkService.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: `${queueBaseUri}/api/v1/multisig-transactions`,
+        data: expect.objectContaining({ notes: note }),
+      }),
+    );
   });
 
   it.each(Object.values(SignatureType))(
