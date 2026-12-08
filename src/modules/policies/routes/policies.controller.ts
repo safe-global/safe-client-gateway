@@ -13,6 +13,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -112,7 +113,7 @@ export class PoliciesController {
   @ApiOperation({
     summary: 'Delete a stored configuration request',
     description:
-      'Deletes the configurations stored behind a root, in any state. A root already requested on-chain stays there until invalidated.',
+      'Deletes the configurations stored behind a root that nothing can still apply: never requested, its request transaction rejected or replaced, or expired or invalidated on-chain.',
   })
   @ApiParam({
     name: 'spaceId',
@@ -148,6 +149,10 @@ export class PoliciesController {
   })
   @ApiNotFoundResponse({
     description: 'No configuration request is stored for this root',
+  })
+  @ApiConflictResponse({
+    description:
+      "The root is pending or applied on the policy guard, or requested by a transaction in the Safe's queue",
   })
   @Delete('requests/:root')
   @HttpCode(HttpStatus.NO_CONTENT)

@@ -8,8 +8,11 @@ import {
   isAddressEqual,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { SAFE_QUEUE_SERVICE_MAX_LIMIT } from '#/domain/common/constants';
 import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -40,9 +43,14 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
  * inside a MultiSend batch. It is either queued, and confirmed by a current
  * owner or proposed by a proposer of one, or executed with the root still
  * pending on the policy guard and confirmed by a current owner.
+ *
+ * Also decides whether a stored request may be discarded: only while nothing
+ * on-chain or in the queue can still apply its root.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
+  private static readonly MAX_QUEUE_PAGES_TO_SCAN = 10;
+
   private readonly isEthSignEnabled: boolean;
   private readonly indexerLagSeconds: number;
 
@@ -97,6 +105,99 @@ export class PolicyConfigurationRequestVerifier {
         executionDate: transaction.executionDate,
       });
     }
+  }
+
+  /**
+   * A root can be discarded once it was never requested, its request was
+   * rejected or replaced, or it can no longer be applied on-chain. The
+   * indexer is read uncached, as a request executed moments ago may not be in
+   * its cached state yet.
+   *
+   * @throws {HttpExceptionNoLog} 409 while the root is pending or applied on
+   * a policy guard, or requested by a transaction in the Safe's queue
+   */
+  public async assertDiscardable(args: {
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<void> {
+    await this.policyIndexerRepository.clearState({
+      chainId: args.safe.chainId,
+      safeAddress: args.safe.address,
+    });
+    const [{ roots }, isQueued] = await Promise.all([
+      this.policyIndexerRepository.getState({
+        safes: [args.safe],
+        guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
+      }),
+      this.isRequestQueued(args),
+    ]);
+
+    const now = toSecondsTimestamp(new Date());
+    const isOnChain = roots.some(
+      (onChain) =>
+        onChain.root === args.root &&
+        (onChain.status === 'APPLIED' || isRootApplicable(onChain, now)),
+    );
+    if (isOnChain) {
+      throw new HttpExceptionNoLog(
+        'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (isQueued) {
+      throw new HttpExceptionNoLog(
+        "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
+        HttpStatus.CONFLICT,
+      );
+    }
+  }
+
+  /** Whether a queued transaction calls `requestConfiguration(root)` on a policy guard. */
+  private async isRequestQueued(args: {
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<boolean> {
+    const safe = await this.safeRepository.getSafe(args.safe);
+    const expected = encodeFunctionData({
+      abi: SafePolicyGuardAbi,
+      functionName: 'requestConfiguration',
+      args: [args.root],
+    }).toLowerCase();
+    const guards = getSafePolicyGuardDeployments(args.safe.chainId);
+
+    for (
+      let page = 0;
+      page < PolicyConfigurationRequestVerifier.MAX_QUEUE_PAGES_TO_SCAN;
+      page++
+    ) {
+      const queue = await this.safeRepository.getTransactionQueue({
+        chainId: args.safe.chainId,
+        safe,
+        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+        offset: page * SAFE_QUEUE_SERVICE_MAX_LIMIT,
+      });
+      const requests = queue.results.some(
+        (transaction) =>
+          isQueuedTransaction({ safe, transaction }) &&
+          queuedCalls({
+            chainId: args.safe.chainId,
+            transaction,
+            multiSendDecoder: this.multiSendDecoder,
+          }).some(
+            ({ to, data }) =>
+              data.toLowerCase() === expected &&
+              guards.some((guard) => isAddressEqual(guard, to)),
+          ),
+      );
+      if (requests) {
+        return true;
+      }
+      if (!queue.next) {
+        return false;
+      }
+    }
+    // A queue longer than the scan cannot be ruled out.
+    return true;
   }
 
   private async getTransaction(args: {

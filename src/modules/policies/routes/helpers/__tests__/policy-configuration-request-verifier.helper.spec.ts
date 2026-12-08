@@ -54,10 +54,14 @@ type Call = { operation: Operation; to: `0x${string}`; data: Hex };
 
 describe('PolicyConfigurationRequestVerifier', () => {
   const safeRepository: MockedObject<
-    Pick<ISafeRepository, 'getSafe' | 'getMultiSigTransaction'>
+    Pick<
+      ISafeRepository,
+      'getSafe' | 'getMultiSigTransaction' | 'getTransactionQueue'
+    >
   > = {
     getSafe: vi.fn(),
     getMultiSigTransaction: vi.fn(),
+    getTransactionQueue: vi.fn(),
   };
   const policyIndexerRepository: MockedObject<
     Pick<IPolicyIndexerRepository, 'getState' | 'clearState'>
@@ -826,6 +830,190 @@ describe('PolicyConfigurationRequestVerifier', () => {
       policyIndexerRepository.getState.mockRejectedValue(error);
 
       await expect(verify({ safe, transaction })).rejects.toBe(error);
+    });
+  });
+
+  describe('assertDiscardable', () => {
+    const conflict = (message: string): HttpExceptionNoLog =>
+      new HttpExceptionNoLog(message, HttpStatus.CONFLICT);
+    const onChain = conflict(
+      'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+    );
+    const queued = conflict(
+      "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
+    );
+
+    function aRootOnChain(args: {
+      status: PolicyIndexerConfigurationRoot['status'];
+      expiresIn: number;
+    }): PolicyIndexerConfigurationRoot {
+      return policyIndexerConfigurationRootBuilder()
+        .with('chainId', CHAIN_ID)
+        .with('guard', GUARD)
+        .with('root', root)
+        .with('status', args.status)
+        .with('expiresAt', Math.floor(Date.now() / 1_000) + args.expiresIn)
+        .build();
+    }
+
+    function mockState(args: {
+      safe: Safe;
+      roots?: Array<PolicyIndexerConfigurationRoot>;
+      queue?: Array<Array<MultisigTransaction>>;
+    }): void {
+      safeRepository.getSafe.mockResolvedValue(args.safe);
+      policyIndexerRepository.clearState.mockResolvedValue();
+      policyIndexerRepository.getState.mockResolvedValue(
+        policyIndexerResponseBuilder()
+          .with('roots', args.roots ?? [])
+          .build(),
+      );
+      const pages = args.queue ?? [[]];
+      pages.forEach((results, index) => {
+        safeRepository.getTransactionQueue.mockResolvedValueOnce(
+          pageBuilder<MultisigTransaction>()
+            .with('results', results)
+            .with(
+              'next',
+              index < pages.length - 1 ? faker.internet.url() : null,
+            )
+            .build(),
+        );
+      });
+    }
+
+    function assertDiscardable(safe: Safe): Promise<void> {
+      return verifierWith().assertDiscardable({
+        safe: { chainId: CHAIN_ID, address: safe.address },
+        root,
+      });
+    }
+
+    beforeEach(() => {
+      vi.resetAllMocks();
+    });
+
+    it('should accept a root nothing requests, reading the indexer uncached', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+      let isCleared = false;
+      policyIndexerRepository.clearState.mockImplementation(() => {
+        isCleared = true;
+        return Promise.resolve();
+      });
+      policyIndexerRepository.getState.mockImplementation(() =>
+        Promise.resolve(
+          policyIndexerResponseBuilder()
+            .with(
+              'roots',
+              isCleared
+                ? []
+                : [aRootOnChain({ status: 'PENDING', expiresIn: 600 })],
+            )
+            .build(),
+        ),
+      );
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+      expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
+        chainId: CHAIN_ID,
+        safeAddress: safe.address,
+      });
+    });
+
+    it.each([
+      ['pending inside its window', 'PENDING', 600],
+      ['applied', 'APPLIED', -600],
+    ] as const)(
+      'should refuse a root %s on the guard',
+      async (_, status, expiresIn) => {
+        const safe = aSafe();
+        mockState({ safe, roots: [aRootOnChain({ status, expiresIn })] });
+
+        await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+      },
+    );
+
+    it.each([
+      ['pending past its window', 'PENDING', -600],
+      ['invalidated', 'INVALIDATED', 600],
+    ] as const)(
+      'should accept a root %s on the guard',
+      async (_, status, expiresIn) => {
+        const safe = aSafe();
+        mockState({ safe, roots: [aRootOnChain({ status, expiresIn })] });
+
+        await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+      },
+    );
+
+    it('should refuse a root a queued transaction requests', async () => {
+      const safe = aSafe();
+      mockState({ safe, queue: [[await aQueuedRequest(safe)]] });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(queued);
+    });
+
+    it('should refuse a root a queued MultiSend batch requests, found on a later page', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        queue: [
+          [await aQueuedRequest(safe, { call: anUnrelatedCall() })],
+          [
+            await aBatchedRequest({
+              safe,
+              calls: [anUnrelatedCall(), aRequestCall()],
+            }),
+          ],
+        ],
+      });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(queued);
+      expect(safeRepository.getTransactionQueue).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      [
+        'targets no policy guard',
+        async (safe: Safe): Promise<MultisigTransaction> =>
+          await aQueuedRequest(safe, {
+            call: aRequestCall(getAddress(faker.finance.ethereumAddress())),
+          }),
+      ],
+      [
+        'was replaced by an executed nonce',
+        async (safe: Safe): Promise<MultisigTransaction> => ({
+          ...(await aQueuedRequest(safe)),
+          nonce: safe.nonce - 1,
+        }),
+      ],
+    ])('should accept a root whose queued request %s', async (_, build) => {
+      const safe = { ...aSafe(), nonce: faker.number.int({ min: 1, max: 99 }) };
+      mockState({ safe, queue: [[await build(safe)]] });
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+    });
+
+    it('should refuse a root behind a queue longer than the scan', async () => {
+      const safe = aSafe();
+      const unrelated = await aQueuedRequest(safe, { call: anUnrelatedCall() });
+      mockState({ safe, queue: Array.from({ length: 11 }, () => [unrelated]) });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(queued);
+      expect(safeRepository.getTransactionQueue).toHaveBeenCalledTimes(10);
+    });
+
+    it('should forward a policy indexer failure', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+      const error = new DataSourceError(
+        'Service unavailable',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      policyIndexerRepository.getState.mockRejectedValue(error);
+
+      await expect(assertDiscardable(safe)).rejects.toBe(error);
     });
   });
 });
