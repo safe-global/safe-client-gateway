@@ -630,6 +630,14 @@ describe('DelayedGuardPoliciesMapper', () => {
   });
 
   describe('cancellation', () => {
+    function invalidateData(root: Hex): Hex {
+      return invalidateRootEncoder().with('configureRoot', root).encode();
+    }
+
+    function requestData(root: Hex): Hex {
+      return requestConfigurationEncoder().with('configureRoot', root).encode();
+    }
+
     it('should report a queued invalidateRoot of a pending root as being signed', () => {
       const config = configurations();
       const root = onChain({ configurations: config });
@@ -725,11 +733,7 @@ describe('DelayedGuardPoliciesMapper', () => {
 
       const [item] = map({
         onChainConfigurations: [root],
-        transactions: [
-          batched([
-            invalidateRootEncoder().with('configureRoot', root.root).encode(),
-          ]),
-        ],
+        transactions: [batched([invalidateData(root.root)])],
       });
 
       expect(item.status).toBe('cancellation-in-signing');
@@ -739,8 +743,8 @@ describe('DelayedGuardPoliciesMapper', () => {
       const rootA = onChain({ configurations: configurations() });
       const rootB = onChain({ configurations: configurations() });
       const cancel = batched([
-        invalidateRootEncoder().with('configureRoot', rootA.root).encode(),
-        invalidateRootEncoder().with('configureRoot', rootB.root).encode(),
+        invalidateData(rootA.root),
+        invalidateData(rootB.root),
       ]);
       const transaction = expect.objectContaining({
         safeTxHash: cancel.safeTxHash,
@@ -779,6 +783,147 @@ describe('DelayedGuardPoliciesMapper', () => {
           status: 'cancellation-in-signing',
           readyAt: root.readyAt,
           expiresAt: root.expiresAt,
+        }),
+      ]);
+    });
+
+    it('should report a cancel with no confirmations as being signed', () => {
+      const config = configurations();
+
+      const [item] = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [invalidate(config, 0)],
+      });
+
+      expect(item).toStrictEqual(
+        expect.objectContaining({
+          status: 'cancellation-in-signing',
+          transaction: expect.objectContaining({ confirmations: 0 }),
+        }),
+      );
+    });
+
+    it('should not treat a re-request of an open root as a cancel', () => {
+      const root = onChain({ configurations: configurations() });
+
+      expect(
+        map({
+          onChainConfigurations: [root],
+          transactions: [
+            batched([invalidateData(root.root), requestData(root.root)]),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'pending-application',
+          transaction: null,
+        }),
+      ]);
+    });
+
+    it('should report a re-request of an expired root as being signed', () => {
+      const root = onChain({
+        configurations: configurations(),
+        readyAt: now - expiry - 60,
+      });
+      const reRequest = batched([
+        invalidateData(root.root),
+        requestData(root.root),
+      ]);
+
+      expect(
+        map({ onChainConfigurations: [root], transactions: [reRequest] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'configuration-in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: reRequest.safeTxHash,
+          }),
+        }),
+      ]);
+    });
+
+    it("should not treat the wallet's re-request of a removal as a cancel", () => {
+      const rootA = onChain({ configurations: configurations() });
+      const rootB = onChain({ configurations: configurations() });
+
+      expect(
+        map({
+          onChainConfigurations: [rootA, rootB],
+          transactions: [
+            batched([
+              invalidateData(rootA.root),
+              invalidateData(rootB.root),
+              requestData(rootA.root),
+              requestData(rootB.root),
+            ]),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: rootA.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          root: rootB.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+      ]);
+    });
+
+    it('should not treat the re-request of an earlier clean-up root as a cancel', () => {
+      const cleanUp = onChain({ configurations: configurations() });
+      const removal = configurationRoot(configurations());
+      const reRequest = batched([
+        invalidateData(cleanUp.root),
+        requestData(removal),
+        requestData(cleanUp.root),
+      ]);
+
+      expect(
+        map({ onChainConfigurations: [cleanUp], transactions: [reRequest] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: cleanUp.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          root: removal,
+          status: 'configuration-in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: reRequest.safeTxHash,
+          }),
+        }),
+      ]);
+    });
+
+    it('should still report a cancel batched with a request of another root', () => {
+      const cancelled = onChain({ configurations: configurations() });
+      const requested = configurationRoot(configurations());
+      const transaction = expect.objectContaining({
+        safeTxHash: expect.any(String),
+      });
+
+      expect(
+        map({
+          onChainConfigurations: [cancelled],
+          transactions: [
+            batched([invalidateData(cancelled.root), requestData(requested)]),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: cancelled.root,
+          status: 'cancellation-in-signing',
+          transaction,
+        }),
+        expect.objectContaining({
+          root: requested,
+          status: 'configuration-in-signing',
+          transaction,
         }),
       ]);
     });

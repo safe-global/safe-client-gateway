@@ -242,7 +242,7 @@ export class DelayedGuardPoliciesMapper {
         safeTxHash: transaction.safeTxHash,
       };
 
-      return queuedCalls({
+      const calls = queuedCalls({
         chainId: args.safe.chainId,
         transaction,
         multiSendDecoder: this.multiSendDecoder,
@@ -258,7 +258,33 @@ export class DelayedGuardPoliciesMapper {
           });
           return decoded ? [decoded] : [];
         });
+
+      return calls.filter(
+        (call, index) => !this.isReRequested(call, calls.slice(index + 1)),
+      );
     });
+  }
+
+  /**
+   * Whether `call` is an `invalidateRoot` whose root the same transaction
+   * requests again on the same guard. Such a batch restarts the delay rather
+   * than cancelling the change.
+   *
+   * @param later The calls after `call` in the transaction's calldata.
+   */
+  private isReRequested(
+    call: QueuedPolicyChangeConfigurationCall,
+    later: ReadonlyArray<QueuedPolicyChangeConfigurationCall>,
+  ): boolean {
+    return (
+      call.kind === 'invalidate' &&
+      later.some(
+        (next) =>
+          next.kind === 'request' &&
+          next.root === call.root &&
+          isAddressEqual(next.guard, call.guard),
+      )
+    );
   }
 
   /** The item for one change, or `null` when the change is not pending. */
