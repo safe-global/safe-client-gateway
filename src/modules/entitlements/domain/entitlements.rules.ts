@@ -84,8 +84,8 @@ export function fitsWithinQuota(args: {
 
 /**
  * The effective entitlement of one feature: the purchased package wins, then a
- * paid plan's included features, otherwise the catalog's defaults. Both branches produce the same shape, so
- * consumers never know which one served them.
+ * paid plan's included features, otherwise the catalog's defaults. Every path
+ * produces the same shape, so consumers never know which one served them.
  *
  * `enabled` says only whether the feature is active, and the purchased row
  * carries that answer: materialization writes it from the upstream metadata, so

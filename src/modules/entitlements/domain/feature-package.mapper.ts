@@ -86,6 +86,8 @@ export function parseSafeSeatQuota(
  * data — to typed `ParsedEntitlement` rows, resolving each key's type against
  * the feature catalog (`featureTypeByKey`). The metadata is the only source of
  * a purchased package; a plan's own feature list never grants entitlements.
+ * Plan-included features are applied at read time in `effectiveEntitlement`,
+ * not materialized here.
  * Unknown `FEATURE_*` keys and undecodable values are reported via `onWarning`
  * and skipped — a malformed entry must never fail the webhook. Keys without
  * the prefix belong to someone else (`planName`, upstream bookkeeping) and are
