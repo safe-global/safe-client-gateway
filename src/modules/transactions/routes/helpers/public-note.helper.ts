@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { z } from 'zod';
+import type { ProposeTransactionDto } from '#/modules/transactions/domain/entities/propose-transaction.dto.entity';
+
+export const PUBLIC_NOTES_READ_ONLY_MESSAGE =
+  'Public transaction notes are read-only and can no longer be added';
 
 /** An `origin` whose JSON has a `note` with text: a blank note counts as none. */
 const OriginWithNoteSchema = z
@@ -20,4 +24,14 @@ const OriginWithNoteSchema = z
  */
 export function hasPublicNote(origin: string): boolean {
   return OriginWithNoteSchema.safeParse(origin).success;
+}
+
+/** Whether a proposal carries a public note with text, on it or on its child. */
+export function proposalHasPublicNote(
+  proposal: ProposeTransactionDto,
+): boolean {
+  return (
+    (proposal.origin !== null && hasPublicNote(proposal.origin)) ||
+    !!proposal.nestedTransaction?.notes?.trim()
+  );
 }
