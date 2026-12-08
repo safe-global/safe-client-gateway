@@ -150,6 +150,29 @@ export const RootConfigurationSchema = z
     FF_SAFE_SHIELD_CORE_DISABLED: z.string().optional(),
     FF_SAFENET: z.string().optional(),
     FF_GUARD_POLICIES: z.string().optional(),
+    FF_MONTH_END_CAPTURE: z.string().optional(),
+    MONTH_END_CAPTURE_ZERION_REQUESTS_PER_SECOND: z.coerce
+      .number()
+      .positive()
+      .optional(),
+    MONTH_END_CAPTURE_QUEUE_ATTEMPTS: z.coerce.number().int().min(1).optional(),
+    MONTH_END_CAPTURE_QUEUE_BACKOFF_DELAY: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .optional(),
+    FF_WORKSPACE_REPORTS: z.string().optional(),
+    REPORTS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    REPORTS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    REPORTS_LIVE_MAX_CONCURRENT_REQUESTS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
     FF_TOKEN_APPROVALS: z.string().optional(),
     MORALIS_API_KEY: z.string().trim().min(1).optional(),
@@ -184,7 +207,6 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
-    FF_WORKSPACE_NOTES: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),

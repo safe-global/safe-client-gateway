@@ -399,6 +399,23 @@ describe('SafesV2Service', () => {
     expect(result[0].fiatTotal).toBe('20');
   });
 
+  it('sums the fallback balances without float error', async () => {
+    const address = getAddress(faker.finance.ethereumAddress());
+    mockChainsRepository.getChain.mockResolvedValue(buildChain('10'));
+    mockBalancesRepository.getBalances.mockResolvedValue([
+      balanceBuilder().with('fiatBalance', '0.1').build(),
+      balanceBuilder().with('fiatBalance', '0.2').build(),
+    ]);
+
+    const result = await service.getSafeOverview({
+      currency: 'USD',
+      addresses: [{ chainId: '10', address }],
+      trusted: false,
+    });
+
+    expect(result[0].fiatTotal).toBe('0.3');
+  });
+
   it('returns a real $0 for an enabled chain absent from the portfolio distribution', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
     mockChainsRepository.getChain.mockResolvedValue(buildChain('1'));

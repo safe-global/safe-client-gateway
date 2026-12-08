@@ -52,6 +52,7 @@ import { FeesModule } from '#/modules/fees/fees.module';
 import { HealthModule } from '#/modules/health/health.module';
 import { HooksModule } from '#/modules/hooks/hooks.module';
 import { MessagesModule } from '#/modules/messages/messages.module';
+import { MonthEndCaptureModule } from '#/modules/month-end-balances/month-end-capture.module';
 import { NotificationsModule } from '#/modules/notifications/notifications.module';
 import { OwnersModule } from '#/modules/owners/owners.module';
 import { PoliciesModule } from '#/modules/policies/policies.module';
@@ -60,6 +61,7 @@ import { PositionsModule } from '#/modules/positions/positions.module';
 import { RecoveryModule } from '#/modules/recovery/recovery.module';
 import { RelayModule } from '#/modules/relay/relay.module';
 import { SpaceRelayModule } from '#/modules/relay/space-relay.module';
+import { ReportsModule } from '#/modules/reports/reports.module';
 import { RootModule } from '#/modules/root/root.module';
 import { SafeModule } from '#/modules/safe/safe.module';
 import { SafeAppsModule } from '#/modules/safe-apps/safe-apps.module';
@@ -94,6 +96,8 @@ export class AppModule implements NestModule {
       safenet: isSafenetFeatureEnabled,
       sesEmail: isSesEmailFeatureEnabled,
       tokenApprovals: isTokenApprovalsFeatureEnabled,
+      monthEndCapture: isMonthEndCaptureFeatureEnabled,
+      workspaceReports: isWorkspaceReportsFeatureEnabled,
     } = configFactory().features;
 
     return {
@@ -137,6 +141,10 @@ export class AppModule implements NestModule {
               SpaceTransactionsModule,
               PoliciesModule,
               SurveysModule,
+              ...(isMonthEndCaptureFeatureEnabled
+                ? [MonthEndCaptureModule]
+                : []),
+              ...(isWorkspaceReportsFeatureEnabled ? [ReportsModule] : []),
             ]
           : []),
         ...(isBillingServiceFeatureEnabled && isUsersFeatureEnabled

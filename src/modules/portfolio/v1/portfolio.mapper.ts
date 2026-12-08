@@ -7,6 +7,7 @@ import type {
 } from '#/modules/portfolio/domain/entities/app-position.entity';
 import type { Portfolio as DomainPortfolio } from '#/modules/portfolio/domain/entities/portfolio.entity';
 import type { TokenBalance as DomainTokenBalance } from '#/modules/portfolio/domain/entities/token-balance.entity';
+import type { TokenInfo as DomainTokenInfo } from '#/modules/portfolio/domain/entities/token-info.entity';
 import type { AppBalance } from '#/modules/portfolio/v1/entities/app-balance.entity';
 import type { AppPosition } from '#/modules/portfolio/v1/entities/app-position.entity';
 import type { AppPositionGroup } from '#/modules/portfolio/v1/entities/app-position-group.entity';
@@ -50,10 +51,7 @@ export class PortfolioRouteMapper {
   private mapTokenBalance(token: DomainTokenBalance): TokenBalance {
     return {
       ...token,
-      tokenInfo: {
-        ...token.tokenInfo,
-        address: token.tokenInfo.address ?? NULL_ADDRESS,
-      },
+      tokenInfo: this.mapTokenInfo(token.tokenInfo),
     };
   }
 
@@ -67,10 +65,20 @@ export class PortfolioRouteMapper {
     return {
       ...position,
       groupId: position.groupId ?? undefined,
-      tokenInfo: {
-        ...position.tokenInfo,
-        address: position.tokenInfo.address ?? NULL_ADDRESS,
-      },
+      tokenInfo: this.mapTokenInfo(position.tokenInfo),
+    };
+  }
+
+  private mapTokenInfo(tokenInfo: DomainTokenInfo): TokenBalance['tokenInfo'] {
+    return {
+      address: tokenInfo.address ?? NULL_ADDRESS,
+      decimals: tokenInfo.decimals,
+      symbol: tokenInfo.symbol,
+      name: tokenInfo.name,
+      logoUri: tokenInfo.logoUri,
+      chainId: tokenInfo.chainId,
+      trusted: tokenInfo.trusted,
+      type: tokenInfo.type,
     };
   }
 

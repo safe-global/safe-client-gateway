@@ -52,6 +52,7 @@ import type { SafeQueueMultisigTransactionEntity } from '#/modules/safe-queue/en
 import { safeTxHashBuilder } from '#/modules/space-transaction-notes/domain/entities/__tests__/space-transaction-note.builder';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
 import { tokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
+import { WORKSPACE_NOTES_FLAG } from '#/modules/transactions/routes/constants';
 import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import type { ProposeTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import { rawify } from '#/validation/entities/raw.entity';
@@ -136,13 +137,44 @@ async function buildProposable(chain: Chain): Promise<Proposable> {
  * The app caches chains by id across tests, and the builder's one-digit id
  * repeats within a file: a repeat would serve an earlier test's chain.
  */
-function uniqueChain(): Chain {
+function uniqueChain(
+  features: Chain['features'] = [WORKSPACE_NOTES_FLAG],
+): Chain {
   return chainBuilder()
     .with(
       'chainId',
       faker.string.numeric({ length: 12, allowLeadingZeros: false }),
     )
+    .with('features', features)
     .build();
+}
+
+/** Where `IFeatureFlagService` reads a chain's Config Service flags. */
+function chainFlagsUrl(app: INestApplication<Server>, chain: Chain): string {
+  const configurationService = app.get<IConfigurationService>(
+    IConfigurationService,
+  );
+  const baseUri = configurationService.getOrThrow<string>('safeConfig.baseUri');
+  const serviceKey = configurationService.getOrThrow<string>(
+    'safeConfig.cgwServiceKey',
+  );
+  return `${baseUri}/api/v2/chains/${serviceKey}/${chain.chainId}`;
+}
+
+/** Serves these chains' flags, and nothing else, to `IFeatureFlagService`. */
+function serveChainFlags(args: {
+  app: INestApplication<Server>;
+  networkService: MockedObject<INetworkService>;
+  chains: Array<Chain>;
+}): void {
+  args.networkService.get.mockImplementation(({ url }) => {
+    const chain = args.chains.find((candidate) => {
+      return url === chainFlagsUrl(args.app, candidate);
+    });
+    return chain
+      ? Promise.resolve({ data: rawify(chain), status: 200 })
+      : Promise.reject(new Error(`No matching rule for url: ${url}`));
+  });
 }
 
 function lowerCase(hash: Hex): Hex {
@@ -187,7 +219,6 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
         ...defaultConfiguration.features,
         auth: true,
         users: true,
-        workspaceNotes: true,
       },
       encryption: {
         ...defaultConfiguration.encryption,
@@ -278,7 +309,10 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
 
     networkService.get.mockImplementation(({ url }) => {
       for (const { chain, safe, proposal, transaction } of args.proposables) {
-        if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        if (
+          url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}` ||
+          url === chainFlagsUrl(app, chain)
+        ) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (
@@ -548,6 +582,27 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
       );
     });
 
+    it('proposes without a note on a chain without the WORKSPACE_NOTES flag', async () => {
+      const workspace = await createWorkspace();
+      const proposable = await buildProposable(uniqueChain([]));
+      await addSafe(workspace, proposable);
+      mockUpstreams({ proposables: [proposable] });
+
+      const response = await propose({
+        workspace,
+        accessToken: workspace.adminAccessToken,
+        proposable,
+      }).expect(HttpStatus.OK);
+
+      expect(response.body).toMatchObject({
+        safeAddress: proposable.safe.address,
+        workspaceNote: null,
+      });
+      expect(networkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({ url: proposeUrl() }),
+      );
+    });
+
     it('returns 403 for a Safe not in the Workspace, and the queue service is not called', async () => {
       const workspace = await createWorkspace();
       const proposable = await buildProposable(uniqueChain());
@@ -788,6 +843,7 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
       const proposable = await buildProposable(uniqueChain());
       await addSafe(workspace, proposable);
       await grantNotes(workspace);
+      mockUpstreams({ proposables: [proposable] });
 
       await deleteNote({
         workspace,
@@ -929,10 +985,11 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
   });
 });
 
-describe('Workspace notes routes with features.workspaceNotes off', () => {
+describe('Workspace notes routes on a chain without the WORKSPACE_NOTES flag', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
   let postgresDatabaseService: PostgresDatabaseService;
+  let networkService: MockedObject<INetworkService>;
 
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
   const testDbFactory = new TestDbFactory();
@@ -958,7 +1015,6 @@ describe('Workspace notes routes with features.workspaceNotes off', () => {
         ...defaultConfiguration.features,
         auth: true,
         users: true,
-        workspaceNotes: false,
       },
     });
 
@@ -982,6 +1038,7 @@ describe('Workspace notes routes with features.workspaceNotes off', () => {
 
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+    networkService = moduleFixture.get(NetworkService);
 
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
@@ -992,16 +1049,27 @@ describe('Workspace notes routes with features.workspaceNotes off', () => {
     await testDbFactory.destroyTestDatabase(testDatabase);
   });
 
-  it('returns 403 on all three routes', async () => {
+  it('returns 403 on all three routes when a note is involved', async () => {
     const { accessToken, spaceUuid } = await createSpaceForSignerFixture({
       app,
       jwtService,
       postgresDatabaseService,
     });
-    const proposable = await buildProposable(uniqueChain());
+    const proposable = await buildProposable(uniqueChain([]));
     const { chain, safe, proposal, transaction } = proposable;
-    const isRouteGuardRejection = ({ body }: request.Response): void =>
-      expect(body.message).toBe('Forbidden resource');
+    serveChainFlags({ app, networkService, chains: [chain] });
+    // In the Workspace, so a proposal reaches the check of its note.
+    const added = await addSafesFixture({
+      app,
+      spaceUuid,
+      accessToken,
+      safes: [{ chainId: chain.chainId, address: safe.address }],
+    });
+    expect(added.status).toBe(HttpStatus.CREATED);
+    const isChainRejection = ({ body }: request.Response): void =>
+      expect(body.message).toBe(
+        'Workspace notes are not available on this chain',
+      );
 
     await request(app.getHttpServer())
       .post(
@@ -1010,20 +1078,20 @@ describe('Workspace notes routes with features.workspaceNotes off', () => {
       .set('Cookie', [`access_token=${accessToken}`])
       .send({ ...proposal, workspaceNote: faker.lorem.sentence() })
       .expect(HttpStatus.FORBIDDEN)
-      .expect(isRouteGuardRejection);
+      .expect(isChainRejection);
     await request(app.getHttpServer())
       .get(`/v1/spaces/${spaceUuid}/transactions/notes`)
       .query({ chainId: chain.chainId, safeTxHashes: transaction.safeTxHash })
       .set('Cookie', [`access_token=${accessToken}`])
       .expect(HttpStatus.FORBIDDEN)
-      .expect(isRouteGuardRejection);
+      .expect(isChainRejection);
     await request(app.getHttpServer())
       .delete(
         `/v1/spaces/${spaceUuid}/transactions/notes/${chain.chainId}/${transaction.safeTxHash}`,
       )
       .set('Cookie', [`access_token=${accessToken}`])
       .expect(HttpStatus.FORBIDDEN)
-      .expect(isRouteGuardRejection);
+      .expect(isChainRejection);
   });
 });
 
@@ -1031,6 +1099,7 @@ describe('Workspace notes rate limit', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
   let postgresDatabaseService: PostgresDatabaseService;
+  let networkService: MockedObject<INetworkService>;
 
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
   const testDbFactory = new TestDbFactory();
@@ -1056,7 +1125,6 @@ describe('Workspace notes rate limit', () => {
         ...defaultConfiguration.features,
         auth: true,
         users: true,
-        workspaceNotes: true,
       },
       spaces: {
         ...defaultConfiguration.spaces,
@@ -1087,6 +1155,7 @@ describe('Workspace notes rate limit', () => {
 
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+    networkService = moduleFixture.get(NetworkService);
 
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
@@ -1106,6 +1175,7 @@ describe('Workspace notes rate limit', () => {
     const { chain, safe, proposal, transaction } = await buildProposable(
       uniqueChain(),
     );
+    serveChainFlags({ app, networkService, chains: [chain] });
     const propose = (): request.Test =>
       request(app.getHttpServer())
         .post(
