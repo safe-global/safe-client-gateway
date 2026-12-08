@@ -224,6 +224,41 @@ describe('SubscriptionsRepository', () => {
     });
   });
 
+  describe('findSpaceIdsWithActiveSubscription', () => {
+    it('should return the spaces with an active or trialing subscription', async () => {
+      const [activeSpaceId, trialingSpaceId, canceledSpaceId] =
+        await Promise.all([createSpace(), createSpace(), createSpace()]);
+      await createSpace();
+      await subscribe(activeSpaceId, 'active');
+      await subscribe(trialingSpaceId, 'trialing');
+      await subscribe(canceledSpaceId, 'canceled');
+
+      await expect(
+        subscriptionsRepository.findSpaceIdsWithActiveSubscription(),
+      ).resolves.toStrictEqual(
+        [activeSpaceId, trialingSpaceId].sort((a, b) => a - b),
+      );
+    });
+
+    it('should return a space once when a terminal row also exists', async () => {
+      const spaceId = await createSpace();
+      await subscribe(spaceId, 'canceled');
+      await subscribe(spaceId, 'active');
+
+      await expect(
+        subscriptionsRepository.findSpaceIdsWithActiveSubscription(),
+      ).resolves.toStrictEqual([spaceId]);
+    });
+
+    it('should return no spaces when none subscribed', async () => {
+      await createSpace();
+
+      await expect(
+        subscriptionsRepository.findSpaceIdsWithActiveSubscription(),
+      ).resolves.toStrictEqual([]);
+    });
+  });
+
   describe('getSubscriptionSummary', () => {
     it('should report a space that never subscribed', async () => {
       const spaceId = await createSpace();

@@ -22,6 +22,7 @@ import {
 import type { FeatureType } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { MaterializedSubscription } from '#/modules/entitlements/domain/entities/materialized-subscription.entity';
 import { IFeaturesRepository } from '#/modules/entitlements/domain/features.repository.interface';
+import { hasLiveSubscription } from '#/modules/entitlements/domain/live-subscription.helper';
 import {
   mapEventToSubscription,
   mapUpstreamSubscriptions,
@@ -152,7 +153,7 @@ export class SubscriptionSyncService implements ISubscriptionSyncService {
    */
   private async applyPendingSetup(spaceId: Space['id']): Promise<void> {
     try {
-      if (await this.hasLiveSubscription(spaceId)) {
+      if (await hasLiveSubscription(this.subscriptionsRepository, spaceId)) {
         await this.spaceSetupApplier.apply(spaceId);
       }
     } catch (error) {
@@ -160,13 +161,6 @@ export class SubscriptionSyncService implements ISubscriptionSyncService {
         `Failed to apply the pending setup of space ${spaceId}: ${asError(error).message}`,
       );
     }
-  }
-
-  /** Trialing or active: the statuses that hold the active plan. */
-  private async hasLiveSubscription(spaceId: Space['id']): Promise<boolean> {
-    const { activePlanId } =
-      await this.subscriptionsRepository.getSubscriptionSummary(spaceId);
-    return activePlanId !== null;
   }
 
   /**

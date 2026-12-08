@@ -18,6 +18,7 @@ import { getSafeTxHash } from '#/domain/common/utils/safe';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
+import type { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
@@ -78,6 +79,7 @@ describe('SpaceTransactionNotesService', () => {
   let transactionsService: MockedObject<TransactionsService>;
   let safeRepository: MockedObject<ISafeRepository>;
   let loggingService: MockedObject<ILoggingService>;
+  let featureFlagService: MockedObject<IFeatureFlagService>;
   let configurationService: FakeConfigurationService;
   let target: SpaceTransactionNotesService;
 
@@ -92,6 +94,7 @@ describe('SpaceTransactionNotesService', () => {
       safeRepository,
       new SafeDecoder(),
       createMockMemberEncryptionService(),
+      featureFlagService,
       configurationService,
       loggingService,
     );
@@ -193,8 +196,10 @@ describe('SpaceTransactionNotesService', () => {
       info: vi.fn(),
       warn: vi.fn(),
     } as MockedObject<ILoggingService>;
+    featureFlagService = {
+      isFeatureEnabled: vi.fn().mockResolvedValue(true),
+    } as MockedObject<IFeatureFlagService>;
     configurationService = new FakeConfigurationService();
-    configurationService.set('features.workspaceNotes', true);
     configurationService.set(
       'spaces.transactionNotes.deleteWindowSeconds',
       DELETE_WINDOW_SECONDS,
@@ -229,6 +234,51 @@ describe('SpaceTransactionNotesService', () => {
       );
       expect(spaceSafesRepository.existsInSpace).not.toHaveBeenCalled();
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+    });
+
+    it('rejects a note on a chain without Workspace notes, before checking the plan or proposing', async () => {
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: proposal(),
+          authPayload,
+        }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Workspace notes are not available on this chain',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(featureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        chainId,
+        'WORKSPACE_NOTES',
+      );
+      expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+    });
+
+    it('proposes without a note on a chain without Workspace notes', async () => {
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
+      const details = transactionDetails(safeAddress);
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        details,
+      );
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: proposal(null),
+          authPayload,
+        }),
+      ).resolves.toStrictEqual({ ...details, workspaceNote: null });
+      expect(featureFlagService.isFeatureEnabled).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
     });
 
     it('checks the child Safe for a nested proposal', async () => {
@@ -600,6 +650,30 @@ describe('SpaceTransactionNotesService', () => {
   });
 
   describe('findNotes', () => {
+    it('rejects a chain without Workspace notes before reading any', async () => {
+      const chainId = faker.string.numeric();
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
+
+      await expect(
+        target.findNotes({
+          spaceId,
+          chainId,
+          safeTxHashes: [safeTxHashBuilder()],
+          authPayload,
+        }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Workspace notes are not available on this chain',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(featureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        chainId,
+        'WORKSPACE_NOTES',
+      );
+      expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+    });
+
     it('returns hidden notes and asks the repository withText false when the plan is not granted', async () => {
       const note: FoundSpaceTransactionNote = {
         ...spaceTransactionNoteBuilder()
@@ -824,6 +898,24 @@ describe('SpaceTransactionNotesService', () => {
       };
     }
 
+    it('rejects a chain without Workspace notes before reading the note', async () => {
+      const note = storedNote();
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
+
+      await expect(target.deleteNote(deleteArgs(note))).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Workspace notes are not available on this chain',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(featureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        note.chainId,
+        'WORKSPACE_NOTES',
+      );
+      expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+      expect(notesRepository.delete).not.toHaveBeenCalled();
+    });
+
     it('rejects a non-author with 403', async () => {
       const note = storedNote({ createdBy: userId + 1 });
       notesRepository.findByTransactions.mockResolvedValue([note]);
@@ -949,9 +1041,8 @@ describe('SpaceTransactionNotesService', () => {
       );
     }
 
-    it('gives every transaction a null note, without a lookup, when the feature flag is off', async () => {
-      configurationService.set('features.workspaceNotes', false);
-      target = buildService();
+    it('gives every transaction a null note, without a lookup, when no chain has Workspace notes', async () => {
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
       const chainId = faker.string.numeric();
       const item = transactionItem(safeTxHashBuilder());
 
@@ -973,6 +1064,87 @@ describe('SpaceTransactionNotesService', () => {
         },
       });
       expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+    });
+
+    it('looks up notes only on the chains that have Workspace notes', async () => {
+      const [onChain, offChain] = faker.helpers.uniqueArray(
+        () => faker.string.numeric({ length: 6 }),
+        2,
+      );
+      const [onHash, offHash] = [safeTxHashBuilder(), safeTxHashBuilder()];
+      const [onItem, offItem] = [onHash, offHash].map(transactionItem);
+      const onNote = spaceTransactionNoteBuilder()
+        .with('spaceId', spaceId)
+        .with('chainId', onChain)
+        .with('safeAddress', safeAddress)
+        .with('safeTxHash', onHash)
+        .build();
+      featureFlagService.isFeatureEnabled.mockImplementation((chainId) =>
+        Promise.resolve(chainId === onChain),
+      );
+      notesRepository.findByTransactions.mockResolvedValue([onNote]);
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: {
+          [safeAddress]: { [onChain]: [onItem], [offChain]: [offItem] },
+        },
+      });
+
+      expect(featureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+        offChain,
+        'WORKSPACE_NOTES',
+      );
+      expect(notesRepository.findByTransactions).toHaveBeenCalledTimes(1);
+      expect(notesRepository.findByTransactions).toHaveBeenCalledWith({
+        spaceId,
+        chainId: onChain,
+        safeTxHashes: [onHash],
+        withText: true,
+        withSafeAddress: false,
+      });
+      expect(results[safeAddress][onChain]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          onItem.transaction,
+          ConflictType.None,
+          expect.objectContaining({ safeTxHash: onHash, text: onNote.note }),
+        ),
+      ]);
+      expect(results[safeAddress][offChain]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          offItem.transaction,
+          ConflictType.None,
+          null,
+        ),
+      ]);
+    });
+
+    it('keeps the queue, with null notes, when the chain lookup fails', async () => {
+      const chainId = faker.string.numeric({ length: 6 });
+      const item = transactionItem(safeTxHashBuilder());
+      const error = new Error(faker.lorem.sentence());
+      featureFlagService.isFeatureEnabled.mockRejectedValue(error);
+
+      const results = await target.attachToQueue({
+        spaceId,
+        userId,
+        results: { [safeAddress]: { [chainId]: [item] } },
+      });
+
+      expect(results[safeAddress][chainId]).toStrictEqual([
+        new SpaceTransactionQueuedItem(
+          item.transaction,
+          ConflictType.None,
+          null,
+        ),
+      ]);
+      expect(notesRepository.findByTransactions).not.toHaveBeenCalled();
+      expect(loggingService.error).toHaveBeenCalledWith({
+        message: 'Workspace notes not attached to the queue',
+        spaceId,
+        error: error.message,
+      });
     });
 
     it('keeps the queue, with null notes, when the notes lookup fails', async () => {

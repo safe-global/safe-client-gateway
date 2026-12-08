@@ -7,6 +7,10 @@ import type {
 } from 'typeorm';
 import type { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import type { SpaceStatus } from '#/modules/spaces/domain/entities/space.entity';
+import type {
+  SpaceSettings,
+  SpaceSettingsUpdate,
+} from '#/modules/spaces/domain/entities/space-settings.entity';
 import type { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 
@@ -70,6 +74,31 @@ export interface ISpacesRepository {
     /** Runs in this transaction when given, else in its own. */
     entityManager?: EntityManager;
   }): Promise<Pick<Space, 'uuid'>>;
+
+  /**
+   * Reads the settings of a Workspace.
+   *
+   * @param id - The Workspace ID
+   * @returns The stored settings, with the default of every unset key
+   * @throws {NotFoundException} When the Workspace does not exist
+   */
+  findSettingsById(id: Space['id']): Promise<SpaceSettings>;
+
+  /**
+   * Merges `settings` into the stored settings. A changed currency is
+   * recorded as SPACE_UPDATED in the same transaction.
+   *
+   * @param args.id - The Workspace ID
+   * @param args.settings - The keys to change; absent keys keep their value
+   * @param args.actorUserId - The admin who changes them, for the audit log
+   * @returns The settings after the merge
+   * @throws {NotFoundException} When the Workspace does not exist
+   */
+  updateSettings(args: {
+    id: Space['id'];
+    settings: SpaceSettingsUpdate;
+    actorUserId: number;
+  }): Promise<SpaceSettings>;
 
   findIdByUuid(uuid: Space['uuid']): Promise<Space['id']>;
 

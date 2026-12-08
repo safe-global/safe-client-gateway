@@ -51,6 +51,7 @@ const SpaceFieldsSchema = z.object({
   name: z.string().optional(),
   status: z.enum(getStringEnumKeys(SpaceStatus)).optional(),
   experimentalFeatures: z.array(z.string()).optional(),
+  currency: z.string().optional(),
 });
 
 const SpaceSafeSchema = z.object({

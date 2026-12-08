@@ -9,7 +9,8 @@ import type { SpaceSetupPayload } from '#/modules/spaces/domain/setup/entities/s
  * space Safes, address-book items/requests, and audit-log payloads.
  *
  * A thin wrapper over {@link KmsEncryptionService} that builds the
- * `{ spaceId }` encryption context so repositories never handle it directly.
+ * `{ spaceId }` encryption context, `{ spaceId, periodEnd }` for a month end,
+ * so repositories never handle it directly.
  * All crypto mechanics and gating (enabled/disabled, plaintext passthrough
  * while disabled) live in {@link KmsEncryptionService}.
  */
@@ -22,6 +23,17 @@ export class SpaceEncryptionService {
 
   private context(spaceId: number): Record<string, string> {
     return { spaceId: String(spaceId) };
+  }
+
+  /**
+   * The space scope plus the period, so a month end's payload cannot be
+   * moved into another month's row of the same space.
+   */
+  private monthEndContext(
+    spaceId: number,
+    periodEnd: string,
+  ): Record<string, string> {
+    return { ...this.context(spaceId), periodEnd };
   }
 
   isEncrypted(value: string): boolean {
@@ -261,6 +273,38 @@ export class SpaceEncryptionService {
     payload: string,
   ): Promise<unknown> {
     return await this.decryptJson(spaceId, payload);
+  }
+
+  /**
+   * Encrypts the Safes and holdings of a month end as one blob under the
+   * space scope and its period (`YYYY-MM-DD`, as the row stores it).
+   */
+  async encryptMonthEndPayload(
+    spaceId: number,
+    periodEnd: string,
+    payload: unknown,
+  ): Promise<string> {
+    return await this.kmsEncryption.encrypt(
+      JSON.stringify(payload),
+      this.monthEndContext(spaceId, periodEnd),
+    );
+  }
+
+  /**
+   * Reverse of {@link encryptMonthEndPayload}; the caller parses the result.
+   * A payload encrypted for another period fails like any other ciphertext
+   * that does not authenticate.
+   */
+  async decryptMonthEndPayload(
+    spaceId: number,
+    periodEnd: string,
+    payload: string,
+  ): Promise<unknown> {
+    const json = await this.kmsEncryption.decrypt(
+      payload,
+      this.monthEndContext(spaceId, periodEnd),
+    );
+    return JSON.parse(json);
   }
 
   private async encryptJson(spaceId: number, value: unknown): Promise<string> {

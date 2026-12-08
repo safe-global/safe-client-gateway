@@ -13,6 +13,8 @@ export const TokenInfoSchema = TokenDetailsSchema.extend({
   chainId: z.string(),
   trusted: z.boolean(),
   type: z.enum(['ERC20', 'NATIVE_TOKEN']),
+  // Optional so portfolios cached before the field existed still parse
+  fungibleId: z.string().nullable().optional(),
 });
 
 export type TokenInfo = z.infer<typeof TokenInfoSchema>;
