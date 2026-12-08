@@ -151,8 +151,9 @@ export class PoliciesController {
     description: 'No configuration request is stored for this root',
   })
   @ApiConflictResponse({
+    type: PolicyConfigurationRequestErrorResponse,
     description:
-      "The root is pending or applied on the policy guard, or requested by a transaction in the Safe's queue",
+      "The root is pending or applied on the policy guard (`ROOT_ON_CHAIN`), or requested by a transaction in the Safe's queue (`ROOT_QUEUED`)",
   })
   @Delete('requests/:root')
   @HttpCode(HttpStatus.NO_CONTENT)

@@ -9,7 +9,7 @@ export class PolicyConfigurationRequestErrorResponse {
   @ApiPropertyOptional({
     enum: Object.values(POLICY_CONFIGURATION_REQUEST_ERROR_CODES),
     description:
-      'Stable identifier of why the Safe transaction does not prove the request. Clients MUST branch on this value, not on `message`. Absent from the other 422s (invalid input, unsupported chain, unknown policy contract).',
+      'Stable identifier of why the request is rejected. Clients MUST branch on this value, not on `message`. Absent from the other 422s (invalid input, unsupported chain, unknown policy contract).',
   })
   code?: PolicyConfigurationRequestErrorCode;
 

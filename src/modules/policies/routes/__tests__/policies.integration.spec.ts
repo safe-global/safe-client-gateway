@@ -197,6 +197,8 @@ describe('Space Policies Controller', () => {
       /** Makes the delegates endpoint fail, leaving every other stub intact. */
       delegatesUnavailable?: boolean;
       queuedTransactions?: Array<MultisigTransaction>;
+      /** The Safe's executed transactions, as the Transaction Service lists them. */
+      executedTransactions?: Array<MultisigTransaction>;
       tokens?: Array<Token>;
       tokenNotFoundAddresses?: Array<string>;
       /** The transaction-guard slot; the guard under test unless given. */
@@ -212,6 +214,7 @@ describe('Space Policies Controller', () => {
     const moduleGuard = args.moduleGuard ?? zeroAddress;
     const delegates = args.delegates ?? [];
     const queuedTransactions = args.queuedTransactions ?? [];
+    const executedTransactions = args.executedTransactions ?? [];
     const tokens = args.tokens ?? [];
     const tokenNotFoundAddresses = args.tokenNotFoundAddresses ?? [];
     const safeBase = (): ReturnType<typeof safeBuilder> => {
@@ -290,6 +293,23 @@ describe('Space Policies Controller', () => {
                     SEPOLIA_CHAIN_ID,
                   ).build(),
                 ),
+              )
+              .with('next', null)
+              .build(),
+          ),
+          status: 200,
+        });
+      }
+      if (
+        url ===
+        `${txServiceUrl}/api/v2/safes/${safeAddress}/multisig-transactions/`
+      ) {
+        return Promise.resolve({
+          data: rawify(
+            pageBuilder()
+              .with(
+                'results',
+                executedTransactions.map(multisigTransactionToJson),
               )
               .with('next', null)
               .build(),
@@ -2079,6 +2099,7 @@ describe('Space Policies Controller', () => {
               statusCode: 409,
               message:
                 "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
+              code: 'ROOT_QUEUED',
             }),
           ),
         );
@@ -2094,6 +2115,32 @@ describe('Space Policies Controller', () => {
           configurations: stored.body.configurations,
         }),
       ]);
+    });
+
+    it('should refuse to delete a root requested by a transaction executed moments ago, before the indexer sees it', async () => {
+      const executedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        executedTransactions,
+      });
+      mockIndexer(rawPolicyIndexerResponse());
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      const root = await storeRequest({ accessToken, spaceId, safe, stored });
+      executedTransactions.push({
+        ...stored.transaction,
+        isExecuted: true,
+        executionDate: new Date(),
+      });
+
+      await request(app.getHttpServer())
+        .delete(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(409);
     });
 
     it.each([
@@ -2126,6 +2173,7 @@ describe('Space Policies Controller', () => {
                 statusCode: 409,
                 message:
                   'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+                code: 'ROOT_ON_CHAIN',
               }),
             ),
           );
