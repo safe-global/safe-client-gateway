@@ -552,9 +552,6 @@ export default () => ({
     // for the flag or `SafeShieldCoreGatingGuard` — see PLA-1964 for status.
     safeShieldCoreDisabled:
       process.env.FF_SAFE_SHIELD_CORE_DISABLED?.toLowerCase() === 'true',
-    // Workspace team: remove once Workspace notes are enabled in every
-    // environment and the Pro plan gates them alone.
-    workspaceNotes: process.env.FF_WORKSPACE_NOTES?.toLowerCase() === 'true',
     // Safe Labs: remove after the KMS-backed payer rollout is complete.
     safenet: process.env.FF_SAFENET?.toLowerCase() === 'true',
     // Hides every SafePolicyGuard policy from the active and pending policy

@@ -273,7 +273,6 @@ export default (): ReturnType<typeof configuration> => ({
     spaceAuditLog: true,
     mfaStepUp: true,
     safeShieldCoreDisabled: false,
-    workspaceNotes: true,
     safenet: false,
     guardPolicies: true,
   },
