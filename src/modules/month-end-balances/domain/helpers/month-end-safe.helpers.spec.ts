@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
 import {
   fetchedMonthEndSafeBuilder,
   monthEndSafeIdentityBuilder,
@@ -32,13 +33,15 @@ describe('month-end Safe helpers', () => {
   });
 
   it('is incomplete with a Safe not fetched, its total the fetched Safes', () => {
+    // Without decimals: the sum drops trailing zeros, as in 12.30 -> 12.3.
+    const total = faker.finance.amount({ dec: 0 });
     const safes = [
-      fetchedMonthEndSafeBuilder().with('total', '7').build(),
+      fetchedMonthEndSafeBuilder().with('total', total).build(),
       unavailableMonthEndSafeBuilder().build(),
       pending,
     ];
 
-    expect(summarizeSafes(safes)).toEqual({ isComplete: false, total: '7' });
+    expect(summarizeSafes(safes)).toEqual({ isComplete: false, total });
   });
 
   it('is complete at 0 without Safes', () => {
