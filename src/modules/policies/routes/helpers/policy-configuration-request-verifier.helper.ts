@@ -10,8 +10,6 @@ import {
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
-import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import { getSafeTxHash, isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -27,6 +25,11 @@ import {
 } from '#/modules/policies/domain/utils/policy.utils';
 import { queuedCalls } from '#/modules/policies/domain/utils/queued-calls.utils';
 import { PolicyConfigurationRequestErrorMessage as ErrorMessage } from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
+import {
+  assertQueuedOrExecuted,
+  assertSafeTxHash,
+  rejectConfigurationRequest,
+} from '#/modules/policies/routes/helpers/policy-configuration-request.helper';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
@@ -113,7 +116,7 @@ export class PolicyConfigurationRequestVerifier {
         (error instanceof HttpException &&
           error.getStatus() === HttpStatus.NOT_FOUND);
       if (isNotFound) {
-        throw reject(ErrorMessage.UnknownTransaction);
+        throw rejectConfigurationRequest(ErrorMessage.UnknownTransaction);
       }
       throw error;
     }
@@ -137,7 +140,7 @@ export class PolicyConfigurationRequestVerifier {
       multiSendDecoder: this.multiSendDecoder,
     }).filter(({ data }) => data.toLowerCase() === expected);
     if (requests.length === 0) {
-      throw reject(ErrorMessage.NotRequestConfiguration);
+      throw rejectConfigurationRequest(ErrorMessage.NotRequestConfiguration);
     }
 
     const guards = getSafePolicyGuardDeployments(args.chainId);
@@ -149,7 +152,7 @@ export class PolicyConfigurationRequestVerifier {
         ),
     );
     if (!request) {
-      throw reject(ErrorMessage.NotSafeGuard);
+      throw rejectConfigurationRequest(ErrorMessage.NotSafeGuard);
     }
     return request.to;
   }
@@ -183,7 +186,7 @@ export class PolicyConfigurationRequestVerifier {
     ) {
       return;
     }
-    throw reject(ErrorMessage.NotSigned);
+    throw rejectConfigurationRequest(ErrorMessage.NotSigned);
   }
 
   /**
@@ -273,7 +276,7 @@ export class PolicyConfigurationRequestVerifier {
         return;
       }
     }
-    throw reject(ErrorMessage.RootNotOpen);
+    throw rejectConfigurationRequest(ErrorMessage.RootNotOpen);
   }
 
   private async isRootOpen(args: {
@@ -293,38 +296,4 @@ export class PolicyConfigurationRequestVerifier {
         isRootApplicable(onChain, now),
     );
   }
-}
-
-/** The Transaction Service serves any Safe's transaction by hash. */
-function assertQueuedOrExecuted(args: {
-  safe: Safe;
-  transaction: MultisigTransaction;
-}): void {
-  if (!isAddressEqual(args.transaction.safe, args.safe.address)) {
-    throw reject(ErrorMessage.UnknownTransaction);
-  }
-  if (!(args.transaction.isExecuted || isQueuedTransaction(args))) {
-    throw reject(ErrorMessage.Superseded);
-  }
-}
-
-/** Recomputed rather than trusting the hash the Transaction Service keys it by. */
-function assertSafeTxHash(args: {
-  chainId: string;
-  safe: Safe;
-  transaction: MultisigTransaction;
-}): void {
-  let safeTxHash: Hash;
-  try {
-    safeTxHash = getSafeTxHash(args);
-  } catch {
-    throw reject(ErrorMessage.HashMismatch);
-  }
-  if (safeTxHash !== args.transaction.safeTxHash) {
-    throw reject(ErrorMessage.HashMismatch);
-  }
-}
-
-function reject(message: ErrorMessage): HttpExceptionNoLog {
-  return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
 }
