@@ -197,6 +197,7 @@ describe('SpaceTransactionNotesService', () => {
     } as MockedObject<TransactionsService>;
     safeRepository = {
       getSafe: vi.fn(),
+      hasMultisigTransaction: vi.fn().mockResolvedValue(false),
     } as MockedObject<ISafeRepository>;
     loggingService = {
       debug: vi.fn(),
@@ -448,6 +449,66 @@ describe('SpaceTransactionNotesService', () => {
       );
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
       expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 409 a note on a transaction that already exists, before proposing', async () => {
+      const dto = proposal();
+      safeRepository.hasMultisigTransaction.mockResolvedValue(true);
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'A Workspace note can only be written when its transaction is proposed',
+          HttpStatus.CONFLICT,
+        ),
+      );
+      expect(safeRepository.hasMultisigTransaction).toHaveBeenCalledWith({
+        safeTxHash: dto.safeTxHash,
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 409 a note on a nested proposal whose child transaction already exists, before proposing', async () => {
+      const { dto, childHash } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
+      safeRepository.hasMultisigTransaction.mockImplementation(
+        ({ safeTxHash }) => Promise.resolve(safeTxHash === childHash),
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'A Workspace note can only be written when its transaction is proposed',
+          HttpStatus.CONFLICT,
+        ),
+      );
+      expect(safeRepository.hasMultisigTransaction).toHaveBeenCalledWith({
+        safeTxHash: childHash,
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('does not look the transaction up without a note', async () => {
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        transactionDetails(safeAddress),
+      );
+
+      await target.propose({
+        spaceId,
+        chainId,
+        safeAddress,
+        dto: proposal(null),
+        authPayload,
+      });
+
+      expect(safeRepository.hasMultisigTransaction).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
     });
 
     it('rejects with 403 a nested proposal whose parent Safe does not own the child, before proposing', async () => {

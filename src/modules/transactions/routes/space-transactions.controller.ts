@@ -230,7 +230,8 @@ export class SpaceTransactionsController {
   })
   @ApiNotFoundResponse({ description: 'Space not found' })
   @ApiConflictResponse({
-    description: 'The transaction already has a Workspace note',
+    description:
+      'The transaction already has a Workspace note, or already exists: a note is written only with the proposal that creates its transaction',
   })
   @ApiUnprocessableEntityResponse({
     description:

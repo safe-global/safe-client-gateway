@@ -124,6 +124,7 @@ export class SpaceTransactionNotesService {
     if (workspaceNote) {
       await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
+      await this.assertTargetNotProposed(target);
       await this.assertNestedTargetProposed({
         parentSafeAddress: args.safeAddress,
         target,
@@ -474,6 +475,26 @@ export class SpaceTransactionNotesService {
       throw new HttpExceptionNoLog(
         'Nested transaction does not match the hash it approves',
         HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+  }
+
+  /**
+   * A note is written only with the proposal that creates its transaction:
+   * otherwise a nested proposal from any parent could note a transaction its
+   * author never proposed nor can sign. Read uncached, as a cached miss can
+   * outlive the transaction's creation.
+   */
+  private async assertTargetNotProposed(
+    target: SpaceTransactionNoteTarget,
+  ): Promise<void> {
+    const isProposed = await this.safeRepository.hasMultisigTransaction({
+      safeTxHash: target.safeTxHash,
+    });
+    if (isProposed) {
+      throw new HttpExceptionNoLog(
+        'A Workspace note can only be written when its transaction is proposed',
+        HttpStatus.CONFLICT,
       );
     }
   }

@@ -1661,6 +1661,54 @@ describe('SafeRepository', () => {
     });
   });
 
+  describe('hasMultisigTransaction', () => {
+    const safeTxHash = faker.string.hexadecimal({ length: 64 });
+
+    it('should return true when the queue service holds the transaction, read uncached', async () => {
+      const transaction = safeQueueMultisigTransactionBuilder().build();
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockResolvedValue(
+        rawify(transaction),
+      );
+
+      await expect(
+        repository.hasMultisigTransaction({
+          safeTxHash: transaction.safeTxHash,
+        }),
+      ).resolves.toBe(true);
+
+      expect(
+        mockSafeQueueService.getMultisigTransactionWithNoCache,
+      ).toHaveBeenCalledExactlyOnceWith({ safeTxHash: transaction.safeTxHash });
+      expect(
+        mockSafeQueueService.getMultisigTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should return false when the queue service does not find it', async () => {
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+        new DataSourceError('Not found', HttpStatus.NOT_FOUND),
+      );
+
+      await expect(
+        repository.hasMultisigTransaction({ safeTxHash }),
+      ).resolves.toBe(false);
+    });
+
+    it('should rethrow any other error', async () => {
+      const error = new DataSourceError(
+        'Service unavailable',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+        error,
+      );
+
+      await expect(
+        repository.hasMultisigTransaction({ safeTxHash }),
+      ).rejects.toBe(error);
+    });
+  });
+
   describe('addConfirmation', () => {
     const chainId = faker.string.numeric();
     const safeAddress = getAddress(faker.finance.ethereumAddress());
