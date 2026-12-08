@@ -374,8 +374,6 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
         mfaStepUp: true,
         // Without it the gated plan change below would 404.
         billingService: true,
-        // The Workspace notes routes below answer 403 with it off.
-        workspaceNotes: true,
       },
       billing: {
         ...defaultConfiguration.billing,
