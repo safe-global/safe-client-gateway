@@ -183,8 +183,8 @@ export class SpaceTransactionNotesService {
   }
 
   /**
-   * Deletes the note on this transaction. Only its author may, and only
-   * within the delete window.
+   * Deletes the note on this transaction. Only its author may, within the
+   * delete window, and not once the transaction is executed.
    */
   public async deleteNote(args: {
     spaceId: Space['id'];
@@ -226,6 +226,16 @@ export class SpaceTransactionNotesService {
     if (Date.now() > note.createdAt.getTime() + this.deleteWindowMs) {
       throw new HttpExceptionNoLog(
         'This Workspace note can no longer be deleted',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const transaction = await this.safeRepository.getMultiSigTransaction({
+      chainId: note.chainId,
+      safeTransactionHash: note.safeTxHash,
+    });
+    if (transaction.isExecuted) {
+      throw new HttpExceptionNoLog(
+        'A Workspace note on an executed transaction cannot be deleted',
         HttpStatus.FORBIDDEN,
       );
     }
