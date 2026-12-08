@@ -122,7 +122,7 @@ export class SpaceTransactionNotesService {
       address: target.safeAddress,
     });
     if (workspaceNote) {
-      await this.assertNotesOnChain(args.chainId);
+      await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
         target,
@@ -164,7 +164,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<WorkspaceNotesDto> {
     const userId = await this.assertActiveMember(args);
-    await this.assertNotesOnChain(args.chainId);
+    await this.assertNotesEnabledForChain(args.chainId);
     const withText = await this.isNotesGranted(args.spaceId);
     const found = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
@@ -193,7 +193,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<void> {
     const userId = await this.assertActiveMember(args);
-    await this.assertNotesOnChain(args.chainId);
+    await this.assertNotesEnabledForChain(args.chainId);
     const [note] = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
       chainId: args.chainId,
@@ -302,7 +302,7 @@ export class SpaceTransactionNotesService {
     try {
       const offered = await Promise.all(
         Array.from(safeTxHashesByChain, async ([chainId, safeTxHashes]) =>
-          (await this.isNotesOnChain(chainId))
+          (await this.isNotesEnabledForChain(chainId))
             ? [{ chainId, safeTxHashes }]
             : [],
         ),
@@ -356,15 +356,15 @@ export class SpaceTransactionNotesService {
     return userId;
   }
 
-  private async isNotesOnChain(chainId: string): Promise<boolean> {
+  private async isNotesEnabledForChain(chainId: string): Promise<boolean> {
     return await this.featureFlagService.isFeatureEnabled(
       chainId,
       WORKSPACE_NOTES_FLAG,
     );
   }
 
-  private async assertNotesOnChain(chainId: string): Promise<void> {
-    if (!(await this.isNotesOnChain(chainId))) {
+  private async assertNotesEnabledForChain(chainId: string): Promise<void> {
+    if (!(await this.isNotesEnabledForChain(chainId))) {
       throw new HttpExceptionNoLog(
         'Workspace notes are not available on this chain',
         HttpStatus.FORBIDDEN,
