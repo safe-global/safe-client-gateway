@@ -61,8 +61,8 @@ describe('PolicyConfigurationRequestsService', () => {
     warn: vi.fn(),
   };
   const verifier: MockedObject<
-    Pick<PolicyConfigurationRequestVerifier, 'verify' | 'assertDiscardable'>
-  > = { verify: vi.fn(), assertDiscardable: vi.fn() };
+    Pick<PolicyConfigurationRequestVerifier, 'verify'>
+  > = { verify: vi.fn() };
   const maxPerSpaceSafe = faker.number.int({ min: 2, max: 5 });
   const configurationService = new FakeConfigurationService();
   configurationService.set(
@@ -438,7 +438,6 @@ describe('PolicyConfigurationRequestsService', () => {
     beforeEach(() => {
       configurationRequestsRepository.findRootsBySafe.mockResolvedValue([root]);
       configurationRequestsRepository.delete.mockResolvedValue();
-      verifier.assertDiscardable.mockResolvedValue();
     });
 
     it('should delete a stored root, matching it lower-cased', async () => {
@@ -447,23 +446,11 @@ describe('PolicyConfigurationRequestsService', () => {
       await expect(
         target.delete({ ...request, root: upperCased }),
       ).resolves.toBeUndefined();
-      expect(verifier.assertDiscardable).toHaveBeenCalledWith({ safe, root });
       expect(configurationRequestsRepository.delete).toHaveBeenCalledWith({
         spaceId,
         safe,
         root,
       });
-    });
-
-    it('should keep a root that cannot be discarded', async () => {
-      const error = new HttpExceptionNoLog(
-        faker.lorem.sentence(),
-        HttpStatus.CONFLICT,
-      );
-      verifier.assertDiscardable.mockRejectedValue(error);
-
-      await expect(target.delete({ ...request, root })).rejects.toBe(error);
-      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
     });
 
     it('should reject a root that is not stored', async () => {
@@ -475,7 +462,6 @@ describe('PolicyConfigurationRequestsService', () => {
           HttpStatus.NOT_FOUND,
         ),
       );
-      expect(verifier.assertDiscardable).not.toHaveBeenCalled();
       expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
     });
 
