@@ -362,7 +362,6 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         safeAddress,
         proposeTransactionDto,
-        isStrict: true,
       });
     });
 
@@ -409,7 +408,7 @@ describe('SpaceTransactionNotesService', () => {
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
     });
 
-    it('neither checks the sender nor verifies strictly without a note', async () => {
+    it('does not check the sender without a note', async () => {
       const dto = {
         ...proposeTransactionDtoBuilder().build(),
         workspaceNote: null,
@@ -421,9 +420,7 @@ describe('SpaceTransactionNotesService', () => {
       await target.propose({ spaceId, chainId, safeAddress, dto, authPayload });
 
       expect(walletsRepository.findByUser).not.toHaveBeenCalled();
-      expect(transactionsService.submitProposal).toHaveBeenCalledWith(
-        expect.objectContaining({ isStrict: false }),
-      );
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
     });
 
     it('saves the note on the child transaction only for a nested proposal', async () => {

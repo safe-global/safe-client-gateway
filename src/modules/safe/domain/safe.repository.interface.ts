@@ -230,12 +230,10 @@ export interface ISafeRepository {
     safeAddress: Address;
   }): Promise<MultisigTransaction | null>;
 
-  /** `isStrict` verifies the proposal whatever the verification flags. */
   proposeTransaction(args: {
     chainId: string;
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
-    isStrict?: boolean;
   }): Promise<unknown>;
 
   /**

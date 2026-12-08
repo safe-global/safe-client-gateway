@@ -139,7 +139,6 @@ export class SpaceTransactionNotesService {
       chainId: args.chainId,
       safeAddress: args.safeAddress,
       proposeTransactionDto,
-      isStrict: workspaceNote !== null,
     });
 
     const savedNote = workspaceNote

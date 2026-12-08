@@ -994,7 +994,6 @@ export class SafeRepository implements ISafeRepository {
     chainId: string;
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
-    isStrict?: boolean;
   }): Promise<unknown> {
     const safeTxHash = args.proposeTransactionDto.safeTxHash;
     const [safe, queueProposal] = await Promise.all([
@@ -1015,7 +1014,6 @@ export class SafeRepository implements ISafeRepository {
       transaction: queueProposal
         ? mapSafeQueueToMultisigTransaction(queueProposal, safe)
         : null,
-      isStrict: args.isStrict,
     });
 
     const proposal = await this.safeQueueService.proposeTransaction({

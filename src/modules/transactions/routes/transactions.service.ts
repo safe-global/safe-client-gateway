@@ -860,7 +860,6 @@ export class TransactionsService {
     chainId: string;
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
-    isStrict?: boolean;
   }): Promise<void> {
     this.logProposeTx(args);
     await this.safeRepository.proposeTransaction(args);

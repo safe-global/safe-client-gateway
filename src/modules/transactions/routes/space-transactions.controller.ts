@@ -204,7 +204,7 @@ export class SpaceTransactionsController {
   @ApiOperation({
     summary: 'Propose a transaction with a Workspace note',
     description:
-      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, and saves `workspaceNote` on it: a note only the members of the Space can read. For a nested proposal the note goes on the child transaction only, the one the parent approves with `approveHash`. With a note, `sender` must be a wallet of the caller, and the hash and signature are verified whatever the verification flags. Every check runs before the proposal. Once the transaction is proposed, a note that cannot be saved is returned as a null `workspaceNote`, not as an error.',
+      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, and saves `workspaceNote` on it: a note only the members of the Space can read. For a nested proposal the note goes on the child transaction only, the one the parent approves with `approveHash`. With a note, `sender` must be a wallet of the caller. Every check runs before the proposal. Once the transaction is proposed, a note that cannot be saved is returned as a null `workspaceNote`, not as an error.',
   })
   @ApiParam({ name: 'spaceId', type: 'string', description: 'Space UUID' })
   @ApiParam({ name: 'chainId', type: 'string' })
@@ -235,7 +235,7 @@ export class SpaceTransactionsController {
   })
   @ApiUnprocessableEntityResponse({
     description:
-      'Invalid proposal, note or address, a safeTxHash or signature that does not verify, an unsigned proposal whose sender is not an owner or delegate, or a nested proposal not approved with `approveHash`',
+      'Invalid proposal, note or address, or a nested proposal not approved with `approveHash`',
   })
   @ApiTooManyRequestsResponse({
     description:
