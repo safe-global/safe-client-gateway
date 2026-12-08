@@ -275,7 +275,7 @@ const UNGATED_ROUTES: Array<Route> = [
       `/v1/spaces/${id}/chains/11155111/safes/${getAddress(faker.finance.ethereumAddress())}/policies/requests`,
     body: {},
   },
-  // Deleting one only removes the stored proposal; nothing changes on-chain.
+  // Deleting one only removes a stored proposal no root on-chain or queued transaction can still apply.
   {
     name: 'DELETE /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root',
     method: 'delete',
