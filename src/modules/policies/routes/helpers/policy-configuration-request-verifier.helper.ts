@@ -73,8 +73,8 @@ export class PolicyConfigurationRequestVerifier {
       this.getTransaction(args),
     ]);
 
-    this.assertQueuedOrExecuted({ safe, transaction });
-    this.assertSafeTxHash({ chainId: args.safe.chainId, safe, transaction });
+    assertQueuedOrExecuted({ safe, transaction });
+    assertSafeTxHash({ chainId: args.safe.chainId, safe, transaction });
     const guard = this.assertRequestsRoot({
       chainId: args.safe.chainId,
       safe,
@@ -113,39 +113,9 @@ export class PolicyConfigurationRequestVerifier {
         (error instanceof HttpException &&
           error.getStatus() === HttpStatus.NOT_FOUND);
       if (isNotFound) {
-        throw this.reject(ErrorMessage.UnknownTransaction);
+        throw reject(ErrorMessage.UnknownTransaction);
       }
       throw error;
-    }
-  }
-
-  /** The Transaction Service serves any Safe's transaction by hash. */
-  private assertQueuedOrExecuted(args: {
-    safe: Safe;
-    transaction: MultisigTransaction;
-  }): void {
-    if (!isAddressEqual(args.transaction.safe, args.safe.address)) {
-      throw this.reject(ErrorMessage.UnknownTransaction);
-    }
-    if (!(args.transaction.isExecuted || isQueuedTransaction(args))) {
-      throw this.reject(ErrorMessage.Superseded);
-    }
-  }
-
-  /** Recomputed rather than trusting the hash the Transaction Service keys it by. */
-  private assertSafeTxHash(args: {
-    chainId: string;
-    safe: Safe;
-    transaction: MultisigTransaction;
-  }): void {
-    let safeTxHash: Hash;
-    try {
-      safeTxHash = getSafeTxHash(args);
-    } catch {
-      throw this.reject(ErrorMessage.HashMismatch);
-    }
-    if (safeTxHash !== args.transaction.safeTxHash) {
-      throw this.reject(ErrorMessage.HashMismatch);
     }
   }
 
@@ -167,7 +137,7 @@ export class PolicyConfigurationRequestVerifier {
       multiSendDecoder: this.multiSendDecoder,
     }).filter(({ data }) => data.toLowerCase() === expected);
     if (requests.length === 0) {
-      throw this.reject(ErrorMessage.NotRequestConfiguration);
+      throw reject(ErrorMessage.NotRequestConfiguration);
     }
 
     const guards = getSafePolicyGuardDeployments(args.chainId);
@@ -179,7 +149,7 @@ export class PolicyConfigurationRequestVerifier {
         ),
     );
     if (!request) {
-      throw this.reject(ErrorMessage.NotSafeGuard);
+      throw reject(ErrorMessage.NotSafeGuard);
     }
     return request.to;
   }
@@ -213,7 +183,7 @@ export class PolicyConfigurationRequestVerifier {
     ) {
       return;
     }
-    throw this.reject(ErrorMessage.NotSigned);
+    throw reject(ErrorMessage.NotSigned);
   }
 
   /**
@@ -303,7 +273,7 @@ export class PolicyConfigurationRequestVerifier {
         return;
       }
     }
-    throw this.reject(ErrorMessage.RootNotOpen);
+    throw reject(ErrorMessage.RootNotOpen);
   }
 
   private async isRootOpen(args: {
@@ -323,8 +293,38 @@ export class PolicyConfigurationRequestVerifier {
         isRootApplicable(onChain, now),
     );
   }
+}
 
-  private reject(message: ErrorMessage): HttpExceptionNoLog {
-    return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
+/** The Transaction Service serves any Safe's transaction by hash. */
+function assertQueuedOrExecuted(args: {
+  safe: Safe;
+  transaction: MultisigTransaction;
+}): void {
+  if (!isAddressEqual(args.transaction.safe, args.safe.address)) {
+    throw reject(ErrorMessage.UnknownTransaction);
   }
+  if (!(args.transaction.isExecuted || isQueuedTransaction(args))) {
+    throw reject(ErrorMessage.Superseded);
+  }
+}
+
+/** Recomputed rather than trusting the hash the Transaction Service keys it by. */
+function assertSafeTxHash(args: {
+  chainId: string;
+  safe: Safe;
+  transaction: MultisigTransaction;
+}): void {
+  let safeTxHash: Hash;
+  try {
+    safeTxHash = getSafeTxHash(args);
+  } catch {
+    throw reject(ErrorMessage.HashMismatch);
+  }
+  if (safeTxHash !== args.transaction.safeTxHash) {
+    throw reject(ErrorMessage.HashMismatch);
+  }
+}
+
+function reject(message: ErrorMessage): HttpExceptionNoLog {
+  return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
 }

@@ -319,6 +319,32 @@ describe('PolicyConfigurationRequestVerifier', () => {
       );
     });
 
+    it('should not count an eth_sign confirmation that does not recover to its owner', async () => {
+      const safe = aSafe();
+      const transaction = await aQueuedRequest(safe, {
+        signatureType: SignatureType.EthSign,
+      });
+      const [confirmation] = transaction.confirmations ?? [];
+      const forged = {
+        ...transaction,
+        confirmations: [
+          {
+            ...confirmation,
+            signature: await getSignature({
+              signer: privateKeyToAccount(generatePrivateKey()),
+              hash: transaction.safeTxHash,
+              signatureType: SignatureType.EthSign,
+            }),
+          },
+        ],
+      };
+      mockUpstream(safe, forged);
+
+      await expect(verify({ safe, transaction: forged })).rejects.toThrow(
+        notSigned,
+      );
+    });
+
     it('should not count a confirmation without a signature', async () => {
       const safe = aSafe();
       const transaction = await aQueuedRequest(safe);
@@ -656,40 +682,58 @@ describe('PolicyConfigurationRequestVerifier', () => {
       expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
     });
 
-    it('should read the indexer again uncached for a recent execution it has not seen yet', async () => {
-      const { safe, transaction } = await executed();
-      mockUpstream(safe, transaction);
-      let isCleared = false;
-      policyIndexerRepository.clearState.mockImplementation(() => {
-        isCleared = true;
-        return Promise.resolve();
-      });
-      policyIndexerRepository.getState.mockImplementation(() =>
-        Promise.resolve(stateWith(isCleared ? [anOpenRoot()] : [])),
-      );
+    it.each([
+      ['within', faker.number.int({ min: 0, max: indexerLagSeconds - 1 })],
+      ['exactly at', indexerLagSeconds],
+    ])(
+      'should read the indexer again uncached for an execution %s the indexer lag',
+      async (_, secondsAgo) => {
+        const { safe, transaction } = await executed(
+          aQueuedRequest,
+          secondsAgo,
+        );
+        mockUpstream(safe, transaction);
+        let isCleared = false;
+        policyIndexerRepository.clearState.mockImplementation(() => {
+          isCleared = true;
+          return Promise.resolve();
+        });
+        policyIndexerRepository.getState.mockImplementation(() =>
+          Promise.resolve(stateWith(isCleared ? [anOpenRoot()] : [])),
+        );
 
-      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-      expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
-        chainId: CHAIN_ID,
-        safeAddress: safe.address,
-      });
-      expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(2);
-    });
+        await expect(verify({ safe, transaction })).resolves.toBeUndefined();
+        expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
+          chainId: CHAIN_ID,
+          safeAddress: safe.address,
+        });
+        expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(2);
+      },
+    );
 
-    it('should not clear the cache for an execution older than the indexer lag', async () => {
-      const { safe, transaction } = await executed(
-        aQueuedRequest,
-        indexerLagSeconds + faker.number.int({ min: 1, max: 1_000 }),
-      );
-      mockUpstream(safe, transaction);
-      policyIndexerRepository.getState.mockResolvedValue(stateWith([]));
+    it.each([
+      ['one second past', indexerLagSeconds + 1],
+      [
+        'well past',
+        indexerLagSeconds + faker.number.int({ min: 2, max: 1_000 }),
+      ],
+    ])(
+      'should not clear the cache for an execution %s the indexer lag',
+      async (_, secondsAgo) => {
+        const { safe, transaction } = await executed(
+          aQueuedRequest,
+          secondsAgo,
+        );
+        mockUpstream(safe, transaction);
+        policyIndexerRepository.getState.mockResolvedValue(stateWith([]));
 
-      await expect(verify({ safe, transaction })).rejects.toThrow(
-        rejection('The configuration root is not open on-chain'),
-      );
-      expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
-      expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(1);
-    });
+        await expect(verify({ safe, transaction })).rejects.toThrow(
+          rejection('The configuration root is not open on-chain'),
+        );
+        expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+        expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it.each([
       ['applied', 'APPLIED' as const, 1],
