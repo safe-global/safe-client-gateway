@@ -33,6 +33,9 @@ export interface ISubscriptionsRepository {
     entityManager?: EntityManager,
   ): Promise<Map<Space['id'], SpaceSubscription>>;
 
+  /** The ids of the spaces with an active subscription, in ascending order. */
+  findSpaceIdsWithActiveSubscription(): Promise<Array<Space['id']>>;
+
   /**
    * The space's subscription standing, in one read. Prefer it over
    * `getActiveSubscriptionBySpaceId` when the entitlement package is not needed:

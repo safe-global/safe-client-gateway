@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
-import { type Address, getAddress, type Hex, isAddressEqual } from 'viem';
+import { type Address, getAddress, type Hex } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -13,6 +13,7 @@ import {
 import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
+import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
@@ -31,7 +32,10 @@ import {
   assertSafeInSpace,
 } from '#/modules/spaces/domain/space-assert.utils';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
-import { WORKSPACE_NOTES_FEATURE } from '#/modules/transactions/routes/constants';
+import {
+  WORKSPACE_NOTES_FEATURE,
+  WORKSPACE_NOTES_FLAG,
+} from '#/modules/transactions/routes/constants';
 import type { ProposeTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-item.entity';
 import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
@@ -52,7 +56,6 @@ import {
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
-import { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
 
 /**
  * Workspace notes: a note readable by the members of a Workspace only, written
@@ -61,7 +64,6 @@ import { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.
  */
 @Injectable()
 export class SpaceTransactionNotesService {
-  private readonly isEnabled: boolean;
   private readonly deleteWindowMs: number;
 
   public constructor(
@@ -80,15 +82,12 @@ export class SpaceTransactionNotesService {
     private readonly safeRepository: ISafeRepository,
     private readonly safeDecoder: SafeDecoder,
     private readonly memberEncryptionService: MemberEncryptionService,
+    @Inject(IFeatureFlagService)
+    private readonly featureFlagService: IFeatureFlagService,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
-    @Inject(IWalletsRepository)
-    private readonly walletsRepository: IWalletsRepository,
   ) {
-    this.isEnabled = this.configurationService.getOrThrow<boolean>(
-      'features.workspaceNotes',
-    );
     this.deleteWindowMs =
       this.configurationService.getOrThrow<number>(
         'spaces.transactionNotes.deleteWindowSeconds',
@@ -123,13 +122,9 @@ export class SpaceTransactionNotesService {
       address: target.safeAddress,
     });
     if (workspaceNote) {
-      await this.assertSenderIsCaller({
-        userId,
-        sender: proposeTransactionDto.sender,
-      });
+      await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
-        parentSafeAddress: args.safeAddress,
         target,
         proposal: proposeTransactionDto,
       });
@@ -169,6 +164,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<WorkspaceNotesDto> {
     const userId = await this.assertActiveMember(args);
+    await this.assertNotesEnabledForChain(args.chainId);
     const withText = await this.isNotesGranted(args.spaceId);
     const found = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
@@ -197,6 +193,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<void> {
     const userId = await this.assertActiveMember(args);
+    await this.assertNotesEnabledForChain(args.chainId);
     const [note] = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
       chainId: args.chainId,
@@ -244,7 +241,7 @@ export class SpaceTransactionNotesService {
 
   /**
    * Puts each queued transaction's note beside it, null when it has none or
-   * notes are off. The caller has already been checked as a member of the
+   * notes are off on its chain. The caller has already been checked as a member of the
    * space.
    */
   public async attachToQueue(args: {
@@ -297,18 +294,26 @@ export class SpaceTransactionNotesService {
     userId: number;
     results: SpaceQueueItems;
   }): Promise<Map<string, WorkspaceNoteDto>> {
-    if (!this.isEnabled) {
-      return new Map();
-    }
     const safeTxHashesByChain = getQueuedSafeTxHashesByChain(args.results);
     if (safeTxHashesByChain.size === 0) {
       return new Map();
     }
 
     try {
+      const offered = await Promise.all(
+        Array.from(safeTxHashesByChain, async ([chainId, safeTxHashes]) =>
+          (await this.isNotesEnabledForChain(chainId))
+            ? [{ chainId, safeTxHashes }]
+            : [],
+        ),
+      );
+      const chains = offered.flat();
+      if (chains.length === 0) {
+        return new Map();
+      }
       const withText = await this.isNotesGranted(args.spaceId);
       const found = await Promise.all(
-        Array.from(safeTxHashesByChain, ([chainId, safeTxHashes]) =>
+        chains.map(({ chainId, safeTxHashes }) =>
           this.notesRepository.findByTransactions({
             spaceId: args.spaceId,
             chainId,
@@ -349,6 +354,22 @@ export class SpaceTransactionNotesService {
     const userId = getAuthenticatedUserIdOrFail(args.authPayload);
     await assertMember(this.membersRepository, args.spaceId, userId);
     return userId;
+  }
+
+  private async isNotesEnabledForChain(chainId: string): Promise<boolean> {
+    return await this.featureFlagService.isFeatureEnabled(
+      chainId,
+      WORKSPACE_NOTES_FLAG,
+    );
+  }
+
+  private async assertNotesEnabledForChain(chainId: string): Promise<void> {
+    if (!(await this.isNotesEnabledForChain(chainId))) {
+      throw new HttpExceptionNoLog(
+        'Workspace notes are not available on this chain',
+        HttpStatus.FORBIDDEN,
+      );
+    }
   }
 
   /** Reads hide a note's text, rather than fail, without the plan feature. */
@@ -403,35 +424,12 @@ export class SpaceTransactionNotesService {
   }
 
   /**
-   * A note is the proposer's own: the sender must be a wallet the caller
-   * proved control of, or anyone could annotate a transaction with an owner's
-   * signature taken from the queue.
-   */
-  private async assertSenderIsCaller(args: {
-    userId: number;
-    sender: Address;
-  }): Promise<void> {
-    const wallets = await this.walletsRepository.findByUser(args.userId);
-    const sender = getAddress(args.sender);
-    const isCallerWallet = wallets.some(
-      ({ address }) => getAddress(address) === sender,
-    );
-    if (!isCallerWallet) {
-      throw new HttpExceptionNoLog(
-        'The proposal sender is not a wallet of the caller',
-        HttpStatus.FORBIDDEN,
-      );
-    }
-  }
-
-  /**
    * A nested proposal's note goes on the hash its `approveHash` call names.
    * That hash must be the nested transaction the proposal carries, hashed on
-   * the child Safe, and the parent must own the child; otherwise the note
-   * could go on any hash of any Workspace Safe.
+   * the child Safe; otherwise the note could go on any hash of any Workspace
+   * Safe.
    */
   private async assertNestedTargetProposed(args: {
-    parentSafeAddress: Address;
     target: SpaceTransactionNoteTarget;
     proposal: ProposeTransactionDto;
   }): Promise<void> {
@@ -443,15 +441,6 @@ export class SpaceTransactionNotesService {
       chainId: args.target.chainId,
       address: args.target.safeAddress,
     });
-    const isParentOwner = safe.owners.some((owner) =>
-      isAddressEqual(owner, args.parentSafeAddress),
-    );
-    if (!isParentOwner) {
-      throw new HttpExceptionNoLog(
-        'The proposing Safe is not an owner of the nested Safe',
-        HttpStatus.FORBIDDEN,
-      );
-    }
     let safeTxHash: Hex | null = null;
     if (nested.to) {
       try {

@@ -37,7 +37,7 @@ export class RateLimitGuard implements CanActivate {
     }
     const currentRequest = await this.cacheService.increment(
       CacheRouter.getRateLimitCacheKey(
-        `${getRoutePath(req)}_${req.method}_${req.ip}`,
+        `${getRoutePath(req)}_${req.method}_${this.getClientKey(req)}`,
       ),
       this.rateLimit.windowSeconds,
     );
@@ -49,6 +49,11 @@ export class RateLimitGuard implements CanActivate {
       );
     }
     return true;
+  }
+
+  /** Whom a budget belongs to: the client IP unless a subclass knows better. */
+  protected getClientKey(req: HttpRequest): string {
+    return req.ip;
   }
 
   private logInvalidIp(req: HttpRequest): void {

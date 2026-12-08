@@ -2,6 +2,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '#/modules/auth/auth.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
+import { FeatureFlagsModule } from '#/modules/chains/feature-flags/feature-flags.module';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { EntitlementsModule } from '#/modules/entitlements/entitlements.module';
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
@@ -29,10 +30,9 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
  *
  * Workspace notes live here too, next to the queue that carries them: their
  * storage comes from `SpaceTransactionNotesModule`, the plan check from
- * `EntitlementsModule`, the author names from `MemberEncryptionModule` and
- * the child Safe of a nested proposal from `SafeRepositoryModule`, and the
- * caller's wallets, which a note's proposal sender must be one of, from
- * `IWalletsRepository`.
+ * `EntitlementsModule`, the chain's `WORKSPACE_NOTES` flag from
+ * `FeatureFlagsModule`, the author names from `MemberEncryptionModule` and
+ * the child Safe of a nested proposal from `SafeRepositoryModule`.
  */
 @Module({
   imports: [
@@ -40,6 +40,7 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
     AuthModule,
     ChainsModule,
     EntitlementsModule,
+    FeatureFlagsModule,
     MemberEncryptionModule,
     SafeRepositoryModule,
     SpaceTransactionNotesModule,

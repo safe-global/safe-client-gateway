@@ -96,6 +96,27 @@ export default (): ReturnType<typeof configuration> => ({
       },
     },
   },
+  monthEndCapture: {
+    zerionRequestsPerSecond: faker.number.int({ min: 100, max: 1_000 }),
+    queue: {
+      removeOnComplete: { age: faker.number.int({ min: 1, max: 86_400 }) },
+      removeOnFail: { age: faker.number.int({ min: 1, max: 86_400 }) },
+      attempts: faker.number.int({ min: 1, max: 3 }),
+      backoff: {
+        type: 'exponential',
+        delay: faker.number.int({ min: 0, max: 2_000 }),
+      },
+    },
+  },
+  reports: {
+    rateLimit: {
+      max: faker.number.int({ min: 100, max: 1_000 }),
+      windowSeconds: faker.number.int({ min: 10, max: 60 }),
+    },
+    live: {
+      maxConcurrentRequests: faker.number.int({ min: 1, max: 5 }),
+    },
+  },
   portfolio: {
     cache: {
       ttlSeconds: faker.number.int({ min: 10, max: 300 }),
@@ -273,9 +294,10 @@ export default (): ReturnType<typeof configuration> => ({
     spaceAuditLog: true,
     mfaStepUp: true,
     safeShieldCoreDisabled: false,
-    workspaceNotes: true,
     safenet: false,
     guardPolicies: true,
+    monthEndCapture: false,
+    workspaceReports: false,
   },
   httpClient: {
     requestTimeout: faker.number.int(),

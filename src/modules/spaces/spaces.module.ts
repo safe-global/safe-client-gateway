@@ -38,6 +38,8 @@ import { MembersService } from '#/modules/spaces/routes/members/members.service'
 import { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
 import { SpaceSafesController } from '#/modules/spaces/routes/safes/space-safes.controller';
 import { SpaceSafesService } from '#/modules/spaces/routes/safes/space-safes.service';
+import { SpaceSettingsController } from '#/modules/spaces/routes/settings/space-settings.controller';
+import { SpaceSettingsService } from '#/modules/spaces/routes/settings/space-settings.service';
 import { SpaceSetupService } from '#/modules/spaces/routes/setup/space-setup.service';
 import { SpaceSetupApplyService } from '#/modules/spaces/routes/setup/space-setup-apply.service';
 import { SpacesController } from '#/modules/spaces/routes/spaces.controller';
@@ -81,6 +83,7 @@ import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
     SpacesController,
     SpaceAuditController,
     SpaceSafesController,
+    SpaceSettingsController,
     MembersController,
   ],
   providers: [
@@ -89,6 +92,7 @@ import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
     SpacesService,
     SpaceAuditService,
     SpaceSafesService,
+    SpaceSettingsService,
     MembersService,
     SpaceInviteEmailService,
     SpaceEncryptionService,

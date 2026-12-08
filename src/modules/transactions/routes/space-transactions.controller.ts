@@ -58,7 +58,6 @@ import { SpaceProposedTransaction } from '#/modules/transactions/routes/entities
 import { SpaceQueuedItemPage } from '#/modules/transactions/routes/entities/space-queued-item-page.entity';
 import { WorkspaceNotesDto } from '#/modules/transactions/routes/entities/workspace-note.dto.entity';
 import { WorkspaceNotesRateLimitGuard } from '#/modules/transactions/routes/guards/workspace-notes-rate-limit.guard';
-import { WorkspaceNotesRouteGuard } from '#/modules/transactions/routes/guards/workspace-notes-route.guard';
 import { SpaceTransactionNotesService } from '#/modules/transactions/routes/space-transaction-notes.service';
 import { SpaceTransactionsService } from '#/modules/transactions/routes/space-transactions.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
@@ -204,7 +203,7 @@ export class SpaceTransactionsController {
   @ApiOperation({
     summary: 'Propose a transaction with a Workspace note',
     description:
-      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, and saves `workspaceNote` on it: a note only the members of the Space can read. For a nested proposal the note goes on the child transaction only, the one the parent approves with `approveHash`. With a note, `sender` must be a wallet of the caller. Every check runs before the proposal. Once the transaction is proposed, a note that cannot be saved is returned as a null `workspaceNote`, not as an error.',
+      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, and saves `workspaceNote` on it: a note only the members of the Space can read. For a nested proposal the note goes on the child transaction only, the one the parent approves with `approveHash`. Every check runs before the proposal. Once the transaction is proposed, a note that cannot be saved is returned as a null `workspaceNote`, not as an error.',
   })
   @ApiParam({ name: 'spaceId', type: 'string', description: 'Space UUID' })
   @ApiParam({ name: 'chainId', type: 'string' })
@@ -227,7 +226,7 @@ export class SpaceTransactionsController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, the sender is not a wallet of the caller, the parent Safe of a nested proposal does not own the child, or Workspace notes are disabled',
+      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, or a note was sent and Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({ description: 'Space not found' })
   @ApiConflictResponse({
@@ -242,7 +241,7 @@ export class SpaceTransactionsController {
       'Rate limit reached. Every Workspace proposal counts, with or without a note, per client IP',
   })
   @HttpCode(HttpStatus.OK)
-  @UseGuards(WorkspaceNotesRouteGuard, WorkspaceNotesRateLimitGuard)
+  @UseGuards(WorkspaceNotesRateLimitGuard)
   @UseFilters(FeatureNotGrantedExceptionFilter)
   @Post(':chainId/:safeAddress/propose')
   public async proposeTransaction(
@@ -280,13 +279,13 @@ export class SpaceTransactionsController {
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
   @ApiUnauthorizedResponse({ description: 'Authentication required' })
   @ApiForbiddenResponse({
-    description: 'Not a member of this Space, or Workspace notes are disabled',
+    description:
+      'Not a member of this Space, or Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({ description: 'Space not found' })
   @ApiUnprocessableEntityResponse({
     description: `Invalid chain ID or safeTxHash, or more than ${MAX_SAFE_TX_HASHES_PER_NOTE_LOOKUP} safeTxHashes`,
   })
-  @UseGuards(WorkspaceNotesRouteGuard)
   @Get('notes')
   public async getNotes(
     @Param('spaceId', SpaceIdPipe) spaceId: Space['id'],
@@ -321,7 +320,7 @@ export class SpaceTransactionsController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not a member of this Space, the Safe is no longer in it, not the author of the note, the delete window has passed, or Workspace notes are disabled',
+      'Not a member of this Space, the Safe is no longer in it, not the author of the note, the delete window has passed, or Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({
     description: 'Space not found, or the transaction has no Workspace note',
@@ -334,7 +333,7 @@ export class SpaceTransactionsController {
       'Rate limit reached. Note deletions are counted per client IP, apart from proposals',
   })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(WorkspaceNotesRouteGuard, WorkspaceNotesRateLimitGuard)
+  @UseGuards(WorkspaceNotesRateLimitGuard)
   @UseFilters(FeatureNotGrantedExceptionFilter)
   @Delete('notes/:chainId/:safeTxHash')
   public async deleteNote(
