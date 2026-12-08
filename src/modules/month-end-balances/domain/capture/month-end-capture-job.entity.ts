@@ -6,8 +6,8 @@ export const MONTH_END_CAPTURE_SCHEDULER_ID = MONTH_END_CAPTURE_QUEUE;
 
 export const MONTH_END_CAPTURE_JOB_NAME = 'capture';
 
-/** 00:00 UTC on the 1st of each month. */
+/** STAGING TEST ONLY, never merge: every 30 minutes instead of 00:00 UTC on the 1st. */
 export const MONTH_END_CAPTURE_SCHEDULE = {
-  pattern: '0 0 1 * *',
+  pattern: '*/30 * * * *',
   tz: 'UTC',
 };

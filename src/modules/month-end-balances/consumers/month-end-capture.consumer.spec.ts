@@ -42,12 +42,12 @@ describe('MonthEndCaptureConsumer', () => {
     vi.useRealTimers();
   });
 
-  it('schedules a job at 00:00 UTC on the 1st of each month', async () => {
+  it('schedules a job every 30 minutes', async () => {
     await consumer.onModuleInit();
 
     expect(queue.upsertJobScheduler).toHaveBeenCalledExactlyOnceWith(
       'month-end-capture',
-      { pattern: '0 0 1 * *', tz: 'UTC' },
+      { pattern: '*/30 * * * *', tz: 'UTC' },
       { name: 'capture' },
     );
   });

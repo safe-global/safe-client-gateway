@@ -95,7 +95,7 @@ describe('Month end capture queue', () => {
     return job;
   }
 
-  it('schedules one job for 00:00 UTC on the next 1st, with the queue options', async () => {
+  it('schedules one job for the next half hour, with the queue options', async () => {
     setClock('2026-11-15T10:00:00.000Z');
 
     await consumer.onModuleInit();
@@ -103,7 +103,7 @@ describe('Month end capture queue', () => {
 
     const delayed = await queue.getDelayed();
     expect(delayed.map((job) => job.id)).toEqual([
-      `repeat:month-end-capture:${Date.parse('2026-12-01T00:00:00.000Z')}`,
+      `repeat:month-end-capture:${Date.parse('2026-11-15T10:30:00.000Z')}`,
     ]);
     expect(delayed[0]).toMatchObject({
       name: MONTH_END_CAPTURE_JOB_NAME,
@@ -115,7 +115,7 @@ describe('Month end capture queue', () => {
     await expect(queue.getJobSchedulers()).resolves.toEqual([
       expect.objectContaining({
         key: 'month-end-capture',
-        pattern: '0 0 1 * *',
+        pattern: '*/30 * * * *',
         tz: 'UTC',
       }),
     ]);

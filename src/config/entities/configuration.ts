@@ -187,17 +187,16 @@ export default () => ({
     queue: {
       removeOnComplete: { age: 24 * 60 * 60 },
       removeOnFail: { age: 24 * 60 * 60 },
-      // With the backoff, the attempts run at 00:00, 00:24, 01:12, 02:48 and
-      // 06:00 UTC on the 1st.
+      // STAGING TEST ONLY: 3 attempts 1 and 2 minutes apart, so the retries
+      // end before the next 30-minute run.
       attempts: Number.parseInt(
-        process.env.MONTH_END_CAPTURE_QUEUE_ATTEMPTS ?? `${5}`,
+        process.env.MONTH_END_CAPTURE_QUEUE_ATTEMPTS ?? `${3}`,
         10,
       ),
       backoff: {
         type: 'exponential',
         delay: Number.parseInt(
-          process.env.MONTH_END_CAPTURE_QUEUE_BACKOFF_DELAY ??
-            `${24 * 60 * 1_000}`,
+          process.env.MONTH_END_CAPTURE_QUEUE_BACKOFF_DELAY ?? `${60 * 1_000}`,
           10,
         ),
       },
@@ -599,7 +598,9 @@ export default () => ({
     guardPolicies: process.env.FF_GUARD_POLICIES?.toLowerCase() === 'true',
     // Owner: Workspace Reports. Loads MonthEndCaptureModule. Remove the flag
     // after the first complete month end in production.
-    monthEndCapture: process.env.FF_MONTH_END_CAPTURE?.toLowerCase() === 'true',
+    // STAGING TEST ONLY: on unless set to false.
+    monthEndCapture:
+      process.env.FF_MONTH_END_CAPTURE?.toLowerCase() !== 'false',
     // Owner: Workspace Reports. Loads ReportsModule. Remove the flag after the
     // Reports page is released to all users.
     workspaceReports:
