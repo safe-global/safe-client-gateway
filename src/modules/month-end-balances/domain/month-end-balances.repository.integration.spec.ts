@@ -583,6 +583,54 @@ describe('MonthEndBalancesRepository', () => {
       ]);
     });
 
+    it('finds the open rows of the periods before a period', async () => {
+      const period = periodEnd();
+      const earlier = getPreviousPeriodEnd(period);
+      const [staleSpaceId, closedSpaceId, currentSpaceId] = await Promise.all([
+        insertSpace(),
+        insertSpace(),
+        insertSpace(),
+      ]);
+      await createRow({ spaceId: staleSpaceId, periodEnd: earlier });
+      await createRow({ spaceId: closedSpaceId, periodEnd: earlier });
+      await createRow({ spaceId: currentSpaceId, periodEnd: period });
+      const closed = await findRow(closedSpaceId, earlier);
+      await repository.advanceInProgress({ id: closed.id, advance: complete });
+      const [stale, current] = await Promise.all([
+        findRow(staleSpaceId, earlier),
+        findRow(currentSpaceId, period),
+      ]);
+
+      const ids = await repository.findInProgressIdsBefore(period);
+
+      expect(ids).toContain(stale.id);
+      expect(ids).not.toContain(closed.id);
+      expect(ids).not.toContain(current.id);
+    });
+
+    it('finds the Workspaces with a row for a period, open or closed', async () => {
+      const period = periodEnd();
+      const [openSpaceId, closedSpaceId, otherPeriodSpaceId] =
+        await Promise.all([insertSpace(), insertSpace(), insertSpace()]);
+      await insertSpace();
+      await createRow({ spaceId: openSpaceId, periodEnd: period });
+      await createRow({ spaceId: closedSpaceId, periodEnd: period });
+      await createRow({
+        spaceId: otherPeriodSpaceId,
+        periodEnd: getPreviousPeriodEnd(period),
+      });
+      await repository.advanceInProgress({
+        id: (await findRow(closedSpaceId, period)).id,
+        advance: complete,
+      });
+
+      const spaceIds = await repository.findSpaceIdsByPeriod(period);
+
+      expect(spaceIds.sort((a, b) => a - b)).toEqual(
+        [openSpaceId, closedSpaceId].sort((a, b) => a - b),
+      );
+    });
+
     it('lists the newest totals of a Workspace first, up to the limit', async () => {
       const spaceId = await insertSpace();
       const newest = periodEnd();
