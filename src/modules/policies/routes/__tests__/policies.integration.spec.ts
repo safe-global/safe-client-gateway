@@ -1764,7 +1764,8 @@ describe('Space Policies Controller', () => {
     });
 
     it('should report a queued invalidateRoot as a cancellation', async () => {
-      const readyAt = nowInSeconds() + 60;
+      const readyAt =
+        nowInSeconds() + faker.number.int({ min: 1, max: expiry });
       const configurations = [policyConfigurationBuilder().build()];
       const cancel = queued({
         to: guard,
