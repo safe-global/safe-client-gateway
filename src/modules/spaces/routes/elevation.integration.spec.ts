@@ -22,6 +22,8 @@ import {
 } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
+import { safeTxHashBuilder } from '#/modules/space-transaction-notes/domain/entities/__tests__/space-transaction-note.builder';
+import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import { ELEVATION_REQUIRED_ERROR } from '#/routes/common/auth/elevation.guard';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
@@ -112,31 +114,6 @@ const GATED_ROUTES: Array<Route> = [
     method: 'delete',
     path: (id) =>
       `/v1/spaces/${id}/address-book/${getAddress(faker.finance.ethereumAddress())}`,
-  },
-  // Tags are shared by the whole Workspace, so any member's tag edit is gated
-  // even though members (not only admins) may make it.
-  {
-    name: 'POST /v1/spaces/:spaceId/address-book/tags',
-    method: 'post',
-    path: (id) => `/v1/spaces/${id}/address-book/tags`,
-    body: { name: faker.word.noun() },
-  },
-  {
-    name: 'PUT /v1/spaces/:spaceId/address-book/tags',
-    method: 'put',
-    path: (id) => `/v1/spaces/${id}/address-book/tags`,
-    body: { items: [] },
-  },
-  {
-    name: 'PATCH /v1/spaces/:spaceId/address-book/tags/:tagId',
-    method: 'patch',
-    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
-    body: { name: faker.word.noun() },
-  },
-  {
-    name: 'DELETE /v1/spaces/:spaceId/address-book/tags/:tagId',
-    method: 'delete',
-    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
   },
   {
     name: 'PUT /v1/spaces/:spaceId/address-book/requests/:requestId/approve',
@@ -315,6 +292,44 @@ const UNGATED_ROUTES: Array<Route> = [
     method: 'put',
     path: (id) => `/v1/spaces/${id}/address-book/requests/1/reject`,
   },
+  // Tags only label existing contacts and change no address, so no step-up.
+  {
+    name: 'POST /v1/spaces/:spaceId/address-book/tags',
+    method: 'post',
+    path: (id) => `/v1/spaces/${id}/address-book/tags`,
+    body: { name: faker.word.noun() },
+  },
+  {
+    name: 'PUT /v1/spaces/:spaceId/address-book/tags',
+    method: 'put',
+    path: (id) => `/v1/spaces/${id}/address-book/tags`,
+    body: { items: [] },
+  },
+  {
+    name: 'PATCH /v1/spaces/:spaceId/address-book/tags/:tagId',
+    method: 'patch',
+    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
+    body: { name: faker.word.noun() },
+  },
+  {
+    name: 'DELETE /v1/spaces/:spaceId/address-book/tags/:tagId',
+    method: 'delete',
+    path: (id) => `/v1/spaces/${id}/address-book/tags/1`,
+  },
+  // Workspace notes are member-level writes, like address book tags: no step-up.
+  {
+    name: 'POST /v1/spaces/:spaceId/transactions/:chainId/:safeAddress/propose',
+    method: 'post',
+    path: (id) =>
+      `/v1/spaces/${id}/transactions/${faker.string.numeric()}/${getAddress(faker.finance.ethereumAddress())}/propose`,
+    body: proposeTransactionDtoBuilder().build(),
+  },
+  {
+    name: 'DELETE /v1/spaces/:spaceId/transactions/notes/:chainId/:safeTxHash',
+    method: 'delete',
+    path: (id) =>
+      `/v1/spaces/${id}/transactions/notes/${faker.string.numeric()}/${safeTxHashBuilder()}`,
+  },
 ];
 
 describe('Workspace step-up elevation (ElevationGuard)', () => {
@@ -359,6 +374,8 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
         mfaStepUp: true,
         // Without it the gated plan change below would 404.
         billingService: true,
+        // The Workspace notes routes below answer 403 with it off.
+        workspaceNotes: true,
       },
       billing: {
         ...defaultConfiguration.billing,

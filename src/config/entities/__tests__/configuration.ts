@@ -104,6 +104,10 @@ export default (): ReturnType<typeof configuration> => ({
     filters: {
       dustThresholdUsd: faker.number.float({ min: 0.1, max: 10 }),
     },
+    rateLimit: {
+      max: faker.number.int({ min: 100, max: 200 }),
+      windowSeconds: faker.number.int({ min: 100, max: 200 }),
+    },
     summaries: {
       rateLimit: {
         max: faker.number.int({ min: 100, max: 200 }),
@@ -117,6 +121,12 @@ export default (): ReturnType<typeof configuration> => ({
         max: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
+    },
+  },
+  positions: {
+    rateLimit: {
+      max: faker.number.int({ min: 100, max: 200 }),
+      windowSeconds: faker.number.int({ min: 100, max: 200 }),
     },
   },
   blockchain: {
@@ -263,7 +273,7 @@ export default (): ReturnType<typeof configuration> => ({
     spaceAuditLog: true,
     mfaStepUp: true,
     safeShieldCoreDisabled: false,
-    safeQueueService: false,
+    workspaceNotes: true,
     safenet: false,
     guardPolicies: true,
   },
@@ -286,7 +296,6 @@ export default (): ReturnType<typeof configuration> => ({
     halfOpenFailureRateThreshold: faker.number.int({ min: 10, max: 100 }),
   },
   locking: {
-    baseUri: faker.internet.url({ appendSlash: false }),
     eligibility: {
       fingerprintEncryptionKey: faker.string.uuid(),
       nonEligibleCountryCodes: faker.helpers.multiple(
@@ -538,6 +547,9 @@ export default (): ReturnType<typeof configuration> => ({
     transactionQueue: {
       maxPages: faker.number.int({ min: 1, max: 5 }),
     },
+    transactionNotes: {
+      deleteWindowSeconds: faker.number.int({ min: 60, max: 3_600 }),
+    },
     maxSpaceCreationsPerUser: faker.number.int({ min: 100, max: 200 }),
     maxInvites: faker.number.int({ min: 5, max: 10 }),
     invite: {
@@ -553,6 +565,10 @@ export default (): ReturnType<typeof configuration> => ({
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
       addressBookRequestCreation: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+      transactionNotes: {
         max: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
@@ -592,6 +608,7 @@ export default (): ReturnType<typeof configuration> => ({
       59144: faker.internet.url({ appendSlash: false }),
       9745: faker.internet.url({ appendSlash: false }),
       57073: faker.internet.url({ appendSlash: false }),
+      4663: faker.internet.url({ appendSlash: false }),
     },
     explorerBaseUri: faker.internet.url({ appendSlash: true }),
     restrictApps: false,

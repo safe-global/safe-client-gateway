@@ -21,15 +21,20 @@ export class Auth0Repository implements IAuth0Repository {
 
   public getAuthorizationUrl(
     state: string,
+    codeChallenge: string,
     options?: AuthorizationUrlOptions,
   ): string {
-    return this.auth0Api.getAuthorizationUrl(state, options);
+    return this.auth0Api.getAuthorizationUrl(state, codeChallenge, options);
   }
 
   public async authenticateWithAuthorizationCode(
     code: string,
+    codeVerifier: string,
   ): Promise<Auth0Token> {
-    const response = await this.auth0Api.exchangeAuthorizationCode(code);
+    const response = await this.auth0Api.exchangeAuthorizationCode(
+      code,
+      codeVerifier,
+    );
     const { id_token } = Auth0TokenResponseSchema.parse(response);
     return this.auth0TokenVerifier.verifyAndDecode(id_token);
   }

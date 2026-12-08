@@ -103,7 +103,6 @@ describe('NetworkService wiring', () => {
         'ConfigApi',
         'DataDecoderApi',
         'FeeServiceApi',
-        'LockingApi',
         'PolicyIndexerApi',
         'SafeQueueService',
         'TransactionApiManager',

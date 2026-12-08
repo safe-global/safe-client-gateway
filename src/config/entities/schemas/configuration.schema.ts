@@ -151,6 +151,7 @@ export const RootConfigurationSchema = z
     FF_SAFENET: z.string().optional(),
     FF_GUARD_POLICIES: z.string().optional(),
     FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
+    FF_WORKSPACE_NOTES: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),
@@ -208,6 +209,18 @@ export const RootConfigurationSchema = z
     // negative budget would reject every caller, so fail at boot instead.
     TOKENS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
     TOKENS_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).optional(),
+    PORTFOLIO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    PORTFOLIO_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    POSITIONS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    POSITIONS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     PORTFOLIO_SUMMARIES_RATE_LIMIT_MAX: z.coerce
       .number()
       .int()
@@ -356,6 +369,21 @@ export const RootConfigurationSchema = z
     CSV_EXPORT_FILE_STORAGE_TYPE: z.enum(['local', 'aws']).optional(),
     SPACES_INVITE_TTL_MS: z.coerce.number().int().min(1).optional(),
     SPACES_TRANSACTION_QUEUE_MAX_PAGES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_TRANSACTION_NOTES_DELETE_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_TRANSACTION_NOTES_RATE_LIMIT_MAX: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS: z.coerce
       .number()
       .int()
       .min(1)

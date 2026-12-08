@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { z } from 'zod';
+import { MAX_SAFE_LOOKUP_CHAINS } from '#/modules/portfolio/schemas/chain-ids.schema';
 import type { GetPortfolioDtoSchema } from '#/modules/portfolio/v1/entities/schemas/get-portfolio.dto.schema';
 
 export class GetPortfolioDto implements z.infer<typeof GetPortfolioDtoSchema> {
@@ -11,12 +12,11 @@ export class GetPortfolioDto implements z.infer<typeof GetPortfolioDtoSchema> {
   })
   public readonly fiatCode!: string;
 
-  @ApiPropertyOptional({
-    description:
-      'Comma-separated list of chain IDs to filter by. If omitted, returns data for all chains.',
+  @ApiProperty({
+    description: `Comma-separated list of chain IDs. The address must be a Safe on at least one of the first ${MAX_SAFE_LOOKUP_CHAINS}.`,
     example: '1,137,42161',
   })
-  public readonly chainIds?: Array<string>;
+  public readonly chainIds!: Array<string>;
 
   @ApiPropertyOptional({
     description: 'If true, only returns trusted tokens',

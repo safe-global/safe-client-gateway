@@ -82,7 +82,7 @@ export class SafeQueueService implements ISafeQueueService {
   }): Promise<Raw<SafeQueueMultisigTransactionEntity>> {
     try {
       const dto = args.proposeTransactionDto;
-      const { originName, originUrl, note } = parseOrigin(dto.origin);
+      const { originName, originUrl } = parseOrigin(dto.origin);
       const nested = dto.nestedTransaction;
 
       const url = `${this.baseUri}/api/v1/multisig-transactions`;
@@ -103,7 +103,9 @@ export class SafeQueueService implements ISafeQueueService {
           refundReceiver: dto.refundReceiver,
           originName,
           originUrl,
-          notes: note ?? null,
+          // Public notes are read-only: the gateway never writes one, on this
+          // transaction or on the child.
+          notes: null,
           declared: dto.declared,
           signatures: dto.signature ? [dto.signature] : [],
           // Mapped field-by-field: the queue service forbids unknown keys on
@@ -121,7 +123,7 @@ export class SafeQueueService implements ISafeQueueService {
                 gasToken: nested.gasToken,
                 refundReceiver: nested.refundReceiver,
                 nonce: Number(nested.nonce),
-                notes: nested.notes,
+                notes: null,
               }
             : null,
         },

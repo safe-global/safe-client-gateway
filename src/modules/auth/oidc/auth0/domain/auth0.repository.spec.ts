@@ -19,9 +19,13 @@ const auth0TokenVerifierMock = {
 
 describe('Auth0Repository', () => {
   let target: Auth0Repository;
+  let codeVerifier: string;
+  let codeChallenge: string;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    codeVerifier = faker.string.alphanumeric(43);
+    codeChallenge = faker.string.alphanumeric(43);
 
     target = new Auth0Repository(auth0ApiMock, auth0TokenVerifierMock);
   });
@@ -32,11 +36,12 @@ describe('Auth0Repository', () => {
       const expectedUrl = faker.internet.url();
       auth0ApiMock.getAuthorizationUrl.mockReturnValue(expectedUrl);
 
-      const result = target.getAuthorizationUrl(state);
+      const result = target.getAuthorizationUrl(state, codeChallenge);
 
       expect(result).toBe(expectedUrl);
       expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(
         state,
+        codeChallenge,
         undefined,
       );
     });
@@ -46,14 +51,16 @@ describe('Auth0Repository', () => {
       const expectedUrl = faker.internet.url();
       auth0ApiMock.getAuthorizationUrl.mockReturnValue(expectedUrl);
 
-      const result = target.getAuthorizationUrl(state, {
+      const result = target.getAuthorizationUrl(state, codeChallenge, {
         connection: 'google-oauth2',
       });
 
       expect(result).toBe(expectedUrl);
-      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(state, {
-        connection: 'google-oauth2',
-      });
+      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(
+        state,
+        codeChallenge,
+        { connection: 'google-oauth2' },
+      );
     });
 
     it('should pass enroll through to the Auth0 API', () => {
@@ -61,16 +68,17 @@ describe('Auth0Repository', () => {
       const expectedUrl = faker.internet.url();
       auth0ApiMock.getAuthorizationUrl.mockReturnValue(expectedUrl);
 
-      const result = target.getAuthorizationUrl(state, {
+      const result = target.getAuthorizationUrl(state, codeChallenge, {
         connection: 'google-oauth2',
         enroll: true,
       });
 
       expect(result).toBe(expectedUrl);
-      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(state, {
-        connection: 'google-oauth2',
-        enroll: true,
-      });
+      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(
+        state,
+        codeChallenge,
+        { connection: 'google-oauth2', enroll: true },
+      );
     });
 
     it('should pass elevate through to the Auth0 API', () => {
@@ -78,12 +86,16 @@ describe('Auth0Repository', () => {
       const expectedUrl = faker.internet.url();
       auth0ApiMock.getAuthorizationUrl.mockReturnValue(expectedUrl);
 
-      const result = target.getAuthorizationUrl(state, { elevate: true });
-
-      expect(result).toBe(expectedUrl);
-      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(state, {
+      const result = target.getAuthorizationUrl(state, codeChallenge, {
         elevate: true,
       });
+
+      expect(result).toBe(expectedUrl);
+      expect(auth0ApiMock.getAuthorizationUrl).toHaveBeenCalledWith(
+        state,
+        codeChallenge,
+        { elevate: true },
+      );
     });
   });
 
@@ -111,10 +123,16 @@ describe('Auth0Repository', () => {
       );
       auth0TokenVerifierMock.verifyAndDecode.mockResolvedValue(decodedToken);
 
-      const result = await target.authenticateWithAuthorizationCode(code);
+      const result = await target.authenticateWithAuthorizationCode(
+        code,
+        codeVerifier,
+      );
 
       expect(result).toEqual(decodedToken);
-      expect(auth0ApiMock.exchangeAuthorizationCode).toHaveBeenCalledWith(code);
+      expect(auth0ApiMock.exchangeAuthorizationCode).toHaveBeenCalledWith(
+        code,
+        codeVerifier,
+      );
       expect(auth0TokenVerifierMock.verifyAndDecode).toHaveBeenCalledWith(
         token,
       );
@@ -141,7 +159,10 @@ describe('Auth0Repository', () => {
       );
       auth0TokenVerifierMock.verifyAndDecode.mockResolvedValue(decodedToken);
 
-      const result = await target.authenticateWithAuthorizationCode(code);
+      const result = await target.authenticateWithAuthorizationCode(
+        code,
+        codeVerifier,
+      );
 
       expect(result).toEqual(decodedToken);
       expect(auth0TokenVerifierMock.verifyAndDecode).toHaveBeenCalledWith(
@@ -156,7 +177,7 @@ describe('Auth0Repository', () => {
       auth0ApiMock.exchangeAuthorizationCode.mockRejectedValue(error);
 
       await expect(
-        target.authenticateWithAuthorizationCode(code),
+        target.authenticateWithAuthorizationCode(code, codeVerifier),
       ).rejects.toThrow(error);
       expect(auth0TokenVerifierMock.verifyAndDecode).not.toHaveBeenCalled();
     });
@@ -177,7 +198,7 @@ describe('Auth0Repository', () => {
       auth0TokenVerifierMock.verifyAndDecode.mockRejectedValue(error);
 
       await expect(
-        target.authenticateWithAuthorizationCode(code),
+        target.authenticateWithAuthorizationCode(code, codeVerifier),
       ).rejects.toThrow(error);
     });
 
@@ -195,7 +216,7 @@ describe('Auth0Repository', () => {
       );
 
       await expect(
-        target.authenticateWithAuthorizationCode(code),
+        target.authenticateWithAuthorizationCode(code, codeVerifier),
       ).rejects.toThrow();
       expect(auth0TokenVerifierMock.verifyAndDecode).not.toHaveBeenCalled();
     });
@@ -212,7 +233,7 @@ describe('Auth0Repository', () => {
       );
 
       await expect(
-        target.authenticateWithAuthorizationCode(code),
+        target.authenticateWithAuthorizationCode(code, codeVerifier),
       ).rejects.toThrow();
       expect(auth0TokenVerifierMock.verifyAndDecode).not.toHaveBeenCalled();
     });

@@ -22,6 +22,7 @@ import {
   Auth0AuthenticationMethodsSchema,
 } from '#/modules/auth/oidc/auth0/datasources/entities/auth0-authentication-method.entity';
 import type { Auth0TokenResponse } from '#/modules/auth/oidc/auth0/datasources/entities/auth0-token-response.entity';
+import { PKCE_CODE_CHALLENGE_METHOD } from '#/modules/auth/utils/pkce.utils';
 import type { Raw } from '#/validation/entities/raw.entity';
 
 const ManagementApiTokenResponseSchema = z.object({
@@ -85,6 +86,7 @@ export class Auth0Api implements IAuth0Api {
 
   public getAuthorizationUrl(
     state: string,
+    codeChallenge: string,
     options: AuthorizationUrlOptions = {},
   ): string {
     const url = new URL('/authorize', this.baseUri);
@@ -94,6 +96,8 @@ export class Auth0Api implements IAuth0Api {
     url.searchParams.set('scope', this.scope);
     url.searchParams.set('state', state);
     url.searchParams.set('audience', this.audience);
+    url.searchParams.set('code_challenge', codeChallenge);
+    url.searchParams.set('code_challenge_method', PKCE_CODE_CHALLENGE_METHOD);
 
     if (options.connection) {
       url.searchParams.set('connection', options.connection);
@@ -124,6 +128,7 @@ export class Auth0Api implements IAuth0Api {
 
   public async exchangeAuthorizationCode(
     code: string,
+    codeVerifier: string,
   ): Promise<Raw<Auth0TokenResponse>> {
     try {
       const response = await this.networkService.postForm({
@@ -133,6 +138,7 @@ export class Auth0Api implements IAuth0Api {
           client_id: this.clientId,
           client_secret: this.clientSecret,
           code,
+          code_verifier: codeVerifier,
           redirect_uri: this.redirectUri,
         },
       });
