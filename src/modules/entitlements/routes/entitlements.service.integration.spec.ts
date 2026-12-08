@@ -1594,6 +1594,93 @@ describe('EntitlementsService', () => {
         },
       });
     });
+
+    describe('workspace_notes on a paid plan', () => {
+      function assertNotes(spaceId: number): Promise<void> {
+        return enforcingService.assertFeatureGranted({
+          spaceId,
+          featureKey: 'workspace_notes',
+        });
+      }
+
+      it('admits an active subscription that carries no FEATURE_WORKSPACE_NOTES', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).resolves.toBeUndefined();
+      });
+
+      it('admits a trialing subscription', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'trialing')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).resolves.toBeUndefined();
+      });
+
+      it('rejects it when the subscription explicitly switches it off', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [
+              {
+                featureKey: 'workspace_notes',
+                enabled: false,
+                quota: null,
+                value: null,
+              },
+            ])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
+      });
+
+      it('rejects it once the subscription is canceled', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'canceled')
+            .with('entitlements', null)
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
+      });
+
+      it('does not grant the other binary features', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertCopilotScans(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
+      });
+    });
   });
 
   // What the relay path uses: one reserves and admits, the other gives back.
