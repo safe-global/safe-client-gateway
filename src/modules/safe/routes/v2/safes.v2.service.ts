@@ -17,7 +17,10 @@ import { getTxServiceTrusted } from '#/modules/balances/domain/trusted-token-lis
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
-import { sumPortfolioRows } from '#/modules/portfolio/domain/portfolio-totals';
+import {
+  sumFiatBalances,
+  sumPortfolioRows,
+} from '#/modules/portfolio/domain/portfolio-totals';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
@@ -39,7 +42,7 @@ type ResolvedEntry = {
 };
 
 /** Fiat value per chain ID of one Safe address, from whichever Zerion source served it. */
-type FiatByChainId = Record<string, number>;
+type FiatByChainId = Record<string, string>;
 
 /** One Zerion portfolio request: a Safe address in one environment, currency and token filter. */
 type SafeIdentity = {
@@ -137,7 +140,7 @@ export class SafesV2Service {
           chainId,
           safe.threshold,
           safe.owners.map((ownerAddress) => new AddressInfo(ownerAddress)),
-          getNumberString(fiatBalance),
+          fiatBalance,
           queue.count ?? 0,
           awaitingConfirmation,
         );
@@ -350,7 +353,7 @@ export class SafesV2Service {
     const fiatByChainId: FiatByChainId = {};
     for (const [chainId, name] of args.zerionChainNamesById) {
       if (name in distribution) {
-        fiatByChainId[chainId] = distribution[name];
+        fiatByChainId[chainId] = getNumberString(distribution[name]);
       }
     }
     return fiatByChainId;
@@ -410,7 +413,7 @@ export class SafesV2Service {
     trusted: boolean;
     isOnZerion: boolean;
     fiatByIdentity: Map<string, FiatByChainId>;
-  }): Promise<number> {
+  }): Promise<string> {
     const { chain, safeAddress, currency, trusted } = args;
 
     if (!args.isOnZerion) {
@@ -433,10 +436,7 @@ export class SafesV2Service {
     if (fiatByChainId) {
       // The chain is on Zerion, so a chain missing from the portfolio is a
       // real 0 (the wallet holds nothing there).
-      const value = fiatByChainId[chain.chainId] ?? 0;
-      if (Number.isFinite(value)) {
-        return value;
-      }
+      return fiatByChainId[chain.chainId] ?? '0';
     }
 
     return await this.serveDegradedBalance({
@@ -457,7 +457,7 @@ export class SafesV2Service {
     safeAddress: Address;
     currency: string;
     trusted: boolean;
-  }): Promise<number> {
+  }): Promise<string> {
     try {
       const value = await this.getFiatBalanceFromBalancesRepository(args);
       this.loggingService.warn({
@@ -490,7 +490,7 @@ export class SafesV2Service {
     safeAddress: Address;
     currency: string;
     trusted: boolean;
-  }): Promise<number> {
+  }): Promise<string> {
     const { chain, safeAddress, currency, trusted } = args;
 
     const balances = await this.balancesRepository.getBalances({
@@ -500,12 +500,7 @@ export class SafesV2Service {
       fiatCode: currency,
     });
 
-    return balances
-      .filter((b) => b.fiatBalance !== null)
-      .reduce((acc, b) => {
-        const value = Number(b.fiatBalance);
-        return Number.isFinite(value) ? acc + value : acc;
-      }, 0);
+    return sumFiatBalances(balances.map((b) => b.fiatBalance));
   }
 
   private computeAwaitingConfirmation(args: {

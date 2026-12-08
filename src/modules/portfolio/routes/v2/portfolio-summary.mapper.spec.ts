@@ -9,8 +9,12 @@ import { appPositionGroupBuilder } from '#/modules/portfolio/domain/entities/__t
 import { portfolioSnapshotBuilder } from '#/modules/portfolio/domain/entities/__tests__/portfolio-snapshot.builder';
 import { tokenBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-balance.builder';
 import { tokenInfoBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-info.builder';
+import { sumDecimalStrings } from '#/modules/portfolio/domain/portfolio-totals';
 import { PortfolioSummaryMapper } from '#/modules/portfolio/routes/v2/portfolio-summary.mapper';
 import { PositionType } from '#/modules/positions/domain/entities/position-type.entity';
+
+const exactSum = (...values: Array<number>): string =>
+  sumDecimalStrings(values.map((value) => getNumberString(value)));
 
 const fiat = (): number => faker.number.int({ min: 1, max: 1_000_000 }) / 100;
 
@@ -81,16 +85,16 @@ describe('PortfolioSummaryMapper', () => {
       expect(result).toEqual({
         chainId,
         address,
-        fiatTotal: getNumberString(walletHere + deposit + loan),
+        fiatTotal: exactSum(walletHere, deposit, loan),
         source: 'zerion',
         snapshot: {
-          fiatTotal: getNumberString(walletHere + walletThere + deposit + loan),
+          fiatTotal: exactSum(walletHere, walletThere, deposit, loan),
           fiatTotalByChain: {
-            [chainId]: getNumberString(walletHere + deposit + loan),
+            [chainId]: exactSum(walletHere, deposit, loan),
             [otherChainId]: getNumberString(walletThere),
           },
           fiatTotalByType: {
-            [PositionType.wallet]: getNumberString(walletHere + walletThere),
+            [PositionType.wallet]: exactSum(walletHere, walletThere),
             [PositionType.deposit]: getNumberString(deposit),
             [PositionType.loan]: getNumberString(loan),
           },
@@ -130,7 +134,7 @@ describe('PortfolioSummaryMapper', () => {
       expect(result).toEqual({
         chainId,
         address,
-        fiatTotal: getNumberString(first + second),
+        fiatTotal: exactSum(first, second),
         source: 'tx_service',
         snapshot: null,
       });
