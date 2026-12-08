@@ -39,7 +39,7 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
  * calling `requestConfiguration(root)` on the Safe's policy guard, directly or
  * inside a MultiSend batch. It is either queued, and confirmed by a current
  * owner or proposed by a proposer of one, or executed with the root still
- * open on-chain and confirmed by a current owner.
+ * pending on the policy guard and confirmed by a current owner.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
@@ -90,7 +90,7 @@ export class PolicyConfigurationRequestVerifier {
       transaction,
     });
     if (transaction.isExecuted) {
-      await this.assertRootOpen({
+      await this.assertRootPending({
         safe: args.safe,
         guard,
         root: args.root,
@@ -252,13 +252,13 @@ export class PolicyConfigurationRequestVerifier {
    * expired. The cached state may predate an execution the indexer has not
    * caught up with yet, so a recent execution is read again uncached.
    */
-  private async assertRootOpen(args: {
+  private async assertRootPending(args: {
     safe: SafeRef;
     guard: Address;
     root: Hex;
     executionDate: Date | null;
   }): Promise<void> {
-    if (await this.isRootOpen(args)) {
+    if (await this.isRootPending(args)) {
       return;
     }
     const executedAt = args.executionDate
@@ -272,14 +272,14 @@ export class PolicyConfigurationRequestVerifier {
         chainId: args.safe.chainId,
         safeAddress: args.safe.address,
       });
-      if (await this.isRootOpen(args)) {
+      if (await this.isRootPending(args)) {
         return;
       }
     }
-    throw rejectConfigurationRequest(ErrorMessage.RootNotOpen);
+    throw rejectConfigurationRequest(ErrorMessage.RootNotPending);
   }
 
-  private async isRootOpen(args: {
+  private async isRootPending(args: {
     safe: SafeRef;
     guard: Address;
     root: Hex;

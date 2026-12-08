@@ -1442,7 +1442,7 @@ describe('Space Policies Controller', () => {
         .expect(201);
     });
 
-    it('should store the configurations of an executed request while its root is open on-chain', async () => {
+    it('should store the configurations of an executed request while its root is pending on the policy guard', async () => {
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,

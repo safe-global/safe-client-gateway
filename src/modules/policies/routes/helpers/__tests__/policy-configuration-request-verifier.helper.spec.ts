@@ -667,7 +667,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
       return policyIndexerResponseBuilder().with('roots', roots).build();
     }
 
-    it('should accept one an owner confirmed while the root is open, from the cached state', async () => {
+    it('should accept one an owner confirmed while the root is pending, from the cached state', async () => {
       const { safe, transaction } = await executed();
       mockUpstream(safe, transaction);
       policyIndexerRepository.getState.mockResolvedValue(
@@ -728,7 +728,9 @@ describe('PolicyConfigurationRequestVerifier', () => {
         policyIndexerRepository.getState.mockResolvedValue(stateWith([]));
 
         await expect(verify({ safe, transaction })).rejects.toThrow(
-          rejection('The configuration root is not open on-chain'),
+          rejection(
+            'The configuration root is not pending on the policy guard: it was never requested, or is already applied, invalidated or expired',
+          ),
         );
         expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
         expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(1);
@@ -751,12 +753,14 @@ describe('PolicyConfigurationRequestVerifier', () => {
         );
 
         await expect(verify({ safe, transaction })).rejects.toThrow(
-          rejection('The configuration root is not open on-chain'),
+          rejection(
+            'The configuration root is not pending on the policy guard: it was never requested, or is already applied, invalidated or expired',
+          ),
         );
       },
     );
 
-    it('should reject one whose root is open on another guard', async () => {
+    it('should reject one whose root is pending on another guard', async () => {
       const { safe, transaction } = await executed();
       mockUpstream(safe, transaction);
       policyIndexerRepository.getState.mockResolvedValue(
@@ -769,7 +773,9 @@ describe('PolicyConfigurationRequestVerifier', () => {
       );
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
-        rejection('The configuration root is not open on-chain'),
+        rejection(
+          'The configuration root is not pending on the policy guard: it was never requested, or is already applied, invalidated or expired',
+        ),
       );
     });
 
