@@ -41,6 +41,8 @@ export interface IPortfolioRepository {
    * @param {string} args.fiatCode - The fiat currency code (e.g., 'USD', 'EUR')
    * @param {boolean} args.trusted - Whether to count trusted tokens only
    * @param {boolean} args.isTestnet - Whether to read the testnet portfolio
+   * @param {boolean} [args.fresh] - Whether to fetch even when the entry is
+   * cached or a fetch is in flight
    * @returns {Promise<PortfolioSnapshot>} The filtered snapshot
    */
   getPortfolioSnapshot(args: PortfolioSnapshotArgs): Promise<PortfolioSnapshot>;
