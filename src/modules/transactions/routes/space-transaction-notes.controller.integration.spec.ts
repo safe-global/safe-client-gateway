@@ -446,10 +446,15 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     expect(response.status).toBe(HttpStatus.CREATED);
   }
 
+  function subscriptionIdOf(workspace: Workspace): string {
+    return `sub_${workspace.spaceUuid}`;
+  }
+
   async function grantNotes(workspace: Workspace): Promise<void> {
     await grantEntitlements({
       entitlementsService,
       spaceId: workspace.spaceId,
+      upstreamSubscriptionId: subscriptionIdOf(workspace),
       entitlements: [
         { featureKey: 'workspace_notes', quota: null },
         { featureKey: 'safe_seats', quota: 10 },
@@ -461,6 +466,7 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     await entitlementsService.materializeFromEvent({
       spaceId: workspace.spaceId,
       subscription: materializedSubscriptionBuilder()
+        .with('upstreamSubscriptionId', subscriptionIdOf(workspace))
         .with('status', 'canceled')
         .with('entitlements', null)
         .build(),
