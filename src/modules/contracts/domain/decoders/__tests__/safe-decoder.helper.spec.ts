@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
+import { encodeFunctionData, type Hex, slice } from 'viem';
+import Safe130 from '#/abis/safe/v1.3.0/GnosisSafe.abi';
 import {
   addOwnerWithThresholdEncoder,
   changeThresholdEncoder,
@@ -124,6 +127,47 @@ describe('SafeDecoder', () => {
       const data = '0x';
 
       expect(target.isCall(data)).toBe(false);
+    });
+  });
+
+  describe('decodeApprovedHash', () => {
+    const approveHashData = (hashToApprove: Hex): Hex =>
+      encodeFunctionData({
+        abi: Safe130,
+        functionName: 'approveHash',
+        args: [hashToApprove],
+      });
+
+    it('returns the hash an approveHash call approves', () => {
+      const hashToApprove = faker.string.hexadecimal({
+        length: 64,
+        casing: 'lower',
+      }) as Hex;
+
+      expect(target.decodeApprovedHash(approveHashData(hashToApprove))).toBe(
+        hashToApprove,
+      );
+    });
+
+    it('returns null for another Safe call', () => {
+      const data = changeThresholdEncoder().encode();
+
+      expect(target.decodeApprovedHash(data)).toBeNull();
+    });
+
+    it('returns null for data with the approveHash selector that does not decode', () => {
+      const hashToApprove = faker.string.hexadecimal({
+        length: 64,
+        casing: 'lower',
+      }) as Hex;
+      const data = slice(approveHashData(hashToApprove), 0, 20);
+
+      expect(target.helpers.isApproveHash(data)).toBe(true);
+      expect(target.decodeApprovedHash(data)).toBeNull();
+    });
+
+    it('returns null for empty data', () => {
+      expect(target.decodeApprovedHash('0x')).toBeNull();
     });
   });
 });
