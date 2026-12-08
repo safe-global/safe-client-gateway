@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import type { KmsEncryptionService } from '#/datasources/kms/kms-encryption.service';
+import { getPeriodEndBefore } from '#/modules/month-end-balances/domain/helpers/period-end.helpers';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
 
 const fieldCryptoService = {
@@ -335,6 +336,36 @@ describe('SpaceEncryptionService', () => {
       await expect(
         target.decryptAuditPayload(spaceId, encrypted),
       ).resolves.toStrictEqual(payload);
+    });
+  });
+
+  describe('month end payload', () => {
+    const periodEnd = getPeriodEndBefore(faker.date.past());
+
+    it('encrypts the whole payload under the space scope and its period', async () => {
+      const payload = { safes: [{ chainId: faker.string.numeric() }] };
+
+      await expect(
+        target.encryptMonthEndPayload(spaceId, periodEnd, payload),
+      ).resolves.toBe(`enc:${JSON.stringify(payload)}`);
+      expect(fieldCryptoService.encrypt).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify(payload),
+        { spaceId: String(spaceId), periodEnd },
+      );
+    });
+
+    it('decrypts the whole payload under the space scope and its period', async () => {
+      const payload = { safes: [] };
+      const value = ciphertext();
+      fieldCryptoService.decrypt.mockResolvedValue(JSON.stringify(payload));
+
+      await expect(
+        target.decryptMonthEndPayload(spaceId, periodEnd, value),
+      ).resolves.toStrictEqual(payload);
+      expect(fieldCryptoService.decrypt).toHaveBeenCalledExactlyOnceWith(
+        value,
+        { spaceId: String(spaceId), periodEnd },
+      );
     });
   });
 
