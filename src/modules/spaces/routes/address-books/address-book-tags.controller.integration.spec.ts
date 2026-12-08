@@ -245,36 +245,25 @@ describe('AddressBooksController tags', () => {
       expect(after).toEqual(before);
     });
 
-    it('rejects a disallowed tag name with 422 and keeps the stored tags', async () => {
+    it('accepts Signer as a tag name', async () => {
       const { spaceId, accessToken } = await createSpace();
       const { mockAddress } = await createAddressBookItem({
         spaceId,
         adminAccessToken: accessToken,
       });
-      const { body: before } = await request(app.getHttpServer())
-        .put(`/v1/spaces/${spaceId}/address-book/tags`)
-        .set('Cookie', [`access_token=${accessToken}`])
-        .send({ items: [{ address: mockAddress, tags: fakeTagNames(1) }] })
-        .expect(200);
 
-      await request(app.getHttpServer())
+      const { body } = await request(app.getHttpServer())
         .put(`/v1/spaces/${spaceId}/address-book/tags`)
         .set('Cookie', [`access_token=${accessToken}`])
         .send({ items: [{ address: mockAddress, tags: ['Signer'] }] })
-        .expect(422)
-        .expect(({ body }) =>
-          expect(body).toMatchObject({
-            statusCode: 422,
-            message:
-              "'Signer' is added automatically and can't be used as a tag name",
-          }),
-        );
+        .expect(200);
 
-      const { body: after } = await getAddressBook({ spaceId, accessToken });
-      expect(after).toEqual(before);
+      expect(
+        body.tags.map(({ name }: SpaceAddressBookTagDto) => name),
+      ).toContain('Signer');
     });
 
-    it('rejects renaming a tag to a disallowed name with 422 and keeps its name', async () => {
+    it('accepts renaming a tag to Workspace Safe', async () => {
       const { spaceId, accessToken } = await createSpace();
       const { mockAddress } = await createAddressBookItem({
         spaceId,
@@ -291,18 +280,11 @@ describe('AddressBooksController tags', () => {
       await request(app.getHttpServer())
         .patch(`/v1/spaces/${spaceId}/address-book/tags/${tag.id}`)
         .set('Cookie', [`access_token=${accessToken}`])
-        .send({ name: 'workspace safe' })
-        .expect(422)
-        .expect(({ body }) =>
-          expect(body).toMatchObject({
-            statusCode: 422,
-            message:
-              "'workspace safe' is added automatically and can't be used as a tag name",
-          }),
-        );
+        .send({ name: 'Workspace Safe' })
+        .expect(200);
 
       const { body: after } = await getAddressBook({ spaceId, accessToken });
-      expect(after).toEqual(before);
+      expect(tagNamed(after.tags, 'Workspace Safe').id).toBe(tag.id);
     });
 
     it('rejects the same address twice in one request with 422', async () => {

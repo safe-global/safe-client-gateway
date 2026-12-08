@@ -552,6 +552,9 @@ export default () => ({
     // for the flag or `SafeShieldCoreGatingGuard` — see PLA-1964 for status.
     safeShieldCoreDisabled:
       process.env.FF_SAFE_SHIELD_CORE_DISABLED?.toLowerCase() === 'true',
+    // Workspace team: remove once Workspace notes are enabled in every
+    // environment and the Pro plan gates them alone.
+    workspaceNotes: process.env.FF_WORKSPACE_NOTES?.toLowerCase() === 'true',
     // Safe Labs: remove after the KMS-backed payer rollout is complete.
     safenet: process.env.FF_SAFENET?.toLowerCase() === 'true',
     // Hides every SafePolicyGuard policy from the active and pending policy
@@ -1033,6 +1036,13 @@ export default () => ({
         10,
       ),
     },
+    transactionNotes: {
+      /** How long after writing it the author may delete a Workspace note. */
+      deleteWindowSeconds: Number.parseInt(
+        process.env.SPACES_TRANSACTION_NOTES_DELETE_WINDOW_SECONDS ?? `${600}`,
+        10,
+      ),
+    },
     maxSpaceCreationsPerUser: Number.parseInt(
       process.env.MAX_SPACE_CREATIONS_PER_USER ?? `${3}`,
       10,
@@ -1069,6 +1079,17 @@ export default () => ({
         ),
         windowSeconds: Number.parseInt(
           process.env.SPACES_ADDRESS_BOOK_REQUESTS_RATE_LIMIT_WINDOW_SECONDS ??
+            `${600}`,
+          10,
+        ),
+      },
+      transactionNotes: {
+        max: Number.parseInt(
+          process.env.SPACES_TRANSACTION_NOTES_RATE_LIMIT_MAX ?? `${100}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS ??
             `${600}`,
           10,
         ),

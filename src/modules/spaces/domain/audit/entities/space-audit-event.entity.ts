@@ -4,6 +4,7 @@ import { getStringEnumKeys } from '#/domain/common/utils/enum';
 import { SpaceStatus } from '#/modules/spaces/domain/entities/space.entity';
 import { MemberRole } from '#/modules/users/domain/entities/member.entity';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
+import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 import { NumericStringSchema } from '#/validation/entities/schemas/numeric-string.schema';
 
 /**
@@ -36,6 +37,8 @@ export enum SpaceAuditEventType {
   ADDRESS_BOOK_TAG_CREATED = 'ADDRESS_BOOK_TAG_CREATED',
   ADDRESS_BOOK_TAG_RENAMED = 'ADDRESS_BOOK_TAG_RENAMED',
   ADDRESS_BOOK_TAG_DELETED = 'ADDRESS_BOOK_TAG_DELETED',
+  TRANSACTION_NOTE_CREATED = 'TRANSACTION_NOTE_CREATED',
+  TRANSACTION_NOTE_DELETED = 'TRANSACTION_NOTE_DELETED',
 }
 
 export const SpaceAuditEventTypeSchema = z.enum(
@@ -201,6 +204,23 @@ export const AddressBookTagDeletedEventSchema = z.object({
   }),
 });
 
+/** The transaction a Workspace note is on. Never the note text. */
+const TransactionNoteSchema = z.object({
+  chainId: NumericStringSchema,
+  safeAddress: AddressSchema,
+  safeTxHash: HexSchema,
+});
+
+export const TransactionNoteCreatedEventSchema = z.object({
+  eventType: z.literal(SpaceAuditEventType.TRANSACTION_NOTE_CREATED),
+  payload: TransactionNoteSchema,
+});
+
+export const TransactionNoteDeletedEventSchema = z.object({
+  eventType: z.literal(SpaceAuditEventType.TRANSACTION_NOTE_DELETED),
+  payload: TransactionNoteSchema,
+});
+
 export const SpaceAuditEventSchema = z.discriminatedUnion('eventType', [
   SpaceCreatedEventSchema,
   SpaceUpdatedEventSchema,
@@ -223,6 +243,8 @@ export const SpaceAuditEventSchema = z.discriminatedUnion('eventType', [
   AddressBookTagCreatedEventSchema,
   AddressBookTagRenamedEventSchema,
   AddressBookTagDeletedEventSchema,
+  TransactionNoteCreatedEventSchema,
+  TransactionNoteDeletedEventSchema,
 ]);
 
 export type SpaceAuditEvent = z.infer<typeof SpaceAuditEventSchema>;

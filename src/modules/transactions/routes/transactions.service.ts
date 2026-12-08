@@ -63,7 +63,6 @@ import { ModuleTransactionMapper } from '#/modules/transactions/routes/mappers/m
 import { ModuleTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction-details.mapper';
 import { MultisigTransactionMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction.mapper';
 import { MultisigTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction-details.mapper';
-import { MultisigTransactionNoteMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction-note.mapper';
 import { QueuedItemsMapper } from '#/modules/transactions/routes/mappers/queued-items/queued-items.mapper';
 import { TransactionPreviewMapper } from '#/modules/transactions/routes/mappers/transaction-preview.mapper';
 import { TransactionsHistoryMapper } from '#/modules/transactions/routes/mappers/transactions-history.mapper';
@@ -95,7 +94,6 @@ export class TransactionsService {
     private readonly transactionPreviewMapper: TransactionPreviewMapper,
     private readonly moduleTransactionDetailsMapper: ModuleTransactionDetailsMapper,
     private readonly multisigTransactionDetailsMapper: MultisigTransactionDetailsMapper,
-    private readonly multisigTransactionNoteMapper: MultisigTransactionNoteMapper,
     private readonly transferDetailsMapper: TransferDetailsMapper,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
     @Inject(ITokenRepository)
@@ -849,15 +847,33 @@ export class TransactionsService {
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
   }): Promise<TransactionDetails> {
-    this.logProposeTx(args);
-    args.proposeTransactionDto.origin = this.verifyOrigin(
-      args.proposeTransactionDto,
-    );
-    await this.safeRepository.proposeTransaction(args);
+    await this.submitProposal(args);
+    return await this.getProposedTransactionDetails({
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      safeTxHash: args.proposeTransactionDto.safeTxHash,
+    });
+  }
 
+  /** Sends a proposal upstream: the step a Workspace note is saved after. */
+  async submitProposal(args: {
+    chainId: string;
+    safeAddress: Address;
+    proposeTransactionDto: ProposeTransactionDto;
+  }): Promise<void> {
+    this.logProposeTx(args);
+    await this.safeRepository.proposeTransaction(args);
+  }
+
+  /** The details of a transaction {@link submitProposal} just proposed. */
+  async getProposedTransactionDetails(args: {
+    chainId: string;
+    safeAddress: Address;
+    safeTxHash: string;
+  }): Promise<TransactionDetails> {
     const domainTransaction = await this.safeRepository.getMultiSigTransaction({
       chainId: args.chainId,
-      safeTransactionHash: args.proposeTransactionDto.safeTxHash,
+      safeTransactionHash: args.safeTxHash,
     });
     const [safe, dataDecoded] = await Promise.all([
       this.safeRepository.getSafe({
@@ -976,23 +992,6 @@ export class TransactionsService {
     page: Page<DomainMultisigTransaction>,
   ): number | null {
     return page.results.at(-1)?.nonce ?? null;
-  }
-
-  private verifyOrigin(transaction: ProposeTransactionDto): string | null {
-    if (transaction.origin) {
-      try {
-        const note = this.multisigTransactionNoteMapper.mapTxNote(transaction);
-
-        const origin = JSON.parse(transaction.origin);
-        origin.note = note;
-
-        return JSON.stringify(origin);
-      } catch {
-        // If the origin is not a valid JSON, we return null
-      }
-    }
-
-    return null;
   }
 
   private logProposeTx(
