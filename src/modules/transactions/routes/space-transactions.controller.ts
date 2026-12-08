@@ -226,7 +226,7 @@ export class SpaceTransactionsController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, or Workspace notes are not available on this chain',
+      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, or a note was sent and Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({ description: 'Space not found' })
   @ApiConflictResponse({

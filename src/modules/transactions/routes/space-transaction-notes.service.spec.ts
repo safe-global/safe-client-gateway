@@ -236,7 +236,7 @@ describe('SpaceTransactionNotesService', () => {
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
     });
 
-    it('rejects a proposal on a chain without Workspace notes, even one without a note', async () => {
+    it('rejects a note on a chain without Workspace notes, before checking the plan or proposing', async () => {
       featureFlagService.isFeatureEnabled.mockResolvedValue(false);
 
       await expect(
@@ -244,7 +244,7 @@ describe('SpaceTransactionNotesService', () => {
           spaceId,
           chainId,
           safeAddress,
-          dto: proposal(null),
+          dto: proposal(),
           authPayload,
         }),
       ).rejects.toThrow(
@@ -257,8 +257,28 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         'WORKSPACE_NOTES',
       );
-      expect(spaceSafesRepository.existsInSpace).not.toHaveBeenCalled();
+      expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+    });
+
+    it('proposes without a note on a chain without Workspace notes', async () => {
+      featureFlagService.isFeatureEnabled.mockResolvedValue(false);
+      const details = transactionDetails(safeAddress);
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        details,
+      );
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: proposal(null),
+          authPayload,
+        }),
+      ).resolves.toStrictEqual({ ...details, workspaceNote: null });
+      expect(featureFlagService.isFeatureEnabled).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
     });
 
     it('checks the child Safe for a nested proposal', async () => {

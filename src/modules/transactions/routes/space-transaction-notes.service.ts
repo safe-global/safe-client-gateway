@@ -108,7 +108,6 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<SpaceProposedTransaction> {
     const userId = await this.assertActiveMember(args);
-    await this.assertNotesOnChain(args.chainId);
     // The note never travels upstream, nor into the proposal log.
     const { workspaceNote, ...proposeTransactionDto } = args.dto;
     const target = getWorkspaceNoteTarget({
@@ -123,6 +122,7 @@ export class SpaceTransactionNotesService {
       address: target.safeAddress,
     });
     if (workspaceNote) {
+      await this.assertNotesOnChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
         target,

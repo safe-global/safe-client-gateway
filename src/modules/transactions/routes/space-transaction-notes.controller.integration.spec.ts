@@ -582,6 +582,27 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
       );
     });
 
+    it('proposes without a note on a chain without the WORKSPACE_NOTES flag', async () => {
+      const workspace = await createWorkspace();
+      const proposable = await buildProposable(uniqueChain([]));
+      await addSafe(workspace, proposable);
+      mockUpstreams({ proposables: [proposable] });
+
+      const response = await propose({
+        workspace,
+        accessToken: workspace.adminAccessToken,
+        proposable,
+      }).expect(HttpStatus.OK);
+
+      expect(response.body).toMatchObject({
+        safeAddress: proposable.safe.address,
+        workspaceNote: null,
+      });
+      expect(networkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({ url: proposeUrl() }),
+      );
+    });
+
     it('returns 403 for a Safe not in the Workspace, and the queue service is not called', async () => {
       const workspace = await createWorkspace();
       const proposable = await buildProposable(uniqueChain());
@@ -1028,7 +1049,7 @@ describe('Workspace notes routes on a chain without the WORKSPACE_NOTES flag', (
     await testDbFactory.destroyTestDatabase(testDatabase);
   });
 
-  it('returns 403 on all three routes', async () => {
+  it('returns 403 on all three routes when a note is involved', async () => {
     const { accessToken, spaceUuid } = await createSpaceForSignerFixture({
       app,
       jwtService,
@@ -1037,6 +1058,14 @@ describe('Workspace notes routes on a chain without the WORKSPACE_NOTES flag', (
     const proposable = await buildProposable(uniqueChain([]));
     const { chain, safe, proposal, transaction } = proposable;
     serveChainFlags({ app, networkService, chains: [chain] });
+    // In the Workspace, so a proposal reaches the check of its note.
+    const added = await addSafesFixture({
+      app,
+      spaceUuid,
+      accessToken,
+      safes: [{ chainId: chain.chainId, address: safe.address }],
+    });
+    expect(added.status).toBe(HttpStatus.CREATED);
     const isChainRejection = ({ body }: request.Response): void =>
       expect(body.message).toBe(
         'Workspace notes are not available on this chain',
