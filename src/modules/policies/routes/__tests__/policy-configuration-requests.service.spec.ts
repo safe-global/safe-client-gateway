@@ -300,6 +300,7 @@ describe('PolicyConfigurationRequestsService', () => {
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     expect(verifier.verify).not.toHaveBeenCalled();
+    expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
   });
 
   it('should check the policies feature of the space', async () => {

@@ -53,7 +53,7 @@ import { UsersModule } from '#/modules/users/users.module';
     forwardRef(() => UsersModule),
     forwardRef(() => AuthModule),
     // The plan check on storing a configuration, through `IEntitlementEnforcement`
-    forwardRef(() => EntitlementsModule),
+    EntitlementsModule,
   ],
   controllers: [PoliciesController, SpacePoliciesController],
   providers: [
