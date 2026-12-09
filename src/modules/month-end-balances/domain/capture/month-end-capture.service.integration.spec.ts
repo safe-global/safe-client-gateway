@@ -114,6 +114,8 @@ describe('MonthEndCaptureService', () => {
       chain,
     ]),
   );
+  // A chain that the config service does not list, as after its removal.
+  const unlistedChain = mainnet();
 
   // Per test: who is subscribed, their settings, Safes, and which fetches fail.
   let subscribedSpaceIds: Array<number>;
@@ -240,9 +242,14 @@ describe('MonthEndCaptureService', () => {
     chainsRepository = {
       getChain: vi.fn((chainId: string) => {
         const chain = chains.get(chainId);
-        return chain
-          ? Promise.resolve(chain)
-          : Promise.reject(new Error(`No chain ${chainId}`));
+        if (chain) {
+          return Promise.resolve(chain);
+        }
+        return Promise.reject(
+          chainId === unlistedChain.chainId
+            ? new DataSourceError('Not found', 404)
+            : new Error(`No chain ${chainId}`),
+        );
       }),
     } as MockedObject<IChainsRepository>;
     const zerionRepository: IZerionRepository = {
@@ -572,6 +579,19 @@ describe('MonthEndCaptureService', () => {
 
     await expect(rowOf(spaceId)).resolves.toMatchObject({
       state: MonthEndBalanceState.Complete,
+    });
+  });
+
+  it('leaves out a Safe on a chain the config service does not list', async () => {
+    const spaceId = await insertSpace();
+    subscribedSpaceIds = [spaceId];
+    safesBySpace.set(spaceId, [safeOn(zerionChain), safeOn(unlistedChain)]);
+
+    await service.run(attempt());
+
+    await expect(rowOf(spaceId)).resolves.toMatchObject({
+      state: MonthEndBalanceState.Complete,
+      payload: { safeCount: 1 },
     });
   });
 
