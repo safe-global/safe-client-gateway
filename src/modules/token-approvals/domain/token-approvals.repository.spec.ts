@@ -6,8 +6,10 @@ import {
   ContractFunctionExecutionError,
   erc20Abi,
   getAddress,
+  HttpRequestError,
   multicall3Abi,
   type PublicClient,
+  TimeoutError,
 } from 'viem';
 import type { MockedObject } from 'vitest';
 import { ZodError } from 'zod';
@@ -50,12 +52,21 @@ function revertedCall(
   });
 }
 
+function failedBatch(cause: BaseError): ContractFunctionExecutionError {
+  return new ContractFunctionExecutionError(cause, {
+    abi: multicall3Abi,
+    functionName: 'aggregate3',
+    args: [[]],
+  });
+}
+
 describe('TokenApprovalsRepository', () => {
   const chainId = faker.string.numeric();
   const multicallAddress = randomAddress();
   let maxPages: number;
   let rpcTimeoutMilliseconds: number;
   let multicallBatchSize: number;
+  let isolatedReadBatchSize: number;
   let target: TokenApprovalsRepository;
 
   beforeEach(() => {
@@ -75,6 +86,11 @@ describe('TokenApprovalsRepository', () => {
     fakeConfigurationService.set(
       'tokenApprovals.multicallBatchSize',
       multicallBatchSize,
+    );
+    isolatedReadBatchSize = faker.number.int({ min: 1, max: 3 });
+    fakeConfigurationService.set(
+      'tokenApprovals.isolatedReadBatchSize',
+      isolatedReadBatchSize,
     );
     mockBlockchainApiManager.getUncachedApi.mockResolvedValue({
       multicall: mockMulticall,
@@ -111,6 +127,64 @@ describe('TokenApprovalsRepository', () => {
       await target.getApprovals({ chainId, safeAddress });
       await target.getApprovals({ chainId, safeAddress });
 
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not share a read between Safes on the same chain', async () => {
+      const safeAddresses = [randomAddress(), randomAddress()];
+      const pages = safeAddresses.map(() =>
+        walletApprovalsPageBuilder().with('cursor', null).build(),
+      );
+      mockMoralisApi.getWalletApprovals.mockImplementation((args) =>
+        Promise.resolve(rawify(pages[safeAddresses.indexOf(args.safeAddress)])),
+      );
+
+      const actual = await Promise.all(
+        safeAddresses.map((safeAddress) =>
+          target.getApprovals({ chainId, safeAddress }),
+        ),
+      );
+
+      expect(actual).toEqual(
+        pages.map((page) => ({ approvals: page.result, isComplete: true })),
+      );
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not share a read between chains for the same Safe', async () => {
+      const safeAddress = randomAddress();
+      const chainIds = [chainId, `${chainId}${faker.string.numeric()}`];
+      const pages = chainIds.map(() =>
+        walletApprovalsPageBuilder().with('cursor', null).build(),
+      );
+      mockMoralisApi.getWalletApprovals.mockImplementation((args) =>
+        Promise.resolve(rawify(pages[chainIds.indexOf(args.chainId)])),
+      );
+
+      const actual = await Promise.all(
+        chainIds.map((id) => target.getApprovals({ chainId: id, safeAddress })),
+      );
+
+      expect(actual).toEqual(
+        pages.map((page) => ({ approvals: page.result, isComplete: true })),
+      );
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(2);
+    });
+
+    it('should read again after the shared read failed', async () => {
+      const safeAddress = randomAddress();
+      const error = new DataSourceError('Service unavailable', 503);
+      const page = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals
+        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce(rawify(page));
+
+      await expect(target.getApprovals({ chainId, safeAddress })).rejects.toBe(
+        error,
+      );
+      const actual = await target.getApprovals({ chainId, safeAddress });
+
+      expect(actual).toEqual({ approvals: page.result, isComplete: true });
       expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(2);
     });
 
@@ -341,13 +415,100 @@ describe('TokenApprovalsRepository', () => {
       });
     });
 
-    it('should return no allowances as incomplete when the batch never reached the chain instead of reading it as no allowance', async () => {
+    it.each([
+      [
+        'a network failure',
+        new HttpRequestError({ url: faker.internet.url(), status: 429 }),
+      ],
+      ['a timeout', new TimeoutError({ body: {}, url: faker.internet.url() })],
+    ])(
+      'should return no allowances as incomplete without re-reading when the RPC fails a batch with %s',
+      async (_, cause) => {
+        const owner = randomAddress();
+        const pairs = [{ token: randomAddress(), spender: randomAddress() }];
+        const error = failedBatch(cause);
+        mockMulticall.mockResolvedValue([
+          { status: 'failure', error },
+          { status: 'failure', error },
+        ]);
+
+        const actual = await target.getAllowances({ chainId, owner, pairs });
+
+        expect(actual).toEqual({ allowances: [], isComplete: false });
+        expect(mockMulticall).toHaveBeenCalledTimes(1);
+        expect(mockLoggingService.warn).toHaveBeenCalledWith({
+          message: 'Failed to read token allowances',
+          chainId,
+          safeAddress: owner,
+          error: error.name,
+        });
+      },
+    );
+
+    it('should re-read a batch one call at a time when one token fails it, leaving only that token unread', async () => {
+      const owner = randomAddress();
+      const honest = { token: randomAddress(), spender: randomAddress() };
+      const hostile = { token: randomAddress(), spender: randomAddress() };
+      const allowance = faker.number.bigInt({ min: 1n });
+      const decimals = faker.number.int({ min: 0, max: 18 });
+      const batchError = failedBatch(
+        new BaseError('Transaction creation failed'),
+      );
+      mockMulticall.mockResolvedValueOnce(
+        Array.from({ length: 4 }, () => ({
+          status: 'failure',
+          error: batchError,
+        })),
+      );
+      let inFlight = 0;
+      let maxInFlight = 0;
+      mockMulticall.mockImplementation(async ({ contracts: [call] }) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setImmediate(resolve));
+        inFlight--;
+        if (call.address === hostile.token) {
+          return [{ status: 'failure', error: batchError }];
+        }
+        return [
+          {
+            status: 'success',
+            result: call.functionName === 'allowance' ? allowance : decimals,
+          },
+        ];
+      });
+
+      const actual = await target.getAllowances({
+        chainId,
+        owner,
+        pairs: [honest, hostile],
+      });
+
+      expect(actual).toEqual({
+        allowances: [
+          { ...honest, allowance, decimals },
+          { ...hostile, allowance: null, decimals: null },
+        ],
+        isComplete: true,
+      });
+      expect(mockMulticall).toHaveBeenCalledTimes(5);
+      expect(mockMulticall).toHaveBeenLastCalledWith({
+        multicallAddress,
+        allowFailure: true,
+        contracts: [
+          expect.objectContaining({
+            address: hostile.token,
+            functionName: 'decimals',
+          }),
+        ],
+      });
+      expect(maxInFlight).toBe(Math.min(isolatedReadBatchSize, 4));
+    });
+
+    it('should return no allowances as incomplete when every re-read fails too', async () => {
       const owner = randomAddress();
       const pairs = [{ token: randomAddress(), spender: randomAddress() }];
-      const error = new ContractFunctionExecutionError(
-        new BaseError('fetch failed'),
-        { abi: multicall3Abi, functionName: 'aggregate3', args: [[]] },
-      );
+      const error = failedBatch(new BaseError('Transaction creation failed'));
       mockMulticall.mockResolvedValue([
         { status: 'failure', error },
         { status: 'failure', error },
@@ -356,12 +517,35 @@ describe('TokenApprovalsRepository', () => {
       const actual = await target.getAllowances({ chainId, owner, pairs });
 
       expect(actual).toEqual({ allowances: [], isComplete: false });
-      expect(mockLoggingService.warn).toHaveBeenCalledWith({
-        message: 'Failed to read token allowances',
-        chainId,
-        safeAddress: owner,
-        error: error.name,
-      });
+      expect(mockMulticall).toHaveBeenCalledTimes(3);
+    });
+
+    it('should return no allowances as incomplete when the RPC fails a re-read', async () => {
+      const owner = randomAddress();
+      const pairs = [
+        { token: randomAddress(), spender: randomAddress() },
+        { token: randomAddress(), spender: randomAddress() },
+      ];
+      const error = failedBatch(new BaseError('Transaction creation failed'));
+      mockMulticall
+        .mockResolvedValueOnce(
+          Array.from({ length: 4 }, () => ({ status: 'failure', error })),
+        )
+        .mockResolvedValueOnce([
+          {
+            status: 'failure',
+            error: failedBatch(
+              new TimeoutError({ body: {}, url: faker.internet.url() }),
+            ),
+          },
+        ])
+        .mockResolvedValue([
+          { status: 'success', result: faker.number.bigInt({ min: 1n }) },
+        ]);
+
+      const actual = await target.getAllowances({ chainId, owner, pairs });
+
+      expect(actual).toEqual({ allowances: [], isComplete: false });
     });
 
     it('should not call the chain when there is nothing to read', async () => {

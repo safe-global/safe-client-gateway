@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { type Address, ContractFunctionExecutionError, erc20Abi } from 'viem';
+import {
+  type Address,
+  BaseError,
+  ContractFunctionExecutionError,
+  type ContractFunctionParameters,
+  erc20Abi,
+  HttpRequestError,
+  LimitExceededRpcError,
+  type MulticallResponse,
+  type PublicClient,
+  ResourceUnavailableRpcError,
+  TimeoutError,
+} from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { batched } from '#/domain/common/utils/batch';
 import { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
 import {
   type ILoggingService,
@@ -25,11 +38,40 @@ import {
 import type { WalletApprovals } from '#/modules/token-approvals/domain/entities/wallet-approvals.entity';
 import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 
+/** Failures of the RPC itself, as opposed to a call it ran and that failed. */
+const INFRASTRUCTURE_ERRORS = [
+  HttpRequestError,
+  TimeoutError,
+  LimitExceededRpcError,
+  ResourceUnavailableRpcError,
+];
+
+function isInfrastructureFailure(error: unknown): boolean {
+  if (!(error instanceof BaseError)) {
+    return true;
+  }
+  return (
+    error.walk((cause) =>
+      INFRASTRUCTURE_ERRORS.some((type) => cause instanceof type),
+    ) !== null
+  );
+}
+
+/** Whether an aggregate3 call failed as a whole, rather than the one call inside it. */
+function isBatchFailure(result: MulticallResponse): boolean {
+  return (
+    result.status === 'failure' &&
+    (!(result.error instanceof ContractFunctionExecutionError) ||
+      result.error.functionName === 'aggregate3')
+  );
+}
+
 @Injectable()
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private readonly maxPages: number;
   private readonly multicallAddress: Address;
   private readonly multicallBatchSize: number;
+  private readonly isolatedReadBatchSize: number;
   private readonly rpcTimeoutMilliseconds: number;
   /** Approval reads in progress in this process, by Safe, so concurrent cold requests share one. */
   private readonly inFlightApprovals = new Map<
@@ -53,6 +95,9 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     );
     this.multicallBatchSize = this.configurationService.getOrThrow<number>(
       'tokenApprovals.multicallBatchSize',
+    );
+    this.isolatedReadBatchSize = this.configurationService.getOrThrow<number>(
+      'tokenApprovals.isolatedReadBatchSize',
     );
     this.rpcTimeoutMilliseconds = this.configurationService.getOrThrow<number>(
       'tokenApprovals.rpcTimeoutMilliseconds',
@@ -153,37 +198,26 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       timeoutMilliseconds: this.rpcTimeoutMilliseconds,
       retryCount: 0,
     });
-    const results = await client.multicall({
+    const contracts = [
+      ...args.pairs.map(({ token, spender }) => ({
+        address: token,
+        abi: erc20Abi,
+        functionName: 'allowance' as const,
+        args: [args.owner, spender] as const,
+      })),
+      ...tokens.map((token) => ({
+        address: token,
+        abi: erc20Abi,
+        functionName: 'decimals' as const,
+      })),
+    ];
+    const results: Array<MulticallResponse> = await client.multicall({
       multicallAddress: this.multicallAddress,
       batchSize: this.multicallBatchSize,
       allowFailure: true,
-      contracts: [
-        ...args.pairs.map(({ token, spender }) => ({
-          address: token,
-          abi: erc20Abi,
-          functionName: 'allowance' as const,
-          args: [args.owner, spender] as const,
-        })),
-        ...tokens.map((token) => ({
-          address: token,
-          abi: erc20Abi,
-          functionName: 'decimals' as const,
-        })),
-      ],
+      contracts,
     });
-
-    // A batch that never reached the chain fails each call with the aggregate3 error.
-    const unreadable = results.find(
-      (result) =>
-        result.status === 'failure' &&
-        !(
-          result.error instanceof ContractFunctionExecutionError &&
-          result.error.functionName !== 'aggregate3'
-        ),
-    );
-    if (unreadable?.status === 'failure') {
-      throw unreadable.error;
-    }
+    await this.isolateFailedBatches({ client, contracts, results });
 
     const decimalsByToken = new Map(
       tokens.map((token, i) => {
@@ -202,6 +236,65 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
         allowance: allowance.success ? allowance.data.result : null,
         decimals: decimalsByToken.get(token) ?? null,
       };
+    });
+  }
+
+  /** One token's code (huge return data, gas burn) can fail its whole aggregate3 batch, so re-read that batch a call at a time. */
+  private async isolateFailedBatches(args: {
+    client: PublicClient;
+    contracts: Array<ContractFunctionParameters>;
+    results: Array<MulticallResponse>;
+  }): Promise<void> {
+    const failed = args.results.flatMap((result, index) =>
+      isBatchFailure(result) ? [index] : [],
+    );
+    if (failed.length === 0) {
+      return;
+    }
+    const infrastructureFailure = failed
+      .map((index) => args.results[index])
+      .find(
+        (result) =>
+          result.status === 'failure' && isInfrastructureFailure(result.error),
+      );
+    if (infrastructureFailure?.status === 'failure') {
+      throw infrastructureFailure.error;
+    }
+
+    const settled = await batched(
+      failed,
+      this.isolatedReadBatchSize,
+      async (index): Promise<MulticallResponse> => {
+        const [result] = await args.client.multicall({
+          multicallAddress: this.multicallAddress,
+          allowFailure: true,
+          contracts: [args.contracts[index]],
+        });
+        return result;
+      },
+    );
+    const reads = settled.map(
+      (result): MulticallResponse =>
+        result.status === 'fulfilled'
+          ? result.value
+          : {
+              status: 'failure',
+              error: asError(result.reason),
+              result: undefined,
+            },
+    );
+    // Every re-read failing, or the RPC failing on one, means the RPC and not a token is at fault.
+    const unreadable = reads.every(isBatchFailure)
+      ? reads[0]
+      : reads.find(
+          (read) =>
+            read.status === 'failure' && isInfrastructureFailure(read.error),
+        );
+    if (unreadable?.status === 'failure') {
+      throw unreadable.error;
+    }
+    failed.forEach((index, i) => {
+      args.results[index] = reads[i];
     });
   }
 

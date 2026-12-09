@@ -310,8 +310,18 @@ export default () => ({
       process.env.TOKEN_APPROVALS_MULTICALL_BATCH_SIZE ?? `${1_024}`,
       10,
     ),
+    // Calls re-read one per eth_call, at once, after a batch fails on a call's own code.
+    isolatedReadBatchSize: Number.parseInt(
+      process.env.TOKEN_APPROVALS_ISOLATED_READ_BATCH_SIZE ?? `${10}`,
+      10,
+    ),
     rpcTimeoutMilliseconds: Number.parseInt(
       process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${30_000}`,
+      10,
+    ),
+    // Transaction Service token lookups in flight at once per request.
+    logoBatchSize: Number.parseInt(
+      process.env.TOKEN_APPROVALS_LOGO_BATCH_SIZE ?? `${20}`,
       10,
     ),
     rateLimit: {

@@ -2,6 +2,7 @@
 import { faker } from '@faker-js/faker';
 import { type Address, getAddress, maxUint256 } from 'viem';
 import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
@@ -49,10 +50,14 @@ function allowanceFor(
 describe('TokenApprovalsService', () => {
   const chainId = faker.string.numeric();
   let safeAddress: Address;
+  let logoBatchSize: number;
   let target: TokenApprovalsService;
 
   beforeEach(() => {
     safeAddress = getAddress(faker.finance.ethereumAddress());
+    logoBatchSize = faker.number.int({ min: 1, max: 5 });
+    const fakeConfigurationService = new FakeConfigurationService();
+    fakeConfigurationService.set('tokenApprovals.logoBatchSize', logoBatchSize);
     mockTokenApprovalsRepository.isSupportedChain.mockReturnValue(true);
     mockSafeRepository.isSafe.mockResolvedValue(true);
     mockTokenRepository.getToken.mockRejectedValue(
@@ -63,6 +68,7 @@ describe('TokenApprovalsService', () => {
       mockSafeRepository,
       mockTokenRepository,
       mockLoggingService,
+      fakeConfigurationService,
     );
   });
 
@@ -381,6 +387,42 @@ describe('TokenApprovalsService', () => {
     await target.getTokenApprovals({ chainId, safeAddress });
 
     expect(mockTokenRepository.getToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep at most the configured number of token lookups in flight', async () => {
+    const approvals = faker.helpers.multiple(
+      () => walletApprovalBuilder().build(),
+      { count: logoBatchSize * 2 + 1 },
+    );
+    let inFlight = 0;
+    let maxInFlight = 0;
+    mockTokenRepository.getToken.mockImplementation(async ({ address }) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight--;
+      return erc20TokenBuilder().with('address', address).build();
+    });
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', approvals)
+        .with('isComplete', true)
+        .build(),
+    );
+    mockTokenApprovalsRepository.getAllowances.mockResolvedValue({
+      allowances: approvals.map((approval) =>
+        allowanceFor(approval, faker.number.bigInt({ min: 1n })),
+      ),
+      isComplete: true,
+    });
+
+    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+
+    expect(actual.results).toHaveLength(approvals.length);
+    expect(mockTokenRepository.getToken).toHaveBeenCalledTimes(
+      approvals.length,
+    );
+    expect(maxInFlight).toBe(logoBatchSize);
   });
 
   it('should fall back to the provider logo when the token lookup fails', async () => {

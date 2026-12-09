@@ -2,7 +2,9 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
+import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { batched } from '#/domain/common/utils/batch';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
@@ -23,6 +25,8 @@ function getPairKey(token: Address, spender: Address): string {
 
 @Injectable()
 export class TokenApprovalsService {
+  private readonly logoBatchSize: number;
+
   constructor(
     @Inject(ITokenApprovalsRepository)
     private readonly tokenApprovalsRepository: ITokenApprovalsRepository,
@@ -31,7 +35,13 @@ export class TokenApprovalsService {
     @Inject(ITokenRepository)
     private readonly tokenRepository: ITokenRepository,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
-  ) {}
+    @Inject(IConfigurationService)
+    private readonly configurationService: IConfigurationService,
+  ) {
+    this.logoBatchSize = this.configurationService.getOrThrow<number>(
+      'tokenApprovals.logoBatchSize',
+    );
+  }
 
   async getTokenApprovals(args: {
     chainId: string;
@@ -43,7 +53,7 @@ export class TokenApprovalsService {
         HttpStatus.BAD_REQUEST,
       );
     }
-    // Only real Safes reach the paid provider (IR-59).
+    // Only real Safes reach the paid provider.
     const isSafe = await this.safeRepository.isSafe({
       chainId: args.chainId,
       address: args.safeAddress,
@@ -122,10 +132,8 @@ export class TokenApprovalsService {
     tokens: Array<Address>;
   }): Promise<Map<Address, string>> {
     const addresses = [...new Set(args.tokens)];
-    const settled = await Promise.allSettled(
-      addresses.map((address) =>
-        this.tokenRepository.getToken({ chainId: args.chainId, address }),
-      ),
+    const settled = await batched(addresses, this.logoBatchSize, (address) =>
+      this.tokenRepository.getToken({ chainId: args.chainId, address }),
     );
     const logoUris = new Map<Address, string>();
     // A token the service does not know, or a failed lookup, falls back to the provider's logo.

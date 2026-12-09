@@ -196,11 +196,17 @@ export const RootConfigurationSchema = z
       .int()
       .min(0)
       .optional(),
+    TOKEN_APPROVALS_ISOLATED_READ_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS: z.coerce
       .number()
       .int()
       .min(1)
       .optional(),
+    TOKEN_APPROVALS_LOGO_BATCH_SIZE: z.coerce.number().int().min(1).optional(),
     TOKEN_APPROVALS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
     TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
       .number()
