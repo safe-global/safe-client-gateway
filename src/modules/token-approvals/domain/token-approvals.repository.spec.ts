@@ -55,6 +55,7 @@ describe('TokenApprovalsRepository', () => {
   const multicallAddress = randomAddress();
   let maxPages: number;
   let rpcTimeoutMilliseconds: number;
+  let multicallBatchSize: number;
   let target: TokenApprovalsRepository;
 
   beforeEach(() => {
@@ -69,6 +70,11 @@ describe('TokenApprovalsRepository', () => {
     fakeConfigurationService.set(
       'tokenApprovals.multicallAddress',
       multicallAddress,
+    );
+    multicallBatchSize = faker.number.int({ min: 512, max: 4_096 });
+    fakeConfigurationService.set(
+      'tokenApprovals.multicallBatchSize',
+      multicallBatchSize,
     );
     mockBlockchainApiManager.getUncachedApi.mockResolvedValue({
       multicall: mockMulticall,
@@ -263,6 +269,7 @@ describe('TokenApprovalsRepository', () => {
       expect(mockMulticall).toHaveBeenCalledWith(
         expect.objectContaining({
           multicallAddress,
+          batchSize: multicallBatchSize,
           allowFailure: true,
           contracts: [
             expect.objectContaining({
@@ -353,7 +360,7 @@ describe('TokenApprovalsRepository', () => {
         message: 'Failed to read token allowances',
         chainId,
         safeAddress: owner,
-        error: error.message,
+        error: error.name,
       });
     });
 
@@ -370,8 +377,10 @@ describe('TokenApprovalsRepository', () => {
 
     it('should return no allowances as incomplete and log when the multicall itself fails', async () => {
       const owner = randomAddress();
-      const error = new Error('RPC unavailable');
-      mockMulticall.mockRejectedValue(error);
+      const rpcUrl = `${faker.internet.url()}/${faker.string.alphanumeric(32)}`;
+      mockMulticall.mockRejectedValue(
+        new Error(`HTTP request failed. URL: ${rpcUrl}`),
+      );
 
       const actual = await target.getAllowances({
         chainId,
@@ -384,7 +393,7 @@ describe('TokenApprovalsRepository', () => {
         message: 'Failed to read token allowances',
         chainId,
         safeAddress: owner,
-        error: 'RPC unavailable',
+        error: 'Error',
       });
     });
   });

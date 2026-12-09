@@ -290,6 +290,19 @@ describe('TokenApprovalsController', () => {
       expect(networkService.get).not.toHaveBeenCalled();
     });
 
+    it('returns 422 for an invalid chain ID without any upstream call', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+      await request(app.getHttpServer())
+        .get(
+          `/v1/chains/${faker.string.alpha({ length: 8 })}/safes/${safeAddress}/token-approvals`,
+        )
+        .expect(422);
+
+      expect(networkService.get).not.toHaveBeenCalled();
+      expect(blockchainApiManager.getUncachedApi).not.toHaveBeenCalled();
+    });
+
     it('shows the Transaction Service logo of a token it knows', async () => {
       const chain = chainBuilder()
         .with('chainId', faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS))

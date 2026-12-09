@@ -4,6 +4,7 @@ import { type Address, getAddress, maxUint256 } from 'viem';
 import type { MockedObject } from 'vitest';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { DataSourceError } from '#/domain/errors/data-source.error';
+import type { ILoggingService } from '#/logging/logging.interface';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { tokenAllowanceBuilder } from '#/modules/token-approvals/domain/entities/__tests__/token-allowance.builder';
 import { walletApprovalBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
@@ -29,6 +30,10 @@ const mockSafeRepository = vi.mocked({
 const mockTokenRepository = vi.mocked({
   getToken: vi.fn(),
 } as MockedObject<ITokenRepository>);
+
+const mockLoggingService = vi.mocked({
+  warn: vi.fn(),
+} as MockedObject<ILoggingService>);
 
 function allowanceFor(
   approval: WalletApproval,
@@ -57,6 +62,7 @@ describe('TokenApprovalsService', () => {
       mockTokenApprovalsRepository,
       mockSafeRepository,
       mockTokenRepository,
+      mockLoggingService,
     );
   });
 
@@ -88,51 +94,56 @@ describe('TokenApprovalsService', () => {
     expect(mockTokenApprovalsRepository.getApprovals).not.toHaveBeenCalled();
   });
 
-  it('should return every approval with a current non-zero allowance', async () => {
-    const approval = walletApprovalBuilder().build();
-    const allowance = allowanceFor(approval, faker.number.bigInt({ min: 1n }));
-    const isComplete = faker.datatype.boolean();
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
-      walletApprovalsBuilder()
-        .with('approvals', [approval])
-        .with('isComplete', isComplete)
-        .build(),
-    );
-    mockTokenApprovalsRepository.getAllowances.mockResolvedValue({
-      allowances: [allowance],
-      isComplete: true,
-    });
+  it.each([true, false])(
+    'should return every approval with a current non-zero allowance, complete only when every approval page was read (%s)',
+    async (isComplete) => {
+      const approval = walletApprovalBuilder().build();
+      const allowance = allowanceFor(
+        approval,
+        faker.number.bigInt({ min: 1n }),
+      );
+      mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+        walletApprovalsBuilder()
+          .with('approvals', [approval])
+          .with('isComplete', isComplete)
+          .build(),
+      );
+      mockTokenApprovalsRepository.getAllowances.mockResolvedValue({
+        allowances: [allowance],
+        isComplete: true,
+      });
 
-    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+      const actual = await target.getTokenApprovals({ chainId, safeAddress });
 
-    expect(actual).toEqual({
-      results: [
-        {
-          token: {
-            address: approval.token.address,
-            name: approval.token.name,
-            symbol: approval.token.symbol,
-            decimals: allowance.decimals,
-            logoUri: approval.token.logo,
-            possibleSpam: approval.token.possible_spam,
+      expect(actual).toEqual({
+        results: [
+          {
+            token: {
+              address: approval.token.address,
+              name: approval.token.name,
+              symbol: approval.token.symbol,
+              decimals: allowance.decimals,
+              logoUri: approval.token.logo,
+              possibleSpam: approval.token.possible_spam,
+            },
+            spender: {
+              address: approval.spender.address,
+              name: approval.spender.entity,
+            },
+            allowance: allowance.allowance?.toString(),
           },
-          spender: {
-            address: approval.spender.address,
-            name: approval.spender.entity,
-          },
-          allowance: allowance.allowance?.toString(),
-        },
-      ],
-      isComplete,
-    });
-    expect(mockTokenApprovalsRepository.getAllowances).toHaveBeenCalledWith({
-      chainId,
-      owner: safeAddress,
-      pairs: [
-        { token: approval.token.address, spender: approval.spender.address },
-      ],
-    });
-  });
+        ],
+        isComplete,
+      });
+      expect(mockTokenApprovalsRepository.getAllowances).toHaveBeenCalledWith({
+        chainId,
+        owner: safeAddress,
+        pairs: [
+          { token: approval.token.address, spender: approval.spender.address },
+        ],
+      });
+    },
+  );
 
   it('should name the spender by its address label when there is no entity', async () => {
     const approval = walletApprovalBuilder().build();
@@ -271,20 +282,22 @@ describe('TokenApprovalsService', () => {
     expect(actual.results[0].token.decimals).toBe(open.decimals);
   });
 
-  it('should not read allowances when there are no approvals', async () => {
-    const isComplete = faker.datatype.boolean();
-    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
-      walletApprovalsBuilder()
-        .with('approvals', [])
-        .with('isComplete', isComplete)
-        .build(),
-    );
+  it.each([true, false])(
+    'should not read allowances when there are no approvals (complete: %s)',
+    async (isComplete) => {
+      mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+        walletApprovalsBuilder()
+          .with('approvals', [])
+          .with('isComplete', isComplete)
+          .build(),
+      );
 
-    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+      const actual = await target.getTokenApprovals({ chainId, safeAddress });
 
-    expect(actual).toEqual({ results: [], isComplete });
-    expect(mockTokenApprovalsRepository.getAllowances).not.toHaveBeenCalled();
-  });
+      expect(actual).toEqual({ results: [], isComplete });
+      expect(mockTokenApprovalsRepository.getAllowances).not.toHaveBeenCalled();
+    },
+  );
 
   it('should return an empty, incomplete result when allowances cannot be read', async () => {
     mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
@@ -389,5 +402,30 @@ describe('TokenApprovalsService', () => {
     const actual = await target.getTokenApprovals({ chainId, safeAddress });
 
     expect(actual.results[0].token.logoUri).toBe(approval.token.logo);
+    expect(mockLoggingService.warn).toHaveBeenCalledWith({
+      message: 'Token logo lookup failed, using the provider logo',
+      chainId,
+      tokenAddress: approval.token.address,
+      error: 'Service unavailable',
+    });
+  });
+
+  it('should fall back to the provider logo without a log when the token is unknown', async () => {
+    const approval = walletApprovalBuilder().build();
+    mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
+      walletApprovalsBuilder()
+        .with('approvals', [approval])
+        .with('isComplete', true)
+        .build(),
+    );
+    mockTokenApprovalsRepository.getAllowances.mockResolvedValue({
+      allowances: [allowanceFor(approval, faker.number.bigInt({ min: 1n }))],
+      isComplete: true,
+    });
+
+    const actual = await target.getTokenApprovals({ chainId, safeAddress });
+
+    expect(actual.results[0].token.logoUri).toBe(approval.token.logo);
+    expect(mockLoggingService.warn).not.toHaveBeenCalled();
   });
 });

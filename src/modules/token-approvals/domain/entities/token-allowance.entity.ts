@@ -6,6 +6,8 @@ export type TokenAllowance = z.infer<typeof TokenAllowanceSchema>;
 
 export type TokenAllowances = z.infer<typeof TokenAllowancesSchema>;
 
+export type TokenAllowancePair = Pick<TokenAllowance, 'token' | 'spender'>;
+
 const TokenAllowanceSchema = z.object({
   token: AddressSchema,
   spender: AddressSchema,

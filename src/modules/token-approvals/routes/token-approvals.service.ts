@@ -3,6 +3,12 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 import type {
@@ -24,6 +30,7 @@ export class TokenApprovalsService {
     private readonly safeRepository: ISafeRepository,
     @Inject(ITokenRepository)
     private readonly tokenRepository: ITokenRepository,
+    @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {}
 
   async getTokenApprovals(args: {
@@ -125,6 +132,17 @@ export class TokenApprovalsService {
     settled.forEach((result, index) => {
       if (result.status === 'fulfilled') {
         logoUris.set(addresses[index], result.value.logoUri);
+      } else if (
+        !(
+          result.reason instanceof DataSourceError && result.reason.code === 404
+        )
+      ) {
+        this.loggingService.warn({
+          message: 'Token logo lookup failed, using the provider logo',
+          chainId: args.chainId,
+          tokenAddress: addresses[index],
+          error: asError(result.reason).message,
+        });
       }
     });
     return logoUris;

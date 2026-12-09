@@ -305,6 +305,11 @@ export default () => ({
     multicallAddress:
       process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
       '0xcA11bde05977b3631167028862bE2a173976CA11',
+    // Calldata bytes per aggregate3 eth_call; viem splits a larger read into parallel calls.
+    multicallBatchSize: Number.parseInt(
+      process.env.TOKEN_APPROVALS_MULTICALL_BATCH_SIZE ?? `${1_024}`,
+      10,
+    ),
     rpcTimeoutMilliseconds: Number.parseInt(
       process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${30_000}`,
       10,

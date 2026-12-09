@@ -170,6 +170,7 @@ describe('configuration - tokenApprovals defaults', () => {
     'MORALIS_APPROVALS_MAX_PAGES',
     'MORALIS_TIMEOUT_MILLISECONDS',
     'TOKEN_APPROVALS_MULTICALL_ADDRESS',
+    'TOKEN_APPROVALS_MULTICALL_BATCH_SIZE',
     'TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS',
     'TOKEN_APPROVALS_RATE_LIMIT_MAX',
     'TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS',
@@ -205,6 +206,7 @@ describe('configuration - tokenApprovals defaults', () => {
         timeoutMilliseconds: 30_000,
       },
       multicallAddress: '0xcA11bde05977b3631167028862bE2a173976CA11',
+      multicallBatchSize: 1_024,
       rpcTimeoutMilliseconds: 30_000,
       rateLimit: { max: 1_000, windowSeconds: 86_400 },
     });

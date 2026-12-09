@@ -322,6 +322,7 @@ describe('Configuration validator', () => {
     ['MORALIS_APPROVALS_PAGE_SIZE', '101'],
     ['MORALIS_APPROVALS_MAX_PAGES', '0'],
     ['MORALIS_APPROVALS_MAX_PAGES', '11'],
+    ['TOKEN_APPROVALS_MULTICALL_BATCH_SIZE', '-1'],
   ])('should reject %s=%s', (key, value) => {
     process.env.NODE_ENV = 'production';
     const config = { ...validConfiguration, [key]: value };

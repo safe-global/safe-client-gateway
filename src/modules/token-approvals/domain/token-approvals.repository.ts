@@ -15,6 +15,7 @@ import {
 } from '#/modules/token-approvals/domain/entities/multicall-result.entity';
 import type {
   TokenAllowance,
+  TokenAllowancePair,
   TokenAllowances,
 } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
 import {
@@ -28,6 +29,7 @@ import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private readonly maxPages: number;
   private readonly multicallAddress: Address;
+  private readonly multicallBatchSize: number;
   private readonly rpcTimeoutMilliseconds: number;
   /** Approval reads in progress in this process, by Safe, so concurrent cold requests share one. */
   private readonly inFlightApprovals = new Map<
@@ -48,6 +50,9 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     );
     this.multicallAddress = this.configurationService.getOrThrow<Address>(
       'tokenApprovals.multicallAddress',
+    );
+    this.multicallBatchSize = this.configurationService.getOrThrow<number>(
+      'tokenApprovals.multicallBatchSize',
     );
     this.rpcTimeoutMilliseconds = this.configurationService.getOrThrow<number>(
       'tokenApprovals.rpcTimeoutMilliseconds',
@@ -116,7 +121,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   async getAllowances(args: {
     chainId: string;
     owner: Address;
-    pairs: Array<{ token: Address; spender: Address }>;
+    pairs: Array<TokenAllowancePair>;
   }): Promise<TokenAllowances> {
     if (args.pairs.length === 0) {
       return { allowances: [], isComplete: true };
@@ -129,7 +134,8 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
         message: 'Failed to read token allowances',
         chainId: args.chainId,
         safeAddress: args.owner,
-        error: asError(error).message,
+        // viem's message embeds the RPC URL, which can carry the provider key.
+        error: asError(error).name,
       });
       return { allowances: [], isComplete: false };
     }
@@ -138,10 +144,10 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private async readAllowances(args: {
     chainId: string;
     owner: Address;
-    pairs: Array<{ token: Address; spender: Address }>;
+    pairs: Array<TokenAllowancePair>;
   }): Promise<Array<TokenAllowance>> {
     const tokens = [...new Set(args.pairs.map(({ token }) => token))];
-    // Uncached so a revoke shows at once; one bounded attempt keeps the response fast.
+    // Uncached so a revoke shows at once; one attempt, bounded by the RPC timeout.
     const client = await this.blockchainApiManager.getUncachedApi({
       chainId: args.chainId,
       timeoutMilliseconds: this.rpcTimeoutMilliseconds,
@@ -149,6 +155,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     });
     const results = await client.multicall({
       multicallAddress: this.multicallAddress,
+      batchSize: this.multicallBatchSize,
       allowFailure: true,
       contracts: [
         ...args.pairs.map(({ token, spender }) => ({
