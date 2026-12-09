@@ -40,6 +40,7 @@ import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain
 @Injectable()
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private readonly maxPages: number;
+  private readonly moralisTimeoutMilliseconds: number;
   private readonly multicallAddress: Address;
   private readonly multicallBatchSize: number;
   private readonly isolatedReadBatchSize: number;
@@ -61,6 +62,10 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     this.maxPages = this.configurationService.getOrThrow<number>(
       'tokenApprovals.moralis.maxPages',
     );
+    this.moralisTimeoutMilliseconds =
+      this.configurationService.getOrThrow<number>(
+        'tokenApprovals.moralis.timeoutMilliseconds',
+      );
     this.multicallAddress = this.configurationService.getOrThrow<Address>(
       'tokenApprovals.multicallAddress',
     );
@@ -101,14 +106,29 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   }): Promise<WalletApprovals> {
     const approvals: Array<WalletApproval> = [];
     let cursor: string | null = null;
+    // One deadline for every page, so the first page of a wallet Moralis has not indexed yet gets the most time.
+    const deadlineAt = Date.now() + this.moralisTimeoutMilliseconds;
 
     for (let page = 0; page < this.maxPages; page++) {
+      const timeoutMilliseconds = deadlineAt - Date.now();
+      // Only a later page can find the deadline spent: keep what was read.
+      if (timeoutMilliseconds <= 0) {
+        this.loggingService.warn({
+          type: LogType.TokenApprovalsDegradedServe,
+          message: 'Token approvals deadline reached, returning partial result',
+          chainId: args.chainId,
+          safeAddress: args.safeAddress,
+          page,
+        });
+        return { approvals, isComplete: false };
+      }
       try {
         // Each page needs the previous page's cursor, so pages are sequential.
         const raw = await this.moralisApi.getWalletApprovals({
           chainId: args.chainId,
           safeAddress: args.safeAddress,
           cursor,
+          timeoutMilliseconds,
         });
         const parsed = WalletApprovalsPageSchema.parse(raw);
         approvals.push(...parsed.result);

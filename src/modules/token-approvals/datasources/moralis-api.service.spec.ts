@@ -44,10 +44,6 @@ describe('MoralisApi', () => {
     });
     fakeConfigurationService.set('tokenApprovals.moralis.pageSize', pageSize);
     fakeConfigurationService.set(
-      'tokenApprovals.moralis.timeoutMilliseconds',
-      timeoutMilliseconds,
-    );
-    fakeConfigurationService.set(
       'expirationTimeInSeconds.tokenApprovals',
       expireTimeSeconds,
     );
@@ -88,6 +84,7 @@ describe('MoralisApi', () => {
         chainId,
         safeAddress,
         cursor: null,
+        timeoutMilliseconds,
       });
 
       expect(actual).toBe(page);
@@ -120,6 +117,7 @@ describe('MoralisApi', () => {
         chainId,
         safeAddress,
         cursor,
+        timeoutMilliseconds,
       });
 
       expect(mockDataSource.get).toHaveBeenCalledWith(
@@ -147,6 +145,7 @@ describe('MoralisApi', () => {
         chainId,
         safeAddress,
         cursor: null,
+        timeoutMilliseconds,
       });
 
       expect(mockDataSource.get).toHaveBeenCalledWith(
@@ -165,6 +164,7 @@ describe('MoralisApi', () => {
           chainId: otherChainId,
           safeAddress,
           cursor: null,
+          timeoutMilliseconds,
         }),
       ).rejects.toThrow(
         new DataSourceError(
@@ -193,6 +193,7 @@ describe('MoralisApi', () => {
           chainId,
           safeAddress,
           cursor: null,
+          timeoutMilliseconds,
         }),
       ).rejects.toEqual(
         new DataSourceError(
@@ -211,6 +212,7 @@ describe('MoralisApi', () => {
           chainId,
           safeAddress,
           cursor: null,
+          timeoutMilliseconds,
         }),
       ).rejects.toEqual(
         new DataSourceError(

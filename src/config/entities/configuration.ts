@@ -298,7 +298,7 @@ export default () => ({
         10,
       ),
       timeoutMilliseconds: Number.parseInt(
-        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${10_000}`,
+        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${25_000}`,
         10,
       ),
     },

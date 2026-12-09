@@ -220,8 +220,11 @@ describe('TokenApprovalsController', () => {
               defaultConfiguration.tokenApprovals.moralis.chains[chain.chainId],
             limit: defaultConfiguration.tokenApprovals.moralis.pageSize,
           },
-          timeout:
+          // The first page gets the whole deadline, less the time to reach the call.
+          timeout: expect.closeTo(
             defaultConfiguration.tokenApprovals.moralis.timeoutMilliseconds,
+            -3,
+          ),
         },
       });
       expect(blockchainApiManager.getUncachedApi).toHaveBeenCalledWith({

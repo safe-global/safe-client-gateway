@@ -22,8 +22,9 @@ import type { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.m
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { MoralisApi } from '#/modules/token-approvals/datasources/moralis-api.service';
 import { walletApprovalsPageBuilder } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
+import type { WalletApprovalsPage } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import { TokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository';
-import { rawify } from '#/validation/entities/raw.entity';
+import { type Raw, rawify } from '#/validation/entities/raw.entity';
 
 const mockMoralisApi = vi.mocked({
   isSupportedChain: vi.fn(),
@@ -87,6 +88,7 @@ describe('TokenApprovalsRepository', () => {
   const multicallAddress = randomAddress();
   let maxPages: number;
   let rpcTimeoutMilliseconds: number;
+  let moralisTimeoutMilliseconds: number;
   let multicallBatchSize: number;
   let isolatedReadBatchSize: number;
   let target: TokenApprovalsRepository;
@@ -96,6 +98,11 @@ describe('TokenApprovalsRepository', () => {
     const fakeConfigurationService = new FakeConfigurationService();
     rpcTimeoutMilliseconds = faker.number.int({ min: 500, max: 2_000 });
     fakeConfigurationService.set('tokenApprovals.moralis.maxPages', maxPages);
+    moralisTimeoutMilliseconds = faker.number.int({ min: 1_000, max: 5_000 });
+    fakeConfigurationService.set(
+      'tokenApprovals.moralis.timeoutMilliseconds',
+      moralisTimeoutMilliseconds,
+    );
     fakeConfigurationService.set(
       'tokenApprovals.rpcTimeoutMilliseconds',
       rpcTimeoutMilliseconds,
@@ -223,6 +230,7 @@ describe('TokenApprovalsRepository', () => {
         chainId,
         safeAddress,
         cursor: null,
+        timeoutMilliseconds: expect.any(Number),
       });
     });
 
@@ -245,6 +253,7 @@ describe('TokenApprovalsRepository', () => {
         chainId,
         safeAddress,
         cursor,
+        timeoutMilliseconds: expect.any(Number),
       });
     });
 
@@ -324,6 +333,91 @@ describe('TokenApprovalsRepository', () => {
       const actual = await target.getApprovals({ chainId, safeAddress });
 
       expect(actual.approvals).toEqual(page.result);
+    });
+  });
+
+  describe('getApprovals deadline', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function delayedPage(
+      page: WalletApprovalsPage,
+      delayMilliseconds: number,
+    ): Promise<Raw<WalletApprovalsPage>> {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(rawify(page));
+        }, delayMilliseconds);
+      });
+    }
+
+    it('should give the first page the whole deadline and a later page only what is left', async () => {
+      const safeAddress = randomAddress();
+      const cursor = faker.string.alphanumeric({ length: 40 });
+      const elapsed = faker.number.int({
+        min: 1,
+        max: moralisTimeoutMilliseconds - 1,
+      });
+      mockMoralisApi.getWalletApprovals
+        .mockReturnValueOnce(
+          delayedPage(
+            walletApprovalsPageBuilder().with('cursor', cursor).build(),
+            elapsed,
+          ),
+        )
+        .mockResolvedValueOnce(
+          rawify(walletApprovalsPageBuilder().with('cursor', null).build()),
+        );
+
+      const actual = target.getApprovals({ chainId, safeAddress });
+      await vi.advanceTimersByTimeAsync(elapsed);
+
+      await expect(actual).resolves.toEqual(
+        expect.objectContaining({ isComplete: true }),
+      );
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenNthCalledWith(1, {
+        chainId,
+        safeAddress,
+        cursor: null,
+        timeoutMilliseconds: moralisTimeoutMilliseconds,
+      });
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenNthCalledWith(2, {
+        chainId,
+        safeAddress,
+        cursor,
+        timeoutMilliseconds: moralisTimeoutMilliseconds - elapsed,
+      });
+    });
+
+    it('should return what was read without asking for another page once the deadline is spent', async () => {
+      const safeAddress = randomAddress();
+      const first = walletApprovalsPageBuilder()
+        .with('cursor', faker.string.alphanumeric({ length: 40 }))
+        .build();
+      mockMoralisApi.getWalletApprovals.mockReturnValueOnce(
+        delayedPage(first, moralisTimeoutMilliseconds),
+      );
+
+      const actual = target.getApprovals({ chainId, safeAddress });
+      await vi.advanceTimersByTimeAsync(moralisTimeoutMilliseconds);
+
+      await expect(actual).resolves.toEqual({
+        approvals: first.result,
+        isComplete: false,
+      });
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(1);
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        type: LogType.TokenApprovalsDegradedServe,
+        message: 'Token approvals deadline reached, returning partial result',
+        chainId,
+        safeAddress,
+        page: 1,
+      });
     });
   });
 

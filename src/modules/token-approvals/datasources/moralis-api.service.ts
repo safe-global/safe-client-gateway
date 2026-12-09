@@ -21,7 +21,6 @@ export class MoralisApi {
   private readonly baseUri: string;
   private readonly chains: Record<string, string>;
   private readonly pageSize: number;
-  private readonly timeoutMilliseconds: number;
   private readonly expireTimeSeconds: number;
   private readonly notFoundExpireTimeSeconds: number;
 
@@ -43,9 +42,6 @@ export class MoralisApi {
     this.pageSize = this.configurationService.getOrThrow<number>(
       'tokenApprovals.moralis.pageSize',
     );
-    this.timeoutMilliseconds = this.configurationService.getOrThrow<number>(
-      'tokenApprovals.moralis.timeoutMilliseconds',
-    );
     this.expireTimeSeconds = this.configurationService.getOrThrow<number>(
       'expirationTimeInSeconds.tokenApprovals',
     );
@@ -63,6 +59,7 @@ export class MoralisApi {
     chainId: string;
     safeAddress: Address;
     cursor: string | null;
+    timeoutMilliseconds: number;
   }): Promise<Raw<WalletApprovalsPage>> {
     const chain = this.chains[args.chainId];
     if (!chain) {
@@ -92,7 +89,7 @@ export class MoralisApi {
         networkRequest: {
           headers: this.apiKey ? { [MORALIS_API_KEY_HEADER]: this.apiKey } : {},
           params,
-          timeout: this.timeoutMilliseconds,
+          timeout: args.timeoutMilliseconds,
         },
       });
     } catch (error) {
