@@ -1469,6 +1469,27 @@ describe('Space Policies Controller', () => {
       expect(networkService.post).not.toHaveBeenCalled();
     });
 
+    it('should check the plan before the payload: an unknown policy contract on a space without policies gets 402, not 422', async () => {
+      mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+        withPolicies: false,
+      });
+      const policy = getAddress(faker.finance.ethereumAddress());
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(unverifiedBody(policy))
+        .expect(402)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'FEATURE_NOT_GRANTED',
+            feature: 'policies',
+          }),
+        );
+    });
+
     it('should reject a root stored under the plan once the plan no longer grants policies', async () => {
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
       const { accessToken, spaceId, id } = await createSpaceWithSafe({

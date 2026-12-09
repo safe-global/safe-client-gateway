@@ -342,6 +342,19 @@ describe('PolicyConfigurationRequestsService', () => {
     );
   });
 
+  it('should reject a space whose plan does not grant policies before validating its policies', async () => {
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(
+      target.create({
+        ...request,
+        payload: validPayload(getAddress(faker.finance.ethereumAddress())),
+      }),
+    ).rejects.toThrow(new FeatureNotGrantedError('policies'));
+  });
+
   it('should not check the plan of a caller who is not a member of the space', async () => {
     membersRepository.findOne.mockResolvedValue(null);
 

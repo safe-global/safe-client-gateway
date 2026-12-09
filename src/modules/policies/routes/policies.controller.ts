@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -28,6 +29,7 @@ import type { Address, Hex } from 'viem';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
+import { FeatureNotGrantedExceptionFilter } from '#/modules/entitlements/domain/exception-filters/feature-not-granted.exception-filter';
 import {
   CreatePolicyConfigurationRequestDto,
   type CreatePolicyConfigurationRequestPayload,
@@ -98,6 +100,7 @@ export class PoliciesController {
       'The Space has no policies entitlement; nothing is stored. The body carries `{ code: "FEATURE_NOT_GRANTED", feature }`',
   })
   @Post('requests')
+  @UseFilters(FeatureNotGrantedExceptionFilter)
   public async createConfigurationRequest(
     @Param('spaceId', SpaceIdPipe) spaceId: number,
     @Param('chainId', new ValidationPipe(ChainIdSchema)) chainId: string,
