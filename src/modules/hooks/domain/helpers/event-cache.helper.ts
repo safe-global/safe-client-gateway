@@ -436,7 +436,7 @@ export class EventCacheHelper {
     data: Hex,
     callee: Address,
   ): Array<{ safeAddress: Address; safeTxHash: Hex }> {
-    const approvedHash = this.decodeApprovedHash(data);
+    const approvedHash = this.safeDecoder.decodeApprovedHash(data);
     if (approvedHash) {
       return [{ safeAddress: callee, safeTxHash: approvedHash }];
     }
@@ -448,27 +448,6 @@ export class EventCacheHelper {
     }
 
     return [];
-  }
-
-  /**
-   * Returns the approved child `safeTxHash` if `data` is an `approveHash` call,
-   * otherwise null.
-   *
-   * `isApproveHash` only matches the 4-byte selector, so the decode try/catch is
-   * the real trust boundary: any non-`approveHash` call that happens to share
-   * the selector (or truncated calldata) fails to decode and is treated as
-   * "not an approveHash", so cache invalidation never breaks on malformed input.
-   */
-  private decodeApprovedHash(data: Hex): Hex | null {
-    if (!this.safeDecoder.helpers.isApproveHash(data)) {
-      return null;
-    }
-    try {
-      const decoded = this.safeDecoder.decodeFunctionData({ data });
-      return decoded.functionName === 'approveHash' ? decoded.args[0] : null;
-    } catch {
-      return null;
-    }
   }
 
   private onTransactionEventNewConfirmation(

@@ -369,6 +369,7 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
+    POLICIES_INDEXER_LAG_SECONDS: z.coerce.number().int().min(0).optional(),
     // Policy indexer configuration
     POLICY_INDEXER_BASE_URI: z.url().optional(),
     POLICY_INDEXER_API_KEY: z.string().trim().min(1).optional(),

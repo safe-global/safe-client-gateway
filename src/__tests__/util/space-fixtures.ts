@@ -79,10 +79,15 @@ export async function grantEntitlements(args: {
   entitlementsService: EntitlementsService;
   spaceId: number;
   entitlements: Array<{ featureKey: FeatureKey; quota: number | null }>;
+  upstreamSubscriptionId?: string;
 }): Promise<void> {
+  const builder = materializedSubscriptionBuilder();
+  if (args.upstreamSubscriptionId) {
+    builder.with('upstreamSubscriptionId', args.upstreamSubscriptionId);
+  }
   await args.entitlementsService.materializeFromEvent({
     spaceId: args.spaceId,
-    subscription: materializedSubscriptionBuilder()
+    subscription: builder
       .with('status', 'active')
       .with(
         'entitlements',

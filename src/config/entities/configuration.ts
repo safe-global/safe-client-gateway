@@ -1006,6 +1006,11 @@ export default () => ({
       process.env.POLICIES_CONFIGURATION_REQUEST_RETENTION_DAYS ?? `${60}`,
       10,
     ),
+    /** How long after an execution the policy indexer may still lag behind it. */
+    indexerLagSeconds: Number.parseInt(
+      process.env.POLICIES_INDEXER_LAG_SECONDS ?? `${300}`,
+      10,
+    ),
     indexer: {
       baseUri: process.env.POLICY_INDEXER_BASE_URI || 'POLICY_INDEXER_BASE_URI',
       apiKey: process.env.POLICY_INDEXER_API_KEY,

@@ -11,6 +11,7 @@ import {
 } from '#/domain/common/constants';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
+import type { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import type { IDataDecoderRepository } from '#/modules/data-decoder/domain/v2/data-decoder.repository.interface';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -18,7 +19,14 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import type { SafeRepository } from '#/modules/safe/domain/safe.repository';
 import type { ITokenRepository } from '#/modules/tokens/domain/token.repository.interface';
+import { WORKSPACE_NOTES_FLAG } from '#/modules/transactions/routes/constants';
+import {
+  nestedTransactionDtoBuilder,
+  proposeTransactionDtoBuilder,
+} from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
+import type { ProposeTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import { ConflictHeaderQueuedItem } from '#/modules/transactions/routes/entities/queued-items/conflict-header-queued-item.entity';
+import { PUBLIC_NOTES_READ_ONLY_MESSAGE } from '#/modules/transactions/routes/helpers/public-note.helper';
 import type { ModuleTransactionMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction.mapper';
 import type { ModuleTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction-details.mapper';
 import type { MultisigTransactionMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction.mapper';
@@ -34,7 +42,12 @@ import type { AddressInfoHelper } from '#/routes/common/address-info/address-inf
 const mockSafeRepository = {
   getSafe: vi.fn(),
   getTransactionQueueForSafes: vi.fn(),
+  proposeTransaction: vi.fn(),
 } as unknown as MockedObject<SafeRepository>;
+
+const mockFeatureFlagService = {
+  isFeatureEnabled: vi.fn(),
+} as MockedObject<IFeatureFlagService>;
 
 const mockQueuedItemsMapper = {
   getQueuedItems: vi.fn(),
@@ -73,6 +86,7 @@ describe('TransactionsService', () => {
       {} as ITokenRepository,
       configurationService,
       {} as AddressInfoHelper,
+      mockFeatureFlagService,
     );
     mockQueuedItemsMapper.getQueuedItems.mockResolvedValue([]);
   });
@@ -553,6 +567,110 @@ describe('TransactionsService', () => {
       expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(
         SAFE_QUEUE_SERVICE_MAX_SAFES + 1,
       );
+    });
+  });
+
+  describe('submitProposal', () => {
+    function originWithNote(): string {
+      return JSON.stringify({
+        name: faker.company.name(),
+        url: faker.internet.url({ appendSlash: false }),
+        note: faker.lorem.sentence(),
+      });
+    }
+
+    const publicNoteCases: Array<[string, () => ProposeTransactionDto]> = [
+      [
+        'on the proposal',
+        (): ProposeTransactionDto =>
+          proposeTransactionDtoBuilder()
+            .with('origin', originWithNote())
+            .build(),
+      ],
+      [
+        'on the child',
+        (): ProposeTransactionDto =>
+          proposeTransactionDtoBuilder()
+            .with(
+              'nestedTransaction',
+              nestedTransactionDtoBuilder()
+                .with('notes', faker.lorem.words(3))
+                .build(),
+            )
+            .build(),
+      ],
+    ];
+
+    it.each(publicNoteCases)(
+      'rejects a public note %s on a chain with Workspace notes, without proposing',
+      async (_, buildProposal) => {
+        const chainId = faker.string.numeric();
+        const proposeTransactionDto = buildProposal();
+        mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(true);
+
+        await expect(
+          target.submitProposal({
+            chainId,
+            safeAddress: getAddress(faker.finance.ethereumAddress()),
+            proposeTransactionDto,
+          }),
+        ).rejects.toThrow(
+          expect.objectContaining({
+            message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
+            status: HttpStatus.UNPROCESSABLE_ENTITY,
+          }),
+        );
+        expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+          chainId,
+          WORKSPACE_NOTES_FLAG,
+        );
+        expect(mockSafeRepository.proposeTransaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(publicNoteCases)(
+      'proposes a public note %s on a chain without Workspace notes',
+      async (_, buildProposal) => {
+        const chainId = faker.string.numeric();
+        const safeAddress = getAddress(faker.finance.ethereumAddress());
+        const proposeTransactionDto = buildProposal();
+        mockFeatureFlagService.isFeatureEnabled.mockResolvedValue(false);
+
+        await target.submitProposal({
+          chainId,
+          safeAddress,
+          proposeTransactionDto,
+        });
+
+        expect(mockFeatureFlagService.isFeatureEnabled).toHaveBeenCalledWith(
+          chainId,
+          WORKSPACE_NOTES_FLAG,
+        );
+        expect(mockSafeRepository.proposeTransaction).toHaveBeenCalledWith({
+          chainId,
+          safeAddress,
+          proposeTransactionDto,
+        });
+      },
+    );
+
+    it('proposes without reading the flag when the proposal has no public note', async () => {
+      const chainId = faker.string.numeric();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const proposeTransactionDto = proposeTransactionDtoBuilder().build();
+
+      await target.submitProposal({
+        chainId,
+        safeAddress,
+        proposeTransactionDto,
+      });
+
+      expect(mockFeatureFlagService.isFeatureEnabled).not.toHaveBeenCalled();
+      expect(mockSafeRepository.proposeTransaction).toHaveBeenCalledWith({
+        chainId,
+        safeAddress,
+        proposeTransactionDto,
+      });
     });
   });
 });
