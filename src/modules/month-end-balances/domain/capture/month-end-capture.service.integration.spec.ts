@@ -247,7 +247,7 @@ describe('MonthEndCaptureService', () => {
         }
         return Promise.reject(
           chainId === unlistedChain.chainId
-            ? new DataSourceError('Not found', 404)
+            ? new DataSourceError(faker.lorem.sentence(), 404)
             : new Error(`No chain ${chainId}`),
         );
       }),
@@ -300,6 +300,7 @@ describe('MonthEndCaptureService', () => {
           findAllBySpaceId: vi.fn().mockResolvedValue([]),
         } as MockedObject<IAddressBookItemsRepository>,
         chainsRepository,
+        mockLoggingService,
       ),
       monthEndBalancesRepository,
       safeFetcher,

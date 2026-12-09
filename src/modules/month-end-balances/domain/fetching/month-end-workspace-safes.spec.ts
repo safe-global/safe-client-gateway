@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
+import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
+import { LogType } from '#/domain/common/entities/log-type.entity';
 import { DataSourceError } from '#/domain/errors/data-source.error';
+import type { ILoggingService } from '#/logging/logging.interface';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import {
   chainBuilder,
@@ -10,7 +13,6 @@ import {
 } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import { MonthEndWorkspaceSafes } from '#/modules/month-end-balances/domain/fetching/month-end-workspace-safes';
-import { spaceSafeBuilder } from '#/modules/spaces/datasources/safes/entities/__tests__/space-safes.entity.db.builder';
 import type { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
 import { spaceSettingsBuilder } from '#/modules/spaces/domain/entities/__tests__/space-settings.builder';
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -28,6 +30,7 @@ const addressBookItemsRepository = {
 const chainsRepository = {
   getChain: vi.fn(),
 } as MockedObject<IChainsRepository>;
+const loggingService = { warn: vi.fn() } as MockedObject<ILoggingService>;
 
 describe('MonthEndWorkspaceSafes', () => {
   const spaceId = faker.number.int({ min: 1 });
@@ -36,8 +39,7 @@ describe('MonthEndWorkspaceSafes', () => {
   let workspaceSafes: MonthEndWorkspaceSafes;
 
   function safeOn(chainId: Chain['chainId']) {
-    const { address } = spaceSafeBuilder().build();
-    return { chainId, address };
+    return { chainId, address: getAddress(faker.finance.ethereumAddress()) };
   }
 
   function chainOn(chainId: Chain['chainId'], isTestnet: boolean): Chain {
@@ -63,6 +65,7 @@ describe('MonthEndWorkspaceSafes', () => {
       spaceSafesRepository,
       addressBookItemsRepository,
       chainsRepository,
+      loggingService,
     );
     spacesRepository.findSettingsById.mockResolvedValue(
       spaceSettingsBuilder().build(),
@@ -78,12 +81,18 @@ describe('MonthEndWorkspaceSafes', () => {
     ]);
     listOnly(
       chainOn(listedChainId, false),
-      new DataSourceError('Not found', 404),
+      new DataSourceError(faker.lorem.sentence(), 404),
     );
 
     const { safes } = await workspaceSafes.find(spaceId);
 
     expect(safes).toEqual([expect.objectContaining(listed)]);
+    expect(loggingService.warn).toHaveBeenCalledExactlyOnceWith({
+      type: LogType.MonthEndChainNotFound,
+      source: MonthEndWorkspaceSafes.name,
+      event: 'Chain not found, its Safes are left out',
+      chainId: otherChainId,
+    });
   });
 
   it('leaves out a Safe on a testnet', async () => {
@@ -99,6 +108,7 @@ describe('MonthEndWorkspaceSafes', () => {
     const { safes } = await workspaceSafes.find(spaceId);
 
     expect(safes).toEqual([expect.objectContaining(onMainnet)]);
+    expect(loggingService.warn).not.toHaveBeenCalled();
   });
 
   it('fails when a chain cannot be read for another reason', async () => {
@@ -106,7 +116,10 @@ describe('MonthEndWorkspaceSafes', () => {
       safeOn(listedChainId),
       safeOn(otherChainId),
     ]);
-    const error = new DataSourceError('Bad gateway', 502);
+    const error = new DataSourceError(
+      faker.lorem.sentence(),
+      faker.helpers.arrayElement([400, 429, 500, 502, 503]),
+    );
     listOnly(chainOn(listedChainId, false), error);
 
     await expect(workspaceSafes.find(spaceId)).rejects.toBe(error);

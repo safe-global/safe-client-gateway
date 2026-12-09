@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { DataSourceError } from '#/domain/errors/data-source.error';
+import { Inject, Injectable } from '@nestjs/common';
+import { LogType } from '#/domain/common/entities/log-type.entity';
+import { ILoggingService, LoggingService } from '#/logging/logging.interface';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import type {
   MonthEndBalanceRow,
   MonthEndSafeIdentity,
 } from '#/modules/month-end-balances/domain/entities/month-end-balance.entity';
+import { isNotFound } from '#/modules/month-end-balances/domain/helpers/month-end-fetch-error.helpers';
 import { findSafeName } from '#/modules/month-end-balances/domain/helpers/month-end-safe.helpers';
 import { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -24,6 +26,8 @@ export class MonthEndWorkspaceSafes {
     private readonly addressBookItemsRepository: IAddressBookItemsRepository,
     @Inject(IChainsRepository)
     private readonly chainsRepository: IChainsRepository,
+    @Inject(LoggingService)
+    private readonly loggingService: ILoggingService,
   ) {}
 
   /**
@@ -69,18 +73,24 @@ export class MonthEndWorkspaceSafes {
     return safes.filter((safe) => mainnets.has(safe.chainId));
   }
 
-  /** @returns null for a chain that the config service does not know */
+  /**
+   * @returns null for a chain that the config service does not know. The log
+   *   lets a month end that misses a Safe be traced back to its chain.
+   */
   private async findChain(chainId: Chain['chainId']): Promise<Chain | null> {
     try {
       return await this.chainsRepository.getChain(chainId);
     } catch (error) {
-      if (
-        error instanceof DataSourceError &&
-        error.code === HttpStatus.NOT_FOUND
-      ) {
-        return null;
+      if (!isNotFound(error)) {
+        throw error;
       }
-      throw error;
+      this.loggingService.warn({
+        type: LogType.MonthEndChainNotFound,
+        source: MonthEndWorkspaceSafes.name,
+        event: 'Chain not found, its Safes are left out',
+        chainId,
+      });
+      return null;
     }
   }
 }
