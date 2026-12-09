@@ -473,7 +473,7 @@ export class SpaceTransactionNotesService {
           safeAddress: args.target.safeAddress,
           safeTxHash: args.target.safeTxHash,
           safeVersion: safe.version,
-          error: asError(error).name,
+          errorName: asError(error).name,
         });
       }
     }

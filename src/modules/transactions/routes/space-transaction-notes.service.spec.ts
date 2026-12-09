@@ -470,7 +470,7 @@ describe('SpaceTransactionNotesService', () => {
         safeAddress: dto.to,
         safeTxHash: childHash,
         safeVersion: null,
-        error: 'Error',
+        errorName: 'Error',
       });
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
       expect(notesRepository.create).not.toHaveBeenCalled();
@@ -502,7 +502,7 @@ describe('SpaceTransactionNotesService', () => {
         safeAddress: dto.to,
         safeTxHash: childHash,
         safeVersion: childSafe.version,
-        error: 'SyntaxError',
+        errorName: 'SyntaxError',
       });
       expect(loggingService.debug).toHaveBeenCalledTimes(1);
     });
