@@ -470,8 +470,6 @@ export class SpaceTransactionNotesService {
         this.loggingService.debug({
           message: 'Nested transaction not hashed',
           chainId: args.target.chainId,
-          safeAddress: args.target.safeAddress,
-          safeTxHash: args.target.safeTxHash,
           safeVersion: safe.version,
           errorName: asError(error).name,
         });

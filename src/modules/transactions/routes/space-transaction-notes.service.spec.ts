@@ -451,7 +451,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('rejects a nested proposal on a Safe with no version, and logs why', async () => {
-      const { dto, childHash } = nestedProposal({ chainId });
+      const { dto } = nestedProposal({ chainId });
       safeRepository.getSafe.mockResolvedValue(
         safeBuilder().with('address', dto.to).with('version', null).build(),
       );
@@ -467,8 +467,6 @@ describe('SpaceTransactionNotesService', () => {
       expect(loggingService.debug).toHaveBeenCalledWith({
         message: 'Nested transaction not hashed',
         chainId,
-        safeAddress: dto.to,
-        safeTxHash: childHash,
         safeVersion: null,
         errorName: 'Error',
       });
@@ -477,7 +475,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('logs no client input when a nested transaction value cannot be hashed', async () => {
-      const { dto, childHash, childSafe, nestedTransaction } = nestedProposal({
+      const { dto, childSafe, nestedTransaction } = nestedProposal({
         chainId,
       });
       const value = `${faker.number.int({ min: 1, max: 9 })}.5`;
@@ -499,8 +497,6 @@ describe('SpaceTransactionNotesService', () => {
       expect(loggingService.debug).toHaveBeenCalledWith({
         message: 'Nested transaction not hashed',
         chainId,
-        safeAddress: dto.to,
-        safeTxHash: childHash,
         safeVersion: childSafe.version,
         errorName: 'SyntaxError',
       });
