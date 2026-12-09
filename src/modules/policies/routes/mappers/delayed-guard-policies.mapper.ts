@@ -256,7 +256,7 @@ export class DelayedGuardPoliciesMapper {
         safeTxHash: transaction.safeTxHash,
       };
 
-      const calls = queuedCalls({
+      return queuedCalls({
         chainId: args.safe.chainId,
         transaction,
         multiSendDecoder: this.multiSendDecoder,
@@ -271,11 +271,11 @@ export class DelayedGuardPoliciesMapper {
             context,
           });
           return decoded ? [decoded] : [];
-        });
-
-      return calls.filter(
-        (call, index) => !this.isReRequested(call, calls.slice(index + 1)),
-      );
+        })
+        .filter(
+          (call, index, calls) =>
+            !this.isReRequested(call, calls.slice(index + 1)),
+        );
     });
   }
 
