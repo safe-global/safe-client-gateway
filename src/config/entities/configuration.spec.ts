@@ -204,12 +204,12 @@ describe('configuration - tokenApprovals defaults', () => {
         chains: { '1': 'eth', '137': 'polygon', '11155111': 'sepolia' },
         pageSize: 100,
         maxPages: 2,
-        timeoutMilliseconds: 30_000,
+        timeoutMilliseconds: 10_000,
       },
       multicallAddress: '0xcA11bde05977b3631167028862bE2a173976CA11',
       multicallBatchSize: 1_024,
       isolatedReadBatchSize: 10,
-      rpcTimeoutMilliseconds: 30_000,
+      rpcTimeoutMilliseconds: 15_000,
       rateLimit: { max: 1_000, windowSeconds: 86_400 },
     });
   });

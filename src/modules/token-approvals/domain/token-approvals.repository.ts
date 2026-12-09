@@ -143,8 +143,24 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     if (args.pairs.length === 0) {
       return { allowances: [], isComplete: true };
     }
+    // Bounds the whole read, re-reads included, so the request finishes well inside the proxy timeout.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort(
+        new DOMException('Allowance read deadline exceeded', 'TimeoutError'),
+      );
+    }, this.rpcTimeoutMilliseconds);
     try {
-      const allowances = await this.readAllowances(args);
+      const allowances = await Promise.race([
+        this.readAllowances({ ...args, signal: deadline.signal }),
+        new Promise<never>((_, reject) => {
+          deadline.signal.addEventListener(
+            'abort',
+            () => reject(deadline.signal.reason),
+            { once: true },
+          );
+        }),
+      ]);
       return { allowances, isComplete: true };
     } catch (error) {
       this.loggingService.warn({
@@ -156,6 +172,8 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
         error: asError(error).name,
       });
       return { allowances: [], isComplete: false };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -163,6 +181,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     chainId: string;
     owner: Address;
     pairs: Array<TokenAllowancePair>;
+    signal: AbortSignal;
   }): Promise<Array<TokenAllowance>> {
     const pairsByToken = new Map<Address, Array<TokenAllowancePair>>();
     for (const pair of args.pairs) {
@@ -172,7 +191,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       ]);
     }
     const tokenPairs = [...pairsByToken.values()];
-    // Uncached so a revoke shows at once; one attempt, bounded by the RPC timeout.
+    // Uncached so a revoke shows at once; one attempt per call.
     const client = await this.blockchainApiManager.getUncachedApi({
       chainId: args.chainId,
       timeoutMilliseconds: this.rpcTimeoutMilliseconds,
@@ -198,7 +217,12 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       allowFailure: true,
       contracts,
     });
-    await this.isolateFailedBatches({ client, contracts, results });
+    await this.isolateFailedBatches({
+      client,
+      contracts,
+      results,
+      signal: args.signal,
+    });
 
     let offset = 0;
     return tokenPairs.flatMap((pairs) => {
@@ -224,6 +248,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     client: PublicClient;
     contracts: Array<ContractFunctionParameters>;
     results: Array<MulticallResponse>;
+    signal: AbortSignal;
   }): Promise<void> {
     const failed = args.results.flatMap((result, index) =>
       isBatchFailure(result) ? [index] : [],
@@ -246,6 +271,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       failed,
       this.isolatedReadBatchSize,
       async (index): Promise<MulticallResponse> => {
+        args.signal.throwIfAborted();
         // Once the RPC has failed a re-read, the rest would only wait on it too.
         if (rpc.failure) {
           throw rpc.failure;

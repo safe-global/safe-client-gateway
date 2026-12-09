@@ -298,7 +298,7 @@ export default () => ({
         10,
       ),
       timeoutMilliseconds: Number.parseInt(
-        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${30_000}`,
+        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${10_000}`,
         10,
       ),
     },
@@ -316,7 +316,7 @@ export default () => ({
       10,
     ),
     rpcTimeoutMilliseconds: Number.parseInt(
-      process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${30_000}`,
+      process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${15_000}`,
       10,
     ),
     rateLimit: {

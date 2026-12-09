@@ -790,4 +790,88 @@ describe('TokenApprovalsRepository', () => {
       expect(mockMoralisApi.clearWalletApprovals).not.toHaveBeenCalled();
     });
   });
+
+  describe('getAllowances deadline', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should return an incomplete result when the read outlasts the deadline', async () => {
+      const owner = randomAddress();
+      mockMulticall.mockReturnValue(new Promise(() => {}));
+
+      const actual = target.getAllowances({
+        chainId,
+        owner,
+        pairs: [{ token: randomAddress(), spender: randomAddress() }],
+      });
+      await vi.advanceTimersByTimeAsync(rpcTimeoutMilliseconds);
+
+      await expect(actual).resolves.toEqual({
+        allowances: [],
+        isComplete: false,
+      });
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        type: LogType.TokenApprovalsDegradedServe,
+        message: 'Failed to read token allowances',
+        chainId,
+        safeAddress: owner,
+        error: 'TimeoutError',
+      });
+    });
+
+    it('should send no more re-reads once the deadline has passed', async () => {
+      const owner = randomAddress();
+      const token = randomAddress();
+      const pairs = Array.from({ length: isolatedReadBatchSize }, () => ({
+        token,
+        spender: randomAddress(),
+      }));
+      const batchError = failedBatch(
+        new BaseError('Transaction creation failed'),
+      );
+      mockMulticall.mockResolvedValueOnce(
+        Array.from({ length: pairs.length + 1 }, () => ({
+          status: 'failure',
+          error: batchError,
+        })),
+      );
+      mockMulticall.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              resolve([{ status: 'success', result: 1n }]);
+            }, rpcTimeoutMilliseconds);
+          }),
+      );
+
+      const actual = target.getAllowances({ chainId, owner, pairs });
+      await vi.advanceTimersByTimeAsync(rpcTimeoutMilliseconds * 3);
+
+      await expect(actual).resolves.toEqual({
+        allowances: [],
+        isComplete: false,
+      });
+      expect(mockMulticall).toHaveBeenCalledTimes(1 + isolatedReadBatchSize);
+    });
+
+    it('should stop the deadline timer once the read has finished', async () => {
+      mockMulticall.mockResolvedValue([
+        { status: 'success', result: faker.number.bigInt({ min: 1n }) },
+        { status: 'success', result: faker.number.int({ min: 0, max: 18 }) },
+      ]);
+
+      await target.getAllowances({
+        chainId,
+        owner: randomAddress(),
+        pairs: [{ token: randomAddress(), spender: randomAddress() }],
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 });
