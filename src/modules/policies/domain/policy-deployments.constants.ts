@@ -4,7 +4,7 @@ import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entit
 
 /**
  * The policy-engine contracts CGW recognises, as the policy indexer tracks
- * them. The guards differ only in their `DELAY`.
+ * them. The guards differ only in their `DELAY` and `EXPIRY`.
  */
 const SAFE_POLICY_GUARDS: ReadonlyArray<Address> = [
   '0x55c241591E12CE3c58491D02b737F12D3199ae95',
@@ -13,6 +13,7 @@ const SAFE_POLICY_GUARDS: ReadonlyArray<Address> = [
   '0x46d22E0B3DC367b48bc2d64B789ae154b3177a57',
   '0xd2fB492adADBa5BcFb7FeBE25746fd5FdE090b20',
   '0x2d4527fD0E79ca1e533E3C7BBEF7e0668b700aED',
+  '0xf72B9e66c1d76B30D1bAc9d06254125467DAD488',
 ].map((address) => getAddress(address));
 
 const POLICY_CONTRACTS: ReadonlyArray<{ type: PolicyType; address: Address }> =
