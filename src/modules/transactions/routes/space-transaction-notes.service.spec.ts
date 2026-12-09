@@ -24,6 +24,7 @@ import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/enti
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
   safeTxHashBuilder,
@@ -110,6 +111,7 @@ describe('SpaceTransactionNotesService', () => {
   function nestedProposal(args: { chainId: string; approvedHash?: Hex }): {
     dto: SpaceProposeTransactionDto;
     childHash: Hex;
+    childSafe: Safe;
     nestedTransaction: NestedTransactionDto;
   } {
     const childSafe = safeBuilder().with('version', '1.3.0').build();
@@ -131,6 +133,7 @@ describe('SpaceTransactionNotesService', () => {
     safeRepository.getSafe.mockResolvedValue(childSafe);
     return {
       childHash,
+      childSafe,
       nestedTransaction,
       dto: {
         ...proposeTransactionDtoBuilder()
@@ -474,7 +477,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('logs no client input when a nested transaction value cannot be hashed', async () => {
-      const { dto, childHash, nestedTransaction } = nestedProposal({
+      const { dto, childHash, childSafe, nestedTransaction } = nestedProposal({
         chainId,
       });
       const value = `${faker.number.int({ min: 1, max: 9 })}.5`;
@@ -498,7 +501,7 @@ describe('SpaceTransactionNotesService', () => {
         chainId,
         safeAddress: dto.to,
         safeTxHash: childHash,
-        safeVersion: '1.3.0',
+        safeVersion: childSafe.version,
         error: 'SyntaxError',
       });
       expect(loggingService.debug).toHaveBeenCalledTimes(1);
