@@ -53,13 +53,17 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
  * executed.
  *
  * Where the sources overlap, the status follows the step closest to running
- * on chain, since that is what the client acts on: a queued cancel of a
- * pending root, else a queued apply on an open window, else the open window,
- * else a queued request, else an expired window, else a draft that never
- * reached the chain. A fully signed apply is still `pending-application`
- * before `readyAt`, because the guard rejects it until then; a cancel has no
- * delay. An expired root is reported rather than dropped, so a lapsed change
- * does not vanish.
+ * on chain, since that is what the client acts on: a queued apply on an open
+ * window, else the open window, else a queued request, else an expired
+ * window, else a draft that never reached the chain. A fully signed apply is
+ * still `pending-application` before `readyAt`, because the guard rejects it
+ * until then. An expired root is reported rather than dropped, so a lapsed
+ * change does not vanish.
+ *
+ * A queued cancel of a pending root is a second item, right after the item of
+ * the change it stops, which keeps its status. The nonces of an apply and a
+ * cancel are not compared: each item carries its transaction, and the client
+ * tells which can execute.
  */
 @Injectable()
 export class DelayedGuardPoliciesMapper {
@@ -115,13 +119,14 @@ export class DelayedGuardPoliciesMapper {
     });
 
     return changes.flatMap((change) => {
-      const item = this.toItem({ change, safe: args.safe, now: args.now });
+      const items = this.toItems({ change, safe: args.safe, now: args.now });
+      const [item] = items;
       if (!item) {
         return [];
       }
 
       // Configurations CGW does not hold cannot be ruled out, so they keep the
-      // item in.
+      // items in.
       const isRequested =
         item.configurations === null ||
         maySetRequestedType({
@@ -130,7 +135,7 @@ export class DelayedGuardPoliciesMapper {
           guardEnforcedPolicies: args.guardEnforcedPolicies,
           types: args.types,
         });
-      return isRequested ? [item] : [];
+      return isRequested ? items : [];
     });
   }
 
@@ -287,19 +292,22 @@ export class DelayedGuardPoliciesMapper {
     );
   }
 
-  /** The item for one change, or `null` when the change is not pending. */
-  private toItem(args: {
+  /**
+   * The item for one change, followed by the item for its queued cancel if
+   * there is one. Empty when the change is not pending.
+   */
+  private toItems(args: {
     change: DelayedPolicyChange;
     safe: SafeRef;
     now: number;
-  }): PendingDelayedGuardPolicies | null {
-    const resolved = this.resolveStatus(args.change, args.now);
-    if (!resolved) {
-      return null;
-    }
-
+  }): Array<PendingDelayedGuardPolicies> {
     const { change } = args;
-    return {
+    const resolved = [
+      this.resolveStatus(change, args.now),
+      this.resolveCancellation(change),
+    ].filter((status) => status !== null);
+
+    return resolved.map((status) => ({
       kind: 'delayed-guard-policies',
       safe: args.safe,
       root: change.root,
@@ -310,8 +318,8 @@ export class DelayedGuardPoliciesMapper {
         change.stored?.configurations ??
         null,
       createdAt: createdAtOf(change),
-      ...resolved,
-    };
+      ...status,
+    }));
   }
 
   /**
@@ -322,22 +330,10 @@ export class DelayedGuardPoliciesMapper {
     change: DelayedPolicyChange,
     now: number,
   ): ResolvedStatus | null {
-    const { onChain, queuedRequest, queuedApply, queuedInvalidation } = change;
+    const { onChain, queuedRequest, queuedApply } = change;
     const window = applicationWindowOf(onChain);
     const openWindow =
       onChain && isRootApplicable(onChain, now) ? window : null;
-
-    // A cancel has no delay and works on an expired root, so it is the next
-    // step whatever else is queued.
-    if (window && queuedInvalidation) {
-      return {
-        status: isFullySigned(queuedInvalidation.transaction)
-          ? PendingDelayedGuardPoliciesStatus.CancellationReady
-          : PendingDelayedGuardPoliciesStatus.CancellationInSigning,
-        ...window,
-        transaction: queuedInvalidation.transaction,
-      };
-    }
 
     // The apply is the next step; its signatures and the delay decide.
     if (openWindow && queuedApply) {
@@ -389,6 +385,29 @@ export class DelayedGuardPoliciesMapper {
     }
 
     return null;
+  }
+
+  /**
+   * The queued cancel of a root the chain still holds as pending, expired or
+   * not; `null` otherwise. A cancel has no delay, so its signatures alone
+   * decide.
+   */
+  private resolveCancellation(
+    change: DelayedPolicyChange,
+  ): ResolvedStatus | null {
+    const window = applicationWindowOf(change.onChain);
+    const { queuedInvalidation } = change;
+    if (!(window && queuedInvalidation)) {
+      return null;
+    }
+
+    return {
+      status: isFullySigned(queuedInvalidation.transaction)
+        ? PendingDelayedGuardPoliciesStatus.CancellationReady
+        : PendingDelayedGuardPoliciesStatus.CancellationInSigning,
+      ...window,
+      transaction: queuedInvalidation.transaction,
+    };
   }
 
   /**

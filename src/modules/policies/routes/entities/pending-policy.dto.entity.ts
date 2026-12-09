@@ -338,7 +338,7 @@ export class PendingDelayedGuardPoliciesDto
   @ApiProperty({
     enum: Object.values(PendingDelayedGuardPoliciesStatus),
     description:
-      'draft: stored in CGW, no transaction in signing yet. configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed. cancellation-in-signing: invalidateRoot is queued and collecting signatures. cancellation-ready: invalidateRoot is signed and can execute. readyAt and expiresAt stay those of the root, which may have expired.',
+      'draft: stored in CGW, no transaction in signing yet. configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed. cancellation-in-signing: invalidateRoot is queued and collecting signatures. cancellation-ready: invalidateRoot is signed and can execute. A cancel is its own item: the change it stops is a separate item with the same root and its own status. On a cancel item, readyAt and expiresAt stay those of the root, which may have expired. Compare the nonces of both transactions to tell which can execute.',
   })
   public readonly status!: PendingDelayedGuardPolicies['status'];
   @ApiProperty({

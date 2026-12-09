@@ -638,23 +638,41 @@ describe('DelayedGuardPoliciesMapper', () => {
       return requestConfigurationEncoder().with('configureRoot', root).encode();
     }
 
-    it('should report a queued invalidateRoot of a pending root as being signed', () => {
+    /** The one cancel item among `items`. */
+    function cancelOf(
+      items: ReturnType<typeof map>,
+    ): ReturnType<typeof map>[number] {
+      const cancels = items.filter((item) =>
+        item.status.startsWith('cancellation-'),
+      );
+      expect(cancels).toHaveLength(1);
+      return cancels[0];
+    }
+
+    it('should report a queued invalidateRoot of a pending root next to the change', () => {
       const config = configurations();
       const root = onChain({ configurations: config });
       const cancel = invalidate(config, 1);
+      const change = {
+        kind: 'delayed-guard-policies',
+        status: 'pending-application',
+        safe,
+        guard,
+        root: root.root,
+        configurations: null,
+        readyAt: root.readyAt,
+        expiresAt: root.expiresAt,
+        transaction: null,
+        createdAt: null,
+      };
 
       expect(
         map({ onChainConfigurations: [root], transactions: [cancel] }),
       ).toStrictEqual([
+        change,
         {
-          kind: 'delayed-guard-policies',
+          ...change,
           status: 'cancellation-in-signing',
-          safe,
-          guard,
-          root: root.root,
-          configurations: null,
-          readyAt: root.readyAt,
-          expiresAt: root.expiresAt,
           transaction: {
             safeTxHash: cancel.safeTxHash,
             nonce: cancel.nonce,
@@ -663,7 +681,6 @@ describe('DelayedGuardPoliciesMapper', () => {
             proposedAt: unixSeconds(cancel.submissionDate),
             proposer: cancel.proposer,
           },
-          createdAt: null,
         },
       ]);
     });
@@ -671,41 +688,53 @@ describe('DelayedGuardPoliciesMapper', () => {
     it('should report a fully signed invalidateRoot as ready, even before readyAt', () => {
       const config = configurations();
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [
           onChain({ configurations: config, readyAt: now + 3_600 }),
         ],
         transactions: [invalidate(config, 2)],
       });
 
-      expect(item.status).toBe('cancellation-ready');
+      expect(cancelOf(items).status).toBe('cancellation-ready');
     });
 
     it.each([
-      ['a lower', 1],
+      ['a lower', -1],
       ['the same', 0],
+      ['a higher', 1],
     ])(
-      'should report a cancel over an apply queued at %s nonce',
+      'should report both a cancel and an apply queued at %s nonce',
       (_, offset) => {
         const config = configurations();
-        const nonce = faker.number.int({ min: 0, max: 1_000 });
-        const cancel = { ...invalidate(config, 1), nonce: nonce + offset };
+        const nonce = faker.number.int({ min: 1, max: 1_000 });
+        const cancel = { ...invalidate(config, 1), nonce };
+        const queuedApply = { ...apply(config, 2), nonce: nonce + offset };
 
-        const [item] = map({
-          onChainConfigurations: [
-            onChain({ configurations: config, readyAt: now - 60 }),
-          ],
-          transactions: [{ ...apply(config, 2), nonce }, cancel],
-        });
-
-        expect(item).toStrictEqual(
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt: now - 60 }),
+            ],
+            transactions: [queuedApply, cancel].sort(
+              (a, b) => a.nonce - b.nonce,
+            ),
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            status: 'application-ready',
+            transaction: expect.objectContaining({
+              safeTxHash: queuedApply.safeTxHash,
+              nonce: queuedApply.nonce,
+            }),
+          }),
           expect.objectContaining({
             status: 'cancellation-in-signing',
             transaction: expect.objectContaining({
               safeTxHash: cancel.safeTxHash,
+              nonce: cancel.nonce,
             }),
           }),
-        );
+        ]);
       },
     );
 
@@ -713,12 +742,12 @@ describe('DelayedGuardPoliciesMapper', () => {
       const config = configurations();
       const first = invalidate(config, 1);
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [onChain({ configurations: config })],
         transactions: [first, invalidate(config, 2)],
       });
 
-      expect(item).toStrictEqual(
+      expect(cancelOf(items)).toStrictEqual(
         expect.objectContaining({
           status: 'cancellation-in-signing',
           transaction: expect.objectContaining({
@@ -731,12 +760,12 @@ describe('DelayedGuardPoliciesMapper', () => {
     it('should find an invalidateRoot inside a MultiSend batch', () => {
       const root = onChain({ configurations: configurations() });
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [root],
         transactions: [batched([invalidateData(root.root)])],
       });
 
-      expect(item.status).toBe('cancellation-in-signing');
+      expect(cancelOf(items).status).toBe('cancellation-in-signing');
     });
 
     it("should report both roots of a removal's cancel with the same transaction", () => {
@@ -755,8 +784,18 @@ describe('DelayedGuardPoliciesMapper', () => {
       ).toStrictEqual([
         expect.objectContaining({
           root: rootA.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          root: rootA.root,
           status: 'cancellation-in-signing',
           transaction,
+        }),
+        expect.objectContaining({
+          root: rootB.root,
+          status: 'pending-application',
+          transaction: null,
         }),
         expect.objectContaining({
           root: rootB.root,
@@ -766,23 +805,30 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
-    it('should report a cancel of an expired root', () => {
+    it('should report a cancel of an expired root next to the expired change', () => {
       const config = configurations();
       const root = onChain({
         configurations: config,
         readyAt: now - expiry - 60,
       });
+      const cancel = invalidate(config);
 
       expect(
-        map({
-          onChainConfigurations: [root],
-          transactions: [invalidate(config)],
-        }),
+        map({ onChainConfigurations: [root], transactions: [cancel] }),
       ).toStrictEqual([
+        expect.objectContaining({
+          status: 'expired',
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+          transaction: null,
+        }),
         expect.objectContaining({
           status: 'cancellation-in-signing',
           readyAt: root.readyAt,
           expiresAt: root.expiresAt,
+          transaction: expect.objectContaining({
+            safeTxHash: cancel.safeTxHash,
+          }),
         }),
       ]);
     });
@@ -790,12 +836,12 @@ describe('DelayedGuardPoliciesMapper', () => {
     it('should report a cancel with no confirmations as being signed', () => {
       const config = configurations();
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [onChain({ configurations: config })],
         transactions: [invalidate(config, 0)],
       });
 
-      expect(item).toStrictEqual(
+      expect(cancelOf(items)).toStrictEqual(
         expect.objectContaining({
           status: 'cancellation-in-signing',
           transaction: expect.objectContaining({ confirmations: 0 }),
@@ -903,18 +949,22 @@ describe('DelayedGuardPoliciesMapper', () => {
     it('should still report a cancel batched with a request of another root', () => {
       const cancelled = onChain({ configurations: configurations() });
       const requested = configurationRoot(configurations());
+      const batch = batched([
+        invalidateData(cancelled.root),
+        requestData(requested),
+      ]);
       const transaction = expect.objectContaining({
-        safeTxHash: expect.any(String),
+        safeTxHash: batch.safeTxHash,
       });
 
       expect(
-        map({
-          onChainConfigurations: [cancelled],
-          transactions: [
-            batched([invalidateData(cancelled.root), requestData(requested)]),
-          ],
-        }),
+        map({ onChainConfigurations: [cancelled], transactions: [batch] }),
       ).toStrictEqual([
+        expect.objectContaining({
+          root: cancelled.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
         expect.objectContaining({
           root: cancelled.root,
           status: 'cancellation-in-signing',
@@ -959,7 +1009,7 @@ describe('DelayedGuardPoliciesMapper', () => {
     it('should ignore an invalidateRoot sent to an unknown contract', () => {
       const config = configurations();
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [onChain({ configurations: config })],
         transactions: [
           queued({
@@ -972,12 +1022,12 @@ describe('DelayedGuardPoliciesMapper', () => {
         ],
       });
 
-      expect(item).toStrictEqual(
+      expect(items).toStrictEqual([
         expect.objectContaining({
           status: 'pending-application',
           transaction: null,
         }),
-      );
+      ]);
     });
   });
 
@@ -1159,6 +1209,18 @@ describe('DelayedGuardPoliciesMapper', () => {
       });
 
       expect(items.map((item) => item.root)).toStrictEqual([cosigner.root]);
+    });
+
+    it('should filter a cancel by type together with its change', () => {
+      const config = configurationOf(COSIGNER_POLICY);
+      const args = {
+        onChainConfigurations: [onChain({ configurations: config })],
+        storedConfigurations: [stored(config)],
+        transactions: [invalidate(config)],
+      };
+
+      expect(map({ ...args, types: [PolicyType.Cosigner] })).toHaveLength(2);
+      expect(map({ ...args, types: [PolicyType.Allow] })).toStrictEqual([]);
     });
 
     it('should keep a root of mixed types if any of them is requested', () => {

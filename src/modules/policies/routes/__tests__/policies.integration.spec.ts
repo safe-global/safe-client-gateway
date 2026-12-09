@@ -1763,7 +1763,7 @@ describe('Space Policies Controller', () => {
       expect(statuses).toHaveLength(2);
     });
 
-    it('should report a queued invalidateRoot as a cancellation', async () => {
+    it('should report a queued invalidateRoot as a cancellation next to the change', async () => {
       const readyAt =
         nowInSeconds() + faker.number.int({ min: 1, max: expiry });
       const configurations = [policyConfigurationBuilder().build()];
@@ -1791,6 +1791,14 @@ describe('Space Policies Controller', () => {
       });
 
       expect(body).toStrictEqual([
+        expect.objectContaining({
+          kind: 'delayed-guard-policies',
+          root: configurationRoot(configurations),
+          status: 'pending-application',
+          readyAt,
+          expiresAt: readyAt + expiry,
+          transaction: null,
+        }),
         expect.objectContaining({
           kind: 'delayed-guard-policies',
           root: configurationRoot(configurations),

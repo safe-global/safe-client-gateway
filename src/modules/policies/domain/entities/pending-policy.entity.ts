@@ -98,8 +98,8 @@ export const PendingDelayedGuardPoliciesStatus = {
   Draft: 'draft',
   /**
    * A queued `requestConfiguration(root)`, with any number of confirmations,
-   * while the root has no open window and no cancel is queued. A re-request
-   * batch (`invalidateRoot` + `requestConfiguration`) counts as a request.
+   * while the root has no open window. A re-request batch (`invalidateRoot` +
+   * `requestConfiguration`) counts as a request.
    */
   ConfigurationInSigning: 'configuration-in-signing',
   /**
@@ -111,11 +111,12 @@ export const PendingDelayedGuardPoliciesStatus = {
   ApplicationInSigning: 'application-in-signing',
   /** A queued `applyConfiguration` with every confirmation in, from `readyAt`. */
   ApplicationReady: 'application-ready',
-  /** Requested on-chain, `now >= expiresAt`, and no cancel queued. */
+  /** Requested on-chain and `now >= expiresAt`. */
   Expired: 'expired',
   /**
    * A queued `invalidateRoot(root)` of a pending root, expired or not, with
-   * fewer confirmations than required.
+   * fewer confirmations than required. The cancel is its own item, next to the
+   * item of the change it stops, which keeps its status.
    */
   CancellationInSigning: 'cancellation-in-signing',
   /**
@@ -129,7 +130,8 @@ export type PendingDelayedGuardPoliciesStatus =
   (typeof PendingDelayedGuardPoliciesStatus)[keyof typeof PendingDelayedGuardPoliciesStatus];
 
 /**
- * A delayed configuration change of the `SafePolicyGuard`, one per root.
+ * A delayed configuration change of the `SafePolicyGuard`, one per root, or
+ * the queued cancel of one, which shares its root.
  */
 export type PendingDelayedGuardPolicies = {
   kind: 'delayed-guard-policies';
@@ -145,7 +147,10 @@ export type PendingDelayedGuardPolicies = {
   readyAt: number | null;
   /** Unix seconds the application window closes; `null` until requested. */
   expiresAt: number | null;
-  /** The queued request, apply or cancel transaction, if any. */
+  /**
+   * The queued request, apply or cancel transaction the status comes from, if
+   * any. One cancel can cover several roots, so items can share it.
+   */
   transaction: PendingTransaction | null;
   /**
    * Unix seconds the change was first seen: when CGW stored its
