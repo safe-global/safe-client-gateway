@@ -161,7 +161,6 @@ export default (): ReturnType<typeof configuration> => ({
     multicallBatchSize: faker.number.int({ min: 512, max: 4_096 }),
     isolatedReadBatchSize: faker.number.int({ min: 1, max: 20 }),
     rpcTimeoutMilliseconds: faker.number.int({ min: 500, max: 2_000 }),
-    logoBatchSize: faker.number.int({ min: 1, max: 50 }),
     rateLimit: {
       max: faker.number.int({ min: 100, max: 200 }),
       windowSeconds: faker.number.int({ min: 100, max: 200 }),

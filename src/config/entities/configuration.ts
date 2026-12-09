@@ -319,11 +319,6 @@ export default () => ({
       process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${30_000}`,
       10,
     ),
-    // Transaction Service token lookups in flight at once per request.
-    logoBatchSize: Number.parseInt(
-      process.env.TOKEN_APPROVALS_LOGO_BATCH_SIZE ?? `${20}`,
-      10,
-    ),
     rateLimit: {
       max: Number.parseInt(
         process.env.TOKEN_APPROVALS_RATE_LIMIT_MAX ?? `${1_000}`,

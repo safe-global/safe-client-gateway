@@ -29,8 +29,6 @@ import {
   walletApprovalsPageBuilder,
 } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
 import type { WalletApprovalsPage } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
-import { erc20TokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
-import type { Token } from '#/modules/tokens/domain/entities/token.entity';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const SUPPORTED_CHAIN_IDS = ['1', '137', '11155111'];
@@ -85,17 +83,8 @@ describe('TokenApprovalsController', () => {
       safeAddress: Address;
       page: WalletApprovalsPage;
       moralisStatus?: number;
-      tokens?: Array<Token>;
     }): void {
       networkService.get.mockImplementation(({ url }) => {
-        const token = args.tokens?.find(
-          ({ address }) =>
-            url ===
-            `${args.chain.transactionService}/api/v1/tokens/${address}/`,
-        );
-        if (token) {
-          return Promise.resolve({ data: rawify(token), status: 200 });
-        }
         if (url === moralisUrl(args.safeAddress) && args.moralisStatus) {
           return Promise.reject(
             new NetworkResponseError(new URL(url), {
@@ -303,20 +292,23 @@ describe('TokenApprovalsController', () => {
       expect(blockchainApiManager.getUncachedApi).not.toHaveBeenCalled();
     });
 
-    it('shows the Transaction Service logo of a token it knows', async () => {
+    it('returns a null logo when Moralis sends one that is not a valid URL', async () => {
       const chain = chainBuilder()
         .with('chainId', faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS))
         .build();
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const approval = walletApprovalBuilder().build();
-      const token = erc20TokenBuilder()
-        .with('address', approval.token.address)
-        .build();
       mockNetwork({
         chain,
         safeAddress,
-        page: walletApprovalsPageBuilder().with('result', [approval]).build(),
-        tokens: [token],
+        page: walletApprovalsPageBuilder()
+          .with('result', [
+            {
+              ...approval,
+              token: { ...approval.token, logo: faker.lorem.word() },
+            },
+          ])
+          .build(),
       });
       multicall.mockResolvedValue([
         { status: 'success', result: faker.number.bigInt({ min: 1n }) },
@@ -327,7 +319,7 @@ describe('TokenApprovalsController', () => {
         .get(`/v1/chains/${chain.chainId}/safes/${safeAddress}/token-approvals`)
         .expect(200);
 
-      expect(response.body.results[0].token.logoUri).toBe(token.logoUri);
+      expect(response.body.results[0].token.logoUri).toBeNull();
     });
 
     it('returns 503 when Moralis rejects the request', async () => {
