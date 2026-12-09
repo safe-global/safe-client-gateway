@@ -3,6 +3,7 @@ import { faker } from '@faker-js/faker';
 import { type Address, getAddress, maxUint256 } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { LogType } from '#/domain/common/entities/log-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
@@ -445,6 +446,7 @@ describe('TokenApprovalsService', () => {
 
     expect(actual.results[0].token.logoUri).toBe(approval.token.logo);
     expect(mockLoggingService.warn).toHaveBeenCalledWith({
+      type: LogType.TokenApprovalsDegradedServe,
       message: 'Token logo lookup failed, using the provider logo',
       chainId,
       tokenAddress: approval.token.address,

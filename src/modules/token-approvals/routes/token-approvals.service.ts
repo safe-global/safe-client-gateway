@@ -3,6 +3,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { LogType } from '#/domain/common/entities/log-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { batched } from '#/domain/common/utils/batch';
 import { DataSourceError } from '#/domain/errors/data-source.error';
@@ -146,6 +147,7 @@ export class TokenApprovalsService {
         )
       ) {
         this.loggingService.warn({
+          type: LogType.TokenApprovalsDegradedServe,
           message: 'Token logo lookup failed, using the provider logo',
           chainId: args.chainId,
           tokenAddress: addresses[index],

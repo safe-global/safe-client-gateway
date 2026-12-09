@@ -40,6 +40,7 @@ export enum LogType {
   QuotaNotRefunded = 'QUOTA_NOT_REFUNDED',
   SafeQueueServiceBatchChunkError = 'SAFE_QUEUE_SERVICE_BATCH_CHUNK_ERROR',
   RateLimit = 'RATE_LIMIT',
+  TokenApprovalsDegradedServe = 'TOKEN_APPROVALS_DEGRADED_SERVE',
   TxRelayEligibility = 'TX_RELAY_ELIGIBILITY',
   TransactionPropose = 'TRANSACTION_PROPOSE',
   TransactionValidity = 'TRANSACTION_VALIDITY',

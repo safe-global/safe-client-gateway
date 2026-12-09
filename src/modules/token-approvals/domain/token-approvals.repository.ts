@@ -2,18 +2,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type Address,
-  BaseError,
-  ContractFunctionExecutionError,
   type ContractFunctionParameters,
   erc20Abi,
-  HttpRequestError,
-  LimitExceededRpcError,
   type MulticallResponse,
   type PublicClient,
-  ResourceUnavailableRpcError,
-  TimeoutError,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { LogType } from '#/domain/common/entities/log-type.entity';
 import { batched } from '#/domain/common/utils/batch';
 import { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
 import {
@@ -36,35 +31,11 @@ import {
   WalletApprovalsPageSchema,
 } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import type { WalletApprovals } from '#/modules/token-approvals/domain/entities/wallet-approvals.entity';
+import {
+  isBatchFailure,
+  isInfrastructureFailure,
+} from '#/modules/token-approvals/domain/helpers/multicall-failure.helper';
 import type { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
-
-/** Failures of the RPC itself, as opposed to a call it ran and that failed. */
-const INFRASTRUCTURE_ERRORS = [
-  HttpRequestError,
-  TimeoutError,
-  LimitExceededRpcError,
-  ResourceUnavailableRpcError,
-];
-
-function isInfrastructureFailure(error: unknown): boolean {
-  if (!(error instanceof BaseError)) {
-    return true;
-  }
-  return (
-    error.walk((cause) =>
-      INFRASTRUCTURE_ERRORS.some((type) => cause instanceof type),
-    ) !== null
-  );
-}
-
-/** Whether an aggregate3 call failed as a whole, rather than the one call inside it. */
-function isBatchFailure(result: MulticallResponse): boolean {
-  return (
-    result.status === 'failure' &&
-    (!(result.error instanceof ContractFunctionExecutionError) ||
-      result.error.functionName === 'aggregate3')
-  );
-}
 
 @Injectable()
 export class TokenApprovalsRepository implements ITokenApprovalsRepository {
@@ -147,6 +118,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
           throw error;
         }
         this.loggingService.warn({
+          type: LogType.TokenApprovalsDegradedServe,
           message: 'Token approvals page failed, returning partial result',
           chainId: args.chainId,
           safeAddress: args.safeAddress,
@@ -176,6 +148,7 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       return { allowances, isComplete: true };
     } catch (error) {
       this.loggingService.warn({
+        type: LogType.TokenApprovalsDegradedServe,
         message: 'Failed to read token allowances',
         chainId: args.chainId,
         safeAddress: args.owner,
@@ -191,26 +164,34 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     owner: Address;
     pairs: Array<TokenAllowancePair>;
   }): Promise<Array<TokenAllowance>> {
-    const tokens = [...new Set(args.pairs.map(({ token }) => token))];
+    const pairsByToken = new Map<Address, Array<TokenAllowancePair>>();
+    for (const pair of args.pairs) {
+      pairsByToken.set(pair.token, [
+        ...(pairsByToken.get(pair.token) ?? []),
+        pair,
+      ]);
+    }
+    const tokenPairs = [...pairsByToken.values()];
     // Uncached so a revoke shows at once; one attempt, bounded by the RPC timeout.
     const client = await this.blockchainApiManager.getUncachedApi({
       chainId: args.chainId,
       timeoutMilliseconds: this.rpcTimeoutMilliseconds,
       retryCount: 0,
     });
-    const contracts = [
-      ...args.pairs.map(({ token, spender }) => ({
+    // Each token's decimals call follows its own allowance calls, so a token that fails its batch takes few others with it.
+    const contracts = tokenPairs.flatMap((pairs) => [
+      ...pairs.map(({ token, spender }) => ({
         address: token,
         abi: erc20Abi,
         functionName: 'allowance' as const,
         args: [args.owner, spender] as const,
       })),
-      ...tokens.map((token) => ({
-        address: token,
+      {
+        address: pairs[0].token,
         abi: erc20Abi,
         functionName: 'decimals' as const,
-      })),
-    ];
+      },
+    ]);
     const results: Array<MulticallResponse> = await client.multicall({
       multicallAddress: this.multicallAddress,
       batchSize: this.multicallBatchSize,
@@ -219,23 +200,22 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     });
     await this.isolateFailedBatches({ client, contracts, results });
 
-    const decimalsByToken = new Map(
-      tokens.map((token, i) => {
-        const decimals = DecimalsResultSchema.safeParse(
-          results[args.pairs.length + i],
-        );
-        return [token, decimals.success ? decimals.data.result : null];
-      }),
-    );
-
-    return args.pairs.map(({ token, spender }, i) => {
-      const allowance = AllowanceResultSchema.safeParse(results[i]);
-      return {
-        token,
-        spender,
-        allowance: allowance.success ? allowance.data.result : null,
-        decimals: decimalsByToken.get(token) ?? null,
-      };
+    let offset = 0;
+    return tokenPairs.flatMap((pairs) => {
+      const start = offset;
+      offset += pairs.length + 1;
+      const decimals = DecimalsResultSchema.safeParse(
+        results[start + pairs.length],
+      );
+      return pairs.map(({ token, spender }, i) => {
+        const allowance = AllowanceResultSchema.safeParse(results[start + i]);
+        return {
+          token,
+          spender,
+          allowance: allowance.success ? allowance.data.result : null,
+          decimals: decimals.success ? decimals.data.result : null,
+        };
+      });
     });
   }
 
@@ -261,18 +241,28 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
       throw infrastructureFailure.error;
     }
 
+    const rpc: { failure?: Error } = {};
     const settled = await batched(
       failed,
       this.isolatedReadBatchSize,
       async (index): Promise<MulticallResponse> => {
-        const [result] = await args.client.multicall({
-          multicallAddress: this.multicallAddress,
-          allowFailure: true,
-          contracts: [args.contracts[index]],
+        // Once the RPC has failed a re-read, the rest would only wait on it too.
+        if (rpc.failure) {
+          throw rpc.failure;
+        }
+        const read = await this.readCall({
+          client: args.client,
+          contract: args.contracts[index],
         });
-        return result;
+        if (read.status === 'failure' && isInfrastructureFailure(read.error)) {
+          rpc.failure = read.error;
+        }
+        return read;
       },
     );
+    if (rpc.failure) {
+      throw rpc.failure;
+    }
     const reads = settled.map(
       (result): MulticallResponse =>
         result.status === 'fulfilled'
@@ -283,19 +273,34 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
               result: undefined,
             },
     );
-    // Every re-read failing, or the RPC failing on one, means the RPC and not a token is at fault.
-    const unreadable = reads.every(isBatchFailure)
-      ? reads[0]
-      : reads.find(
-          (read) =>
-            read.status === 'failure' && isInfrastructureFailure(read.error),
-        );
-    if (unreadable?.status === 'failure') {
-      throw unreadable.error;
+    // Only a read where nothing at all succeeded points at the RPC rather than a token.
+    const [first] = reads;
+    if (
+      failed.length === args.results.length &&
+      reads.every(isBatchFailure) &&
+      first.status === 'failure'
+    ) {
+      throw first.error;
     }
     failed.forEach((index, i) => {
       args.results[index] = reads[i];
     });
+  }
+
+  private async readCall(args: {
+    client: PublicClient;
+    contract: ContractFunctionParameters;
+  }): Promise<MulticallResponse> {
+    try {
+      const [result] = await args.client.multicall({
+        multicallAddress: this.multicallAddress,
+        allowFailure: true,
+        contracts: [args.contract],
+      });
+      return result;
+    } catch (error) {
+      return { status: 'failure', error: asError(error), result: undefined };
+    }
   }
 
   async clearApprovals(args: {

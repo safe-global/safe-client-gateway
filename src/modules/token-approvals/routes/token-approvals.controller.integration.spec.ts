@@ -189,8 +189,8 @@ describe('TokenApprovalsController', () => {
       mockNetwork({ chain, safeAddress, page });
       multicall.mockResolvedValue([
         { status: 'success', result: allowance },
-        { status: 'success', result: BigInt(0) },
         { status: 'success', result: decimals },
+        { status: 'success', result: BigInt(0) },
         { status: 'success', result: decimals },
       ]);
 
