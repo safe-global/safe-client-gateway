@@ -18,4 +18,21 @@ export class SafeDecoder extends AbiDecoder<typeof Safe130> {
       return false;
     }
   }
+
+  /**
+   * The hash an `approveHash` call approves, or null for any other data.
+   * `isApproveHash` only matches the selector, so calldata that shares it but
+   * fails to decode is not an `approveHash` call.
+   */
+  decodeApprovedHash(data: Hex): Hex | null {
+    if (!this.helpers.isApproveHash(data)) {
+      return null;
+    }
+    try {
+      const decoded = this.decodeFunctionData({ data });
+      return decoded.functionName === 'approveHash' ? decoded.args[0] : null;
+    } catch {
+      return null;
+    }
+  }
 }
