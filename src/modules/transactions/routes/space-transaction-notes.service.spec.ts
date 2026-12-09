@@ -22,6 +22,7 @@ import type { IFeatureFlagService } from '#/modules/chains/feature-flags/feature
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
+import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
@@ -189,6 +190,11 @@ describe('SpaceTransactionNotesService', () => {
     } as MockedObject<TransactionsService>;
     safeRepository = {
       getSafe: vi.fn(),
+      getMultiSigTransaction: vi
+        .fn()
+        .mockResolvedValue(
+          multisigTransactionBuilder().with('isExecuted', false).build(),
+        ),
     } as MockedObject<ISafeRepository>;
     loggingService = {
       debug: vi.fn(),
@@ -942,6 +948,26 @@ describe('SpaceTransactionNotesService', () => {
           HttpStatus.FORBIDDEN,
         ),
       );
+      expect(notesRepository.delete).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 403 once the transaction is executed', async () => {
+      const note = storedNote();
+      notesRepository.findByTransactions.mockResolvedValue([note]);
+      safeRepository.getMultiSigTransaction.mockResolvedValue(
+        multisigTransactionBuilder().with('isExecuted', true).build(),
+      );
+
+      await expect(target.deleteNote(deleteArgs(note))).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'A Workspace note on an executed transaction cannot be deleted',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(safeRepository.getMultiSigTransaction).toHaveBeenCalledWith({
+        chainId: note.chainId,
+        safeTransactionHash: note.safeTxHash,
+      });
       expect(notesRepository.delete).not.toHaveBeenCalled();
     });
 

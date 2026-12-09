@@ -320,7 +320,7 @@ export class SpaceTransactionsController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not a member of this Space, the Safe is no longer in it, not the author of the note, the delete window has passed, or Workspace notes are not available on this chain',
+      'Not a member of this Space, the Safe is no longer in it, not the author of the note, the delete window has passed, the transaction is executed, or Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({
     description: 'Space not found, or the transaction has no Workspace note',
