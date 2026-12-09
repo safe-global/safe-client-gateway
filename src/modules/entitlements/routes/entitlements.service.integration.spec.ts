@@ -580,6 +580,43 @@ describe('EntitlementsService', () => {
       ).toMatchObject({ used: 7, quota: 0 });
     });
 
+    it('reports workspace_notes as granted on an active subscription with no purchased row, and off on Free', async () => {
+      const paidSpaceId = await createSpace();
+      await materializeFromEvent({
+        spaceId: paidSpaceId,
+        subscription: materializedSubscriptionBuilder()
+          .with('status', 'active')
+          .with('entitlements', [])
+          .build(),
+      });
+      const freeSpaceId = await createSpace();
+
+      const paid = await service.resolveEntitlements(paidSpaceId);
+      const free = await service.resolveEntitlements(freeSpaceId);
+
+      expect(
+        paid.entitlements.find(({ feature }) => feature === 'workspace_notes'),
+      ).toStrictEqual({
+        feature: 'workspace_notes',
+        type: FeatureType.Binary,
+        enabled: true,
+      });
+      expect(
+        paid.entitlements.find(({ feature }) => feature === 'policies'),
+      ).toStrictEqual({
+        feature: 'policies',
+        type: FeatureType.Binary,
+        enabled: false,
+      });
+      expect(
+        free.entitlements.find(({ feature }) => feature === 'workspace_notes'),
+      ).toStrictEqual({
+        feature: 'workspace_notes',
+        type: FeatureType.Binary,
+        enabled: false,
+      });
+    });
+
     it('resolves the paid branch with Free fallback for unpurchased features', async () => {
       const spaceId = await createSpace();
       const subscription = materializedSubscriptionBuilder()
@@ -1592,6 +1629,93 @@ describe('EntitlementsService', () => {
           code: FEATURE_NOT_GRANTED_ERROR_CODE,
           feature: 'workspace_notes',
         },
+      });
+    });
+
+    describe('workspace_notes on a paid plan', () => {
+      function assertNotes(spaceId: number): Promise<void> {
+        return enforcingService.assertFeatureGranted({
+          spaceId,
+          featureKey: 'workspace_notes',
+        });
+      }
+
+      it('admits an active subscription that carries no FEATURE_WORKSPACE_NOTES', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).resolves.toBeUndefined();
+      });
+
+      it('admits a trialing subscription', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'trialing')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).resolves.toBeUndefined();
+      });
+
+      it('rejects it when the subscription explicitly switches it off', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [
+              {
+                featureKey: 'workspace_notes',
+                enabled: false,
+                quota: null,
+                value: null,
+              },
+            ])
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
+      });
+
+      it('rejects it once the subscription is canceled', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'canceled')
+            .with('entitlements', null)
+            .build(),
+        });
+
+        await expect(assertNotes(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
+      });
+
+      it('does not grant the other binary features', async () => {
+        const spaceId = await createSpace();
+        await materializeFromEvent({
+          spaceId,
+          subscription: materializedSubscriptionBuilder()
+            .with('status', 'active')
+            .with('entitlements', [])
+            .build(),
+        });
+
+        await expect(assertCopilotScans(spaceId)).rejects.toMatchObject({
+          response: { code: FEATURE_NOT_GRANTED_ERROR_CODE },
+        });
       });
     });
   });
