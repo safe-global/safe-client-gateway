@@ -199,7 +199,9 @@ describe('TokenApprovalsController', () => {
               },
               spender: {
                 address: open.spender.address,
-                name: open.spender.entity,
+                entity: open.spender.entity,
+                addressLabel: open.spender.address_label,
+                entityLogoUri: open.spender.entity_logo,
               },
               allowance: allowance.toString(),
             },

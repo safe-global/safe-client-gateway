@@ -22,7 +22,8 @@ export function walletApprovalSpenderBuilder(): IBuilder<WalletApprovalSpender> 
   return new Builder<WalletApprovalSpender>()
     .with('address', getAddress(faker.finance.ethereumAddress()))
     .with('address_label', faker.company.name())
-    .with('entity', faker.company.name());
+    .with('entity', faker.company.name())
+    .with('entity_logo', faker.internet.url({ protocol: 'https' }));
 }
 
 export function walletApprovalBuilder(): IBuilder<WalletApproval> {

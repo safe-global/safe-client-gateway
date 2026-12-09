@@ -33,9 +33,23 @@ export class TokenApprovalSpender {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Provider label for the spender, e.g. the protocol name',
+    description: 'Organisation behind the spender, e.g. Uniswap',
   })
-  readonly name!: string | null;
+  readonly entity!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Label of the spender contract, e.g. Uniswap: Router v2',
+  })
+  readonly addressLabel!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'HTTPS logo of the entity; null when absent or invalid',
+  })
+  readonly entityLogoUri!: string | null;
 }
 
 export class TokenApproval {

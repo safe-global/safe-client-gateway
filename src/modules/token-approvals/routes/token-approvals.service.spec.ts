@@ -111,7 +111,9 @@ describe('TokenApprovalsService', () => {
             },
             spender: {
               address: approval.spender.address,
-              name: approval.spender.entity,
+              entity: approval.spender.entity,
+              addressLabel: approval.spender.address_label,
+              entityLogoUri: approval.spender.entity_logo,
             },
             allowance: allowance.allowance?.toString(),
           },
@@ -128,9 +130,10 @@ describe('TokenApprovalsService', () => {
     },
   );
 
-  it('should name the spender by its address label when there is no entity', async () => {
+  it('should return the address label of a spender with no entity', async () => {
     const approval = walletApprovalBuilder().build();
     approval.spender.entity = null;
+    approval.spender.entity_logo = null;
     mockTokenApprovalsRepository.getApprovals.mockResolvedValue(
       walletApprovalsBuilder()
         .with('approvals', [approval])
@@ -144,7 +147,12 @@ describe('TokenApprovalsService', () => {
 
     const actual = await target.getTokenApprovals({ chainId, safeAddress });
 
-    expect(actual.results[0].spender.name).toBe(approval.spender.address_label);
+    expect(actual.results[0].spender).toEqual({
+      address: approval.spender.address,
+      entity: null,
+      addressLabel: approval.spender.address_label,
+      entityLogoUri: null,
+    });
   });
 
   it('should drop revoked, spent and unreadable allowances', async () => {

@@ -35,4 +35,39 @@ describe('WalletApprovalSchema', () => {
       expect(result.token.address).toBe(approval.token.address);
     },
   );
+
+  it.each([
+    ['not a URL', faker.lorem.word()],
+    ['an HTTP URL', faker.internet.url({ protocol: 'http' })],
+    ['missing', undefined],
+  ])(
+    'should drop a spender entity logo that is %s without failing the approval',
+    (_, entity_logo) => {
+      const approval = walletApprovalBuilder().build();
+
+      const result = WalletApprovalSchema.parse({
+        ...approval,
+        spender: { ...approval.spender, entity_logo },
+      });
+
+      expect(result.spender.entity_logo).toBeNull();
+      expect(result.spender.entity).toBe(approval.spender.entity);
+    },
+  );
+
+  it('should keep a spender that has only an address', () => {
+    const approval = walletApprovalBuilder().build();
+
+    const result = WalletApprovalSchema.parse({
+      ...approval,
+      spender: { address: approval.spender.address },
+    });
+
+    expect(result.spender).toEqual({
+      address: approval.spender.address,
+      address_label: null,
+      entity: null,
+      entity_logo: null,
+    });
+  });
 });

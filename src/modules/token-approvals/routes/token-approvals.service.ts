@@ -88,7 +88,9 @@ export class TokenApprovalsService {
             },
             spender: {
               address: approval.spender.address,
-              name: approval.spender.entity ?? approval.spender.address_label,
+              entity: approval.spender.entity,
+              addressLabel: approval.spender.address_label,
+              entityLogoUri: approval.spender.entity_logo,
             },
             allowance: read.allowance.toString(),
           },
