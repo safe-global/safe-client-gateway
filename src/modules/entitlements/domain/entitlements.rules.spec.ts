@@ -80,6 +80,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: true, freeQuota: 2, freeValue: 'x' }),
           purchased: undefined,
+          hasActiveSubscription: false,
         }),
       ).toStrictEqual({ enabled: true, quota: 2, value: 'x' });
     });
@@ -89,6 +90,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeQuota: 2 }),
           purchased: { enabled: true, quota: null, value: null },
+          hasActiveSubscription: true,
         }),
       ).toStrictEqual({ enabled: true, quota: null, value: null });
     });
@@ -98,6 +100,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: false, freeQuota: 0 }),
           purchased: { enabled: true, quota: 20, value: null },
+          hasActiveSubscription: true,
         }),
       ).toStrictEqual({ enabled: true, quota: 20, value: null });
     });
@@ -107,6 +110,61 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: true }),
           purchased: { enabled: false, quota: null, value: null },
+          hasActiveSubscription: true,
+        }),
+      ).toStrictEqual({ enabled: false, quota: null, value: null });
+    });
+
+    describe('a plan-included feature', () => {
+      const notes = feature({
+        key: 'workspace_notes',
+        freeEnabled: false,
+        freeQuota: null,
+        freeValue: null,
+      });
+
+      it('is granted by any active subscription with no purchased row', () => {
+        expect(
+          effectiveEntitlement({
+            feature: notes,
+            purchased: undefined,
+            hasActiveSubscription: true,
+          }),
+        ).toStrictEqual({ enabled: true, quota: null, value: null });
+      });
+
+      it('stays off on the Free plan', () => {
+        expect(
+          effectiveEntitlement({
+            feature: notes,
+            purchased: undefined,
+            hasActiveSubscription: false,
+          }),
+        ).toStrictEqual({ enabled: false, quota: null, value: null });
+      });
+
+      it('honours an explicit purchased false', () => {
+        expect(
+          effectiveEntitlement({
+            feature: notes,
+            purchased: { enabled: false, quota: null, value: null },
+            hasActiveSubscription: true,
+          }),
+        ).toStrictEqual({ enabled: false, quota: null, value: null });
+      });
+    });
+
+    it('leaves a feature the plan does not include on its catalog default', () => {
+      expect(
+        effectiveEntitlement({
+          feature: feature({
+            key: 'policies',
+            freeEnabled: false,
+            freeQuota: null,
+            freeValue: null,
+          }),
+          purchased: undefined,
+          hasActiveSubscription: true,
         }),
       ).toStrictEqual({ enabled: false, quota: null, value: null });
     });
