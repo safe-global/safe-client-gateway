@@ -31,4 +31,21 @@ describe('HttpExceptionNoLog', () => {
       statusCode: code,
     });
   });
+
+  it('should add extra fields to the body when given', () => {
+    const message = faker.lorem.sentence();
+    const code = faker.helpers.enumValue(HttpStatus);
+    const errorCode = faker.lorem.word().toUpperCase();
+
+    const exception = new HttpExceptionNoLog(message, code, undefined, {
+      code: errorCode,
+    });
+
+    expect(exception.getStatus()).toBe(code);
+    expect(JSON.parse(JSON.stringify(exception.getResponse()))).toStrictEqual({
+      message,
+      statusCode: code,
+      code: errorCode,
+    });
+  });
 });

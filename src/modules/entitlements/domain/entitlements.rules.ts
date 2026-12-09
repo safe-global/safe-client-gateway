@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { getLastDayOfMonth } from '#/domain/common/utils/time';
 import type { Feature } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/space-subscription.entity';
 import type { SubscriptionEntitlement } from '#/modules/entitlements/domain/entities/subscription-entitlement.entity';
 import {
   DAY_IN_MS,
+  isPlanIncludedFeature,
   isStockMeteredFeature,
 } from '#/modules/entitlements/domain/entitlements.constants';
 
@@ -81,9 +83,9 @@ export function fitsWithinQuota(args: {
 }
 
 /**
- * The effective entitlement of one feature: the purchased package wins,
- * otherwise the catalog's defaults. Both branches produce the same shape, so
- * consumers never know which one served them.
+ * The effective entitlement of one feature: the purchased package wins, then a
+ * paid plan's included features, otherwise the catalog's defaults. Every path
+ * produces the same shape, so consumers never know which one served them.
  *
  * `enabled` says only whether the feature is active, and the purchased row
  * carries that answer: materialization writes it from the upstream metadata, so
@@ -92,25 +94,24 @@ export function fitsWithinQuota(args: {
 export function effectiveEntitlement(args: {
   feature: FeatureDefaults;
   purchased: PurchasedEntitlement | undefined;
+  hasActiveSubscription: boolean;
 }): EffectiveEntitlement {
   const { feature, purchased } = args;
-  return purchased
-    ? {
-        enabled: purchased.enabled,
-        quota: purchased.quota,
-        value: purchased.value,
-      }
-    : {
-        enabled: feature.freeEnabled,
-        quota: feature.freeQuota,
-        value: feature.freeValue,
-      };
-}
-
-/** Last day of a 0-based `month`; past 11 it rolls into the next year. */
-function lastDayOfMonth(year: number, month: number): number {
-  const firstOfNextMonth = Date.UTC(year, month + 1, 1);
-  return new Date(firstOfNextMonth - DAY_IN_MS).getUTCDate();
+  if (purchased) {
+    return {
+      enabled: purchased.enabled,
+      quota: purchased.quota,
+      value: purchased.value,
+    };
+  }
+  if (args.hasActiveSubscription && isPlanIncludedFeature(feature.key)) {
+    return { enabled: true, quota: null, value: null };
+  }
+  return {
+    enabled: feature.freeEnabled,
+    quota: feature.freeQuota,
+    value: feature.freeValue,
+  };
 }
 
 /**
@@ -122,7 +123,7 @@ function addMonthsToDate(date: Date, months: number): Date {
   const targetMonth = date.getUTCMonth() + months;
   const targetDay = Math.min(
     date.getUTCDate(),
-    lastDayOfMonth(targetYear, targetMonth),
+    getLastDayOfMonth(targetYear, targetMonth).getUTCDate(),
   );
   const shiftedDate = new Date(date);
   shiftedDate.setUTCFullYear(targetYear, targetMonth, targetDay);

@@ -354,3 +354,31 @@ export function setGuardEncoder(): SetGuardEncoder<SetGuardArgs> {
     getAddress(faker.finance.ethereumAddress()),
   );
 }
+
+// approveHash
+
+type ApproveHashArgs = {
+  hashToApprove: Hex;
+};
+
+class ApproveHashEncoder<T extends ApproveHashArgs>
+  extends Builder<T>
+  implements IEncoder
+{
+  encode(): Hex {
+    const args = this.build();
+
+    return encodeFunctionData({
+      abi: Safe130,
+      functionName: 'approveHash',
+      args: [args.hashToApprove],
+    });
+  }
+}
+
+export function approveHashEncoder(): ApproveHashEncoder<ApproveHashArgs> {
+  return new ApproveHashEncoder().with(
+    'hashToApprove',
+    `0x${faker.string.hexadecimal({ length: 64, prefix: '', casing: 'lower' })}`,
+  );
+}

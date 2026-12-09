@@ -14,5 +14,6 @@ export function tokenInfoBuilder(): IBuilder<TokenInfo> {
     .with('logoUri', faker.internet.url({ appendSlash: false }))
     .with('chainId', faker.string.numeric())
     .with('trusted', faker.datatype.boolean())
-    .with('type', 'ERC20' as const);
+    .with('type', 'ERC20' as const)
+    .with('fungibleId', faker.finance.ethereumAddress().toLowerCase());
 }

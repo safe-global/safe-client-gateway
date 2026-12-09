@@ -34,6 +34,7 @@ import {
   CreatePolicyConfigurationRequestSchema,
   PolicyConfigurationRootSchema,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import { PolicyConfigurationRequestErrorResponse } from '#/modules/policies/routes/entities/policy-configuration-request-error-response.entity';
 import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
@@ -55,7 +56,7 @@ export class PoliciesController {
   @ApiOperation({
     summary: 'Store the configurations of a delayed configuration request',
     description:
-      'Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it before requesting the configuration on-chain: the root is recomputed from the configurations and has to match, but it is not required to exist on-chain yet. Idempotent: storing the same root again is a no-op that keeps the first copy, its author and its date. To draft a root again after a request of it was applied or invalidated on a guard the Safe no longer uses, delete it first.',
+      "Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it after proposing the Safe transaction. The transaction must be this Safe's and call `requestConfiguration(root)` on the Safe's policy guard, directly or one level inside an official MultiSend batch, with the root recomputed from the configurations. It is either queued, and confirmed by a current owner or proposed by a proposer whose delegator is one, or executed, confirmed by a current owner, with the root still requested on-chain and neither applied, invalidated nor expired. Idempotent: storing the same root again is a no-op that keeps the first copy, its author and its date. To draft a root again after a request of it was applied or invalidated on a guard the Safe no longer uses, delete it first.",
   })
   @ApiParam({
     name: 'spaceId',
@@ -81,8 +82,9 @@ export class PoliciesController {
       'Invalid space identifier, or the Safe holds the maximum number of active requests in this space',
   })
   @ApiUnprocessableEntityResponse({
+    type: PolicyConfigurationRequestErrorResponse,
     description:
-      'Invalid chain ID, Safe address or body, the configurations do not hash to the given root, the chain has no policy engine, or a policy is neither a known policy contract on the chain nor the zero address',
+      "Invalid chain ID, Safe address or body, the chain has no policy engine, a policy is neither a known policy contract on the chain nor the zero address, the Safe transaction is unknown for this Safe, can no longer be executed, or does not call `requestConfiguration(root)` on the Safe's policy guard, an executed request's root is not pending on the policy guard, or it is neither confirmed by a current owner nor, while queued, proposed by a proposer of one. A rejected Safe transaction carries a `code`; `TRANSACTION_UNKNOWN` and `ROOT_NOT_PENDING` can clear once the indexers see the transaction, so clients may retry them.",
   })
   @ApiUnauthorizedResponse({ description: 'Authentication required' })
   @ApiForbiddenResponse({

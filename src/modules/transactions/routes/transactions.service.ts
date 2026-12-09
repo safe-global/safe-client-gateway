@@ -20,12 +20,14 @@ import {
   SAFE_QUEUE_SERVICE_MAX_SAFES,
 } from '#/domain/common/constants';
 import { LogType } from '#/domain/common/entities/log-type.entity';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
   LoggingService,
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
+import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { IDataDecoderRepository } from '#/modules/data-decoder/domain/v2/data-decoder.repository.interface';
 import type { ChainMultisigTransaction } from '#/modules/safe/domain/entities/chain-multisig-transaction.entity';
 import type { ChainSafe } from '#/modules/safe/domain/entities/chain-safe.entity';
@@ -43,6 +45,7 @@ import {
   MULTISIG_TRANSACTION_PREFIX,
   TRANSACTION_ID_SEPARATOR,
   TRANSFER_PREFIX,
+  WORKSPACE_NOTES_FLAG,
 } from '#/modules/transactions/routes/constants';
 import { ConflictType } from '#/modules/transactions/routes/entities/conflict-type.entity';
 import type { CreationTransaction } from '#/modules/transactions/routes/entities/creation-transaction.entity';
@@ -59,6 +62,10 @@ import type { TransactionDetails } from '#/modules/transactions/routes/entities/
 import { TransactionItem } from '#/modules/transactions/routes/entities/transaction-item.entity';
 import type { TransactionItemPage } from '#/modules/transactions/routes/entities/transaction-item-page.entity';
 import type { TransactionPreview } from '#/modules/transactions/routes/entities/transaction-preview.entity';
+import {
+  PUBLIC_NOTES_READ_ONLY_MESSAGE,
+  proposalHasPublicNote,
+} from '#/modules/transactions/routes/helpers/public-note.helper';
 import { ModuleTransactionMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction.mapper';
 import { ModuleTransactionDetailsMapper } from '#/modules/transactions/routes/mappers/module-transactions/module-transaction-details.mapper';
 import { MultisigTransactionMapper } from '#/modules/transactions/routes/mappers/multisig-transactions/multisig-transaction.mapper';
@@ -101,6 +108,8 @@ export class TransactionsService {
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
     private readonly addressInfoHelper: AddressInfoHelper,
+    @Inject(IFeatureFlagService)
+    private readonly featureFlagService: IFeatureFlagService,
   ) {
     this.isFilterValueParsingEnabled = this.configurationService.getOrThrow(
       'features.filterValueParsing',
@@ -861,8 +870,30 @@ export class TransactionsService {
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
   }): Promise<void> {
+    await this.assertPublicNoteAllowed(args);
     this.logProposeTx(args);
     await this.safeRepository.proposeTransaction(args);
+  }
+
+  /** Public notes are read-only only where Workspace notes replace them. */
+  private async assertPublicNoteAllowed(args: {
+    chainId: string;
+    proposeTransactionDto: ProposeTransactionDto;
+  }): Promise<void> {
+    if (!proposalHasPublicNote(args.proposeTransactionDto)) {
+      return;
+    }
+    const isWorkspaceNotesEnabled =
+      await this.featureFlagService.isFeatureEnabled(
+        args.chainId,
+        WORKSPACE_NOTES_FLAG,
+      );
+    if (isWorkspaceNotesEnabled) {
+      throw new HttpExceptionNoLog(
+        PUBLIC_NOTES_READ_ONLY_MESSAGE,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
   }
 
   /** The details of a transaction {@link submitProposal} just proposed. */

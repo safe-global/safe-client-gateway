@@ -2,7 +2,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import orderBy from 'lodash/orderBy';
 import type { Address } from 'viem';
-import { getNumberString } from '#/domain/common/utils/utils';
 import { IBalancesRepository } from '#/modules/balances/domain/balances.repository.interface';
 import type { Balance as DomainBalance } from '#/modules/balances/domain/entities/balance.entity';
 import type { Balance } from '#/modules/balances/routes/entities/balance.entity';
@@ -13,6 +12,7 @@ import type {
 } from '#/modules/balances/routes/entities/token.entity';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { NativeCurrency } from '#/modules/chains/domain/entities/native.currency.entity';
+import { sumFiatBalances } from '#/modules/portfolio/domain/portfolio-totals';
 import { NULL_ADDRESS } from '#/routes/common/constants';
 
 @Injectable()
@@ -40,12 +40,8 @@ export class BalancesService {
     const balances: Array<Balance> = domainBalances.map((balance) =>
       this._mapBalance(balance, chain.nativeCurrency),
     );
-    const fiatTotal = balances
-      .filter((b) => b.fiatBalance !== null)
-      .reduce((acc, b) => acc + Number(b.fiatBalance), 0);
-
     return {
-      fiatTotal: getNumberString(fiatTotal),
+      fiatTotal: sumFiatBalances(balances.map((b) => b.fiatBalance)),
       items: orderBy(balances, (b) => Number(b.fiatBalance), 'desc'),
     };
   }

@@ -23,6 +23,7 @@ import {
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { safeTxHashBuilder } from '#/modules/space-transaction-notes/domain/entities/__tests__/space-transaction-note.builder';
+import { spaceSettingsBuilder } from '#/modules/spaces/domain/entities/__tests__/space-settings.builder';
 import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import { ELEVATION_REQUIRED_ERROR } from '#/routes/common/auth/elevation.guard';
@@ -82,6 +83,13 @@ const GATED_ROUTES: Array<Route> = [
     name: 'DELETE /v1/spaces/:id',
     method: 'delete',
     path: (id) => `/v1/spaces/${id}`,
+  },
+  // Sets the currency of every value the whole Workspace sees.
+  {
+    name: 'PATCH /v1/spaces/:spaceId/settings',
+    method: 'patch',
+    path: (id) => `/v1/spaces/${id}/settings`,
+    body: spaceSettingsBuilder().build(),
   },
   // A stolen session could add an invite to a pending setup that the real
   // user later starts.
@@ -184,6 +192,11 @@ const UNGATED_ROUTES: Array<Route> = [
     path: () => '/v1/spaces/entitlements',
   },
   {
+    name: 'GET /v1/spaces/:spaceId/settings',
+    method: 'get',
+    path: (id) => `/v1/spaces/${id}/settings`,
+  },
+  {
     name: 'GET /v1/spaces/:spaceId/members',
     method: 'get',
     path: (id) => `/v1/spaces/${id}/members`,
@@ -265,7 +278,8 @@ const UNGATED_ROUTES: Array<Route> = [
   },
   // Like proposing a contact, storing a policy configuration request only
   // stores a proposal: nothing takes effect until the Safe owners sign it
-  // on-chain. A row must hash to its root, and the per-Space cap bounds how
+  // on-chain. A row must be backed by a transaction an owner signed or, while
+  // queued, an owner's delegate proposed, and the per-Space cap bounds how
   // many a stolen session can store.
   {
     name: 'POST /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests',
@@ -374,8 +388,6 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
         mfaStepUp: true,
         // Without it the gated plan change below would 404.
         billingService: true,
-        // The Workspace notes routes below answer 403 with it off.
-        workspaceNotes: true,
       },
       billing: {
         ...defaultConfiguration.billing,

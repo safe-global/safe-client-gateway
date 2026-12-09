@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus } from '@nestjs/common';
-import type { Address, Hex } from 'viem';
+import type { Address } from 'viem';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import type { SpaceTransactionNoteTarget } from '#/modules/space-transaction-notes/domain/entities/space-transaction-note.entity';
@@ -29,7 +29,7 @@ export function getWorkspaceNoteTarget(args: {
   }
 
   const childHash = args.proposal.data
-    ? decodeApprovedHash(args.safeDecoder, args.proposal.data)
+    ? args.safeDecoder.decodeApprovedHash(args.proposal.data)
     : null;
   if (!childHash) {
     throw new HttpExceptionNoLog(
@@ -42,21 +42,4 @@ export function getWorkspaceNoteTarget(args: {
     safeAddress: args.proposal.to,
     safeTxHash: childHash,
   };
-}
-
-/**
- * The hash an `approveHash` call approves, or null for any other data. The
- * selector check alone is not enough: calldata sharing it but failing to
- * decode is not an `approveHash` call.
- */
-function decodeApprovedHash(safeDecoder: SafeDecoder, data: Hex): Hex | null {
-  if (!safeDecoder.helpers.isApproveHash(data)) {
-    return null;
-  }
-  try {
-    const decoded = safeDecoder.decodeFunctionData({ data });
-    return decoded.functionName === 'approveHash' ? decoded.args[0] : null;
-  } catch {
-    return null;
-  }
 }

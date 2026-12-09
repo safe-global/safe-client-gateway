@@ -41,6 +41,19 @@ export const BINARY_FEATURES = [
 
 export type BinaryFeature = (typeof BINARY_FEATURES)[number];
 
+/**
+ * Binary features every active or trialing plan includes. Only a subscription
+ * whose `FEATURE_*` metadata is exactly `false` switches one off; any other
+ * value is skipped by `mapFeaturePackage`, so the plan's default applies.
+ */
+export const PLAN_INCLUDED_FEATURES = [
+  'workspace_notes',
+] as const satisfies ReadonlyArray<BinaryFeature>;
+
+export function isPlanIncludedFeature(key: string): boolean {
+  return (PLAN_INCLUDED_FEATURES as ReadonlyArray<string>).includes(key);
+}
+
 export function isStockMeteredFeature<T extends { key: string }>(
   feature: T,
 ): feature is T & { key: StockMeteredFeature } {

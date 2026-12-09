@@ -13,6 +13,7 @@ import {
 import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
+import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
@@ -31,7 +32,10 @@ import {
   assertSafeInSpace,
 } from '#/modules/spaces/domain/space-assert.utils';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
-import { WORKSPACE_NOTES_FEATURE } from '#/modules/transactions/routes/constants';
+import {
+  WORKSPACE_NOTES_FEATURE,
+  WORKSPACE_NOTES_FLAG,
+} from '#/modules/transactions/routes/constants';
 import type { ProposeTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import type { QueuedItem } from '#/modules/transactions/routes/entities/queued-item.entity';
 import { SpaceTransactionQueuedItem } from '#/modules/transactions/routes/entities/queued-items/space-transaction-queued-item.entity';
@@ -60,7 +64,6 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
  */
 @Injectable()
 export class SpaceTransactionNotesService {
-  private readonly isEnabled: boolean;
   private readonly deleteWindowMs: number;
 
   public constructor(
@@ -79,13 +82,12 @@ export class SpaceTransactionNotesService {
     private readonly safeRepository: ISafeRepository,
     private readonly safeDecoder: SafeDecoder,
     private readonly memberEncryptionService: MemberEncryptionService,
+    @Inject(IFeatureFlagService)
+    private readonly featureFlagService: IFeatureFlagService,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {
-    this.isEnabled = this.configurationService.getOrThrow<boolean>(
-      'features.workspaceNotes',
-    );
     this.deleteWindowMs =
       this.configurationService.getOrThrow<number>(
         'spaces.transactionNotes.deleteWindowSeconds',
@@ -120,6 +122,7 @@ export class SpaceTransactionNotesService {
       address: target.safeAddress,
     });
     if (workspaceNote) {
+      await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
       await this.assertNestedTargetProposed({
         target,
@@ -161,6 +164,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<WorkspaceNotesDto> {
     const userId = await this.assertActiveMember(args);
+    await this.assertNotesEnabledForChain(args.chainId);
     const withText = await this.isNotesGranted(args.spaceId);
     const found = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
@@ -179,8 +183,8 @@ export class SpaceTransactionNotesService {
   }
 
   /**
-   * Deletes the note on this transaction. Only its author may, and only
-   * within the delete window.
+   * Deletes the note on this transaction. Only its author may, within the
+   * delete window, and not once the transaction is executed.
    */
   public async deleteNote(args: {
     spaceId: Space['id'];
@@ -189,6 +193,7 @@ export class SpaceTransactionNotesService {
     authPayload: AuthPayload;
   }): Promise<void> {
     const userId = await this.assertActiveMember(args);
+    await this.assertNotesEnabledForChain(args.chainId);
     const [note] = await this.notesRepository.findByTransactions({
       spaceId: args.spaceId,
       chainId: args.chainId,
@@ -224,6 +229,16 @@ export class SpaceTransactionNotesService {
         HttpStatus.FORBIDDEN,
       );
     }
+    const transaction = await this.safeRepository.getMultiSigTransaction({
+      chainId: note.chainId,
+      safeTransactionHash: note.safeTxHash,
+    });
+    if (transaction.isExecuted) {
+      throw new HttpExceptionNoLog(
+        'A Workspace note on an executed transaction cannot be deleted',
+        HttpStatus.FORBIDDEN,
+      );
+    }
 
     const spaceUuid = await this.spacesRepository.findUuidById(args.spaceId);
     await this.notesRepository.delete({
@@ -236,7 +251,7 @@ export class SpaceTransactionNotesService {
 
   /**
    * Puts each queued transaction's note beside it, null when it has none or
-   * notes are off. The caller has already been checked as a member of the
+   * notes are off on its chain. The caller has already been checked as a member of the
    * space.
    */
   public async attachToQueue(args: {
@@ -289,18 +304,26 @@ export class SpaceTransactionNotesService {
     userId: number;
     results: SpaceQueueItems;
   }): Promise<Map<string, WorkspaceNoteDto>> {
-    if (!this.isEnabled) {
-      return new Map();
-    }
     const safeTxHashesByChain = getQueuedSafeTxHashesByChain(args.results);
     if (safeTxHashesByChain.size === 0) {
       return new Map();
     }
 
     try {
+      const offered = await Promise.all(
+        Array.from(safeTxHashesByChain, async ([chainId, safeTxHashes]) =>
+          (await this.isNotesEnabledForChain(chainId))
+            ? [{ chainId, safeTxHashes }]
+            : [],
+        ),
+      );
+      const chains = offered.flat();
+      if (chains.length === 0) {
+        return new Map();
+      }
       const withText = await this.isNotesGranted(args.spaceId);
       const found = await Promise.all(
-        Array.from(safeTxHashesByChain, ([chainId, safeTxHashes]) =>
+        chains.map(({ chainId, safeTxHashes }) =>
           this.notesRepository.findByTransactions({
             spaceId: args.spaceId,
             chainId,
@@ -341,6 +364,22 @@ export class SpaceTransactionNotesService {
     const userId = getAuthenticatedUserIdOrFail(args.authPayload);
     await assertMember(this.membersRepository, args.spaceId, userId);
     return userId;
+  }
+
+  private async isNotesEnabledForChain(chainId: string): Promise<boolean> {
+    return await this.featureFlagService.isFeatureEnabled(
+      chainId,
+      WORKSPACE_NOTES_FLAG,
+    );
+  }
+
+  private async assertNotesEnabledForChain(chainId: string): Promise<void> {
+    if (!(await this.isNotesEnabledForChain(chainId))) {
+      throw new HttpExceptionNoLog(
+        'Workspace notes are not available on this chain',
+        HttpStatus.FORBIDDEN,
+      );
+    }
   }
 
   /** Reads hide a note's text, rather than fail, without the plan feature. */

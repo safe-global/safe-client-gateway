@@ -109,6 +109,13 @@ export const ZerionBalanceSchema = z.object({
           id: z.string(),
         }),
       }),
+      fungible: z
+        .object({
+          data: z.object({
+            id: z.string(),
+          }),
+        })
+        .optional(),
     })
     .optional(),
 });
