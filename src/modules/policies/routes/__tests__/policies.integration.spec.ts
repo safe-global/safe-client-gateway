@@ -2043,7 +2043,10 @@ describe('Space Policies Controller', () => {
         .with('safe', safeAddress)
         .with('guard', knownSafePolicyGuard)
         .with('root', args.root)
-        .with('readyAt', String(now - 60))
+        .with(
+          'readyAt',
+          String(now - faker.number.int({ min: 1, max: 86_400 })),
+        )
         .with('expiresAt', String(now + args.expiresIn))
         .with('status', args.status)
         .build();
@@ -2141,12 +2144,26 @@ describe('Space Policies Controller', () => {
           `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
         )
         .set('Cookie', [`access_token=${accessToken}`])
-        .expect(409);
+        .expect(409)
+        .expect(({ body }) =>
+          expect(body).toEqual(
+            expect.objectContaining({
+              statusCode: 409,
+              message:
+                'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+              code: 'ROOT_ON_CHAIN',
+            }),
+          ),
+        );
     });
 
     it.each([
-      ['pending inside its window', 'PENDING', 3_600],
-      ['applied', 'APPLIED', -3_600],
+      [
+        'pending inside its window',
+        'PENDING',
+        faker.number.int({ min: 60, max: 86_400 }),
+      ],
+      ['applied', 'APPLIED', -faker.number.int({ min: 1, max: 86_400 })],
     ])(
       'should refuse to delete a root %s on the policy guard',
       async (_, status, expiresIn) => {
@@ -2182,8 +2199,12 @@ describe('Space Policies Controller', () => {
     );
 
     it.each([
-      ['pending past its window', 'PENDING', -60],
-      ['invalidated', 'INVALIDATED', 3_600],
+      [
+        'pending past its window',
+        'PENDING',
+        -faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['invalidated', 'INVALIDATED', faker.number.int({ min: 1, max: 86_400 })],
     ])(
       'should delete a root %s on the policy guard',
       async (_, status, expiresIn) => {

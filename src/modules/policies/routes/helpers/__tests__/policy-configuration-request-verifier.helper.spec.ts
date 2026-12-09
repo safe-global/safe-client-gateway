@@ -5,7 +5,10 @@ import { getAddress, type Hex, keccak256, toHex, zeroAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
-import { SAFE_QUEUE_SERVICE_MAX_LIMIT } from '#/domain/common/constants';
+import {
+  SAFE_QUEUE_SERVICE_MAX_LIMIT,
+  SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+} from '#/domain/common/constants';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSignature } from '#/domain/common/utils/__tests__/signatures.builder';
@@ -933,15 +936,24 @@ describe('PolicyConfigurationRequestVerifier', () => {
       policyIndexerRepository.getState
         .mockResolvedValueOnce(stateWith([]))
         .mockResolvedValueOnce(
-          stateWith([aRootOnChain({ status: 'PENDING', expiresIn: 600 })]),
+          stateWith([
+            aRootOnChain({
+              status: 'PENDING',
+              expiresIn: faker.number.int({ min: 1, max: 86_400 }),
+            }),
+          ]),
         );
 
       await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
     });
 
     it.each([
-      ['pending inside its window', 'PENDING', 600],
-      ['applied', 'APPLIED', -600],
+      [
+        'pending inside its window',
+        'PENDING',
+        faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['applied', 'APPLIED', -faker.number.int({ min: 1, max: 86_400 })],
     ] as const)(
       'should refuse a root %s on the guard, from the cached state',
       async (_, status, expiresIn) => {
@@ -954,8 +966,12 @@ describe('PolicyConfigurationRequestVerifier', () => {
     );
 
     it.each([
-      ['pending past its window', 'PENDING', -600],
-      ['invalidated', 'INVALIDATED', 600],
+      [
+        'pending past its window',
+        'PENDING',
+        -faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['invalidated', 'INVALIDATED', faker.number.int({ min: 1, max: 86_400 })],
     ] as const)(
       'should accept a root %s on the guard, from the cached state',
       async (_, status, expiresIn) => {
@@ -984,7 +1000,12 @@ describe('PolicyConfigurationRequestVerifier', () => {
       const safe = aSafe();
       mockState({
         safe,
-        roots: [aRootOnChain({ status: 'PENDING', expiresIn: 600 })],
+        roots: [
+          aRootOnChain({
+            status: 'PENDING',
+            expiresIn: faker.number.int({ min: 1, max: 86_400 }),
+          }),
+        ],
         queue: [await aQueuedRequest(safe)],
       });
 
@@ -1073,7 +1094,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
         executionDateGte: new Date(
           (nowSeconds - indexerLagSeconds) * 1_000,
         ).toISOString(),
-        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+        limit: SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
       });
     });
 
@@ -1096,7 +1117,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
       const safe = aSafe();
       mockState({ safe });
       const error = new DataSourceError(
-        'Service unavailable',
+        faker.lorem.sentence(),
         HttpStatus.SERVICE_UNAVAILABLE,
       );
       policyIndexerRepository.getState.mockRejectedValue(error);

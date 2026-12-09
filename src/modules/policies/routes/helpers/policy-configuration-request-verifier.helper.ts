@@ -8,7 +8,10 @@ import {
   isAddressEqual,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { SAFE_QUEUE_SERVICE_MAX_LIMIT } from '#/domain/common/constants';
+import {
+  SAFE_QUEUE_SERVICE_MAX_LIMIT,
+  SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+} from '#/domain/common/constants';
 import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { isQueuedTransaction } from '#/domain/common/utils/safe';
@@ -243,7 +246,7 @@ export class PolicyConfigurationRequestVerifier {
       chainId: args.chainId,
       safeAddress: args.safe.address,
       executionDateGte: since.toISOString(),
-      limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+      limit: SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
     });
     // A null `isSuccessful` is not known to have reverted, so it still counts.
     return executed.results.some(
