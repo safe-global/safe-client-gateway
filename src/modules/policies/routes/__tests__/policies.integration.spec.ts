@@ -2132,6 +2132,7 @@ describe('Space Policies Controller', () => {
       executedTransactions.push({
         ...stored.transaction,
         isExecuted: true,
+        isSuccessful: true,
         executionDate: new Date(),
       });
 

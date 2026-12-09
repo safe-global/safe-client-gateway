@@ -188,22 +188,30 @@ export class PolicyConfigurationRequestVerifier {
     chainId: string;
     root: Hex;
   }): (transaction: MultisigTransaction) => boolean {
+    const requestCalls = this.requestCallsOf(args);
+    const guards = getSafePolicyGuardDeployments(args.chainId);
+    return (transaction) =>
+      requestCalls(transaction).some(({ to }) =>
+        guards.some((guard) => isAddressEqual(guard, to)),
+      );
+  }
+
+  /** The calls of a transaction to `requestConfiguration(root)`, on any address. */
+  private requestCallsOf(args: {
+    chainId: string;
+    root: Hex;
+  }): (transaction: MultisigTransaction) => ReturnType<typeof queuedCalls> {
     const expected = encodeFunctionData({
       abi: SafePolicyGuardAbi,
       functionName: 'requestConfiguration',
       args: [args.root],
     }).toLowerCase();
-    const guards = getSafePolicyGuardDeployments(args.chainId);
     return (transaction) =>
       queuedCalls({
         chainId: args.chainId,
         transaction,
         multiSendDecoder: this.multiSendDecoder,
-      }).some(
-        ({ to, data }) =>
-          data.toLowerCase() === expected &&
-          guards.some((guard) => isAddressEqual(guard, to)),
-      );
+      }).filter(({ data }) => data.toLowerCase() === expected);
   }
 
   /** The first page of the queue holds any realistic one. */
@@ -237,7 +245,11 @@ export class PolicyConfigurationRequestVerifier {
       executionDateGte: since.toISOString(),
       limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
     });
-    return executed.results.some(args.isRequest);
+    // A null `isSuccessful` is not known to have reverted, so it still counts.
+    return executed.results.some(
+      (transaction) =>
+        transaction.isSuccessful !== false && args.isRequest(transaction),
+    );
   }
 
   private async getTransaction(args: {
@@ -270,16 +282,7 @@ export class PolicyConfigurationRequestVerifier {
     root: Hex;
     transaction: MultisigTransaction;
   }): Address {
-    const expected = encodeFunctionData({
-      abi: SafePolicyGuardAbi,
-      functionName: 'requestConfiguration',
-      args: [args.root],
-    }).toLowerCase();
-    const requests = queuedCalls({
-      chainId: args.chainId,
-      transaction: args.transaction,
-      multiSendDecoder: this.multiSendDecoder,
-    }).filter(({ data }) => data.toLowerCase() === expected);
+    const requests = this.requestCallsOf(args)(args.transaction);
     if (requests.length === 0) {
       throw rejectConfigurationRequest(ErrorMessage.NotRequestConfiguration);
     }

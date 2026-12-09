@@ -5,6 +5,7 @@ import { getAddress, type Hex, keccak256, toHex, zeroAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { SAFE_QUEUE_SERVICE_MAX_LIMIT } from '#/domain/common/constants';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSignature } from '#/domain/common/utils/__tests__/signatures.builder';
@@ -221,13 +222,11 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
   function rejection(
     message: `${PolicyConfigurationRequestErrorMessage}`,
+    status = HttpStatus.UNPROCESSABLE_ENTITY,
   ): HttpExceptionNoLog {
-    return new HttpExceptionNoLog(
-      message,
-      HttpStatus.UNPROCESSABLE_ENTITY,
-      undefined,
-      { code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message] },
-    );
+    return new HttpExceptionNoLog(message, status, undefined, {
+      code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message],
+    });
   }
 
   const notSigned = rejection(
@@ -842,17 +841,13 @@ describe('PolicyConfigurationRequestVerifier', () => {
       min: 1_800_000_000,
       max: 1_900_000_000,
     });
-    const onChain = new HttpExceptionNoLog(
+    const onChain = rejection(
       'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
       HttpStatus.CONFLICT,
-      undefined,
-      { code: 'ROOT_ON_CHAIN' },
     );
-    const queued = new HttpExceptionNoLog(
+    const queued = rejection(
       "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
       HttpStatus.CONFLICT,
-      undefined,
-      { code: 'ROOT_QUEUED' },
     );
 
     function aRootOnChain(args: {
@@ -981,8 +976,19 @@ describe('PolicyConfigurationRequestVerifier', () => {
       expect(safeRepository.getTransactionQueue).toHaveBeenCalledWith({
         chainId: CHAIN_ID,
         safe,
-        limit: 100,
+        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
       });
+    });
+
+    it('should refuse a root both live on the guard and queued as on-chain', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        roots: [aRootOnChain({ status: 'PENDING', expiresIn: 600 })],
+        queue: [await aQueuedRequest(safe)],
+      });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
     });
 
     it('should refuse a root a queued MultiSend batch requests', async () => {
@@ -1022,21 +1028,52 @@ describe('PolicyConfigurationRequestVerifier', () => {
       await expect(assertDiscardable(safe)).resolves.toBeUndefined();
     });
 
-    it('should refuse a root requested by a transaction executed within the indexer lag', async () => {
+    it.each([
+      ['succeeded', true],
+      ['has no known outcome', null],
+    ])(
+      'should refuse a root whose request executed within the indexer lag and %s',
+      async (_, isSuccessful) => {
+        const safe = aSafe();
+        mockState({
+          safe,
+          executed: [
+            { ...(await aQueuedRequest(safe)), isExecuted: true, isSuccessful },
+          ],
+        });
+
+        await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+      },
+    );
+
+    it('should accept a root whose request executed within the indexer lag but reverted', async () => {
       const safe = aSafe();
       mockState({
         safe,
-        executed: [{ ...(await aQueuedRequest(safe)), isExecuted: true }],
+        executed: [
+          {
+            ...(await aQueuedRequest(safe)),
+            isExecuted: true,
+            isSuccessful: false,
+          },
+        ],
       });
 
-      await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+    });
+
+    it('should read the executions within the indexer lag', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+
+      await assertDiscardable(safe);
       expect(safeRepository.getMultisigTransactions).toHaveBeenCalledWith({
         chainId: CHAIN_ID,
         safeAddress: safe.address,
         executionDateGte: new Date(
           (nowSeconds - indexerLagSeconds) * 1_000,
         ).toISOString(),
-        limit: 100,
+        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
       });
     });
 
