@@ -11,6 +11,7 @@ import {
 import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
+import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import {
   getPolicyTypeOfContract,
@@ -56,6 +57,8 @@ export class PolicyConfigurationRequestsService {
     private readonly loggingService: ILoggingService,
     @Inject(PolicyConfigurationRequestVerifier)
     private readonly verifier: PolicyConfigurationRequestVerifier,
+    @Inject(IEntitlementEnforcement)
+    private readonly entitlements: IEntitlementEnforcement,
   ) {
     this.maxPerSpaceSafe = this.configurationService.getOrThrow<number>(
       'policies.maxConfigurationRequestsPerSpaceSafe',
@@ -65,7 +68,8 @@ export class PolicyConfigurationRequestsService {
   /**
    * Stores the configurations of a request once an owner backs their root: a
    * Safe transaction requesting it on the Safe's policy guard, signed by a
-   * current owner. Re-submitting a stored root is a no-op.
+   * current owner. Re-submitting a stored root is a no-op. Only a workspace
+   * whose plan grants `policies` may store one (402 otherwise).
    */
   public async create(args: {
     spaceId: Space['id'];
@@ -79,6 +83,12 @@ export class PolicyConfigurationRequestsService {
       spaceId: args.spaceId,
       chainId: args.safe.chainId,
       address: args.safe.address,
+    });
+    // Before the payload is read or anything upstream is called. Reads stay
+    // ungated, so an allowlist stored under the plan still shows without it.
+    await this.entitlements.assertFeatureGranted({
+      spaceId: args.spaceId,
+      featureKey: 'policies',
     });
 
     const root = configurationRoot(args.payload.configurations);
