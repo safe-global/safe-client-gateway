@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { faker } from '@faker-js/faker';
-import { encodeFunctionData, type Hex, slice } from 'viem';
-import Safe130 from '#/abis/safe/v1.3.0/GnosisSafe.abi';
+import { slice } from 'viem';
 import {
   addOwnerWithThresholdEncoder,
+  approveHashEncoder,
   changeThresholdEncoder,
   execTransactionEncoder,
   removeOwnerEncoder,
@@ -131,22 +130,12 @@ describe('SafeDecoder', () => {
   });
 
   describe('decodeApprovedHash', () => {
-    const approveHashData = (hashToApprove: Hex): Hex =>
-      encodeFunctionData({
-        abi: Safe130,
-        functionName: 'approveHash',
-        args: [hashToApprove],
-      });
-
     it('returns the hash an approveHash call approves', () => {
-      const hashToApprove = faker.string.hexadecimal({
-        length: 64,
-        casing: 'lower',
-      }) as Hex;
+      const approveHash = approveHashEncoder();
+      const args = approveHash.build();
+      const data = approveHash.encode();
 
-      expect(target.decodeApprovedHash(approveHashData(hashToApprove))).toBe(
-        hashToApprove,
-      );
+      expect(target.decodeApprovedHash(data)).toBe(args.hashToApprove);
     });
 
     it('returns null for another Safe call', () => {
@@ -156,11 +145,7 @@ describe('SafeDecoder', () => {
     });
 
     it('returns null for data with the approveHash selector that does not decode', () => {
-      const hashToApprove = faker.string.hexadecimal({
-        length: 64,
-        casing: 'lower',
-      }) as Hex;
-      const data = slice(approveHashData(hashToApprove), 0, 20);
+      const data = slice(approveHashEncoder().encode(), 0, 20);
 
       expect(target.helpers.isApproveHash(data)).toBe(true);
       expect(target.decodeApprovedHash(data)).toBeNull();
