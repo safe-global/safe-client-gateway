@@ -1184,6 +1184,31 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
+    it('should not report a draft for a cancel queued on a guard the Safe no longer uses', () => {
+      const config = configurations();
+
+      expect(
+        map({
+          onChainConfigurations: [
+            onChain({ configurations: config }),
+            onChain({ configurations: config, guard: previousGuard }),
+          ],
+          storedConfigurations: [stored(config)],
+          transactions: [
+            queued({
+              to: previousGuard,
+              data: invalidateRootEncoder()
+                .with('configureRoot', configurationRoot(config))
+                .encode(),
+              confirmations: 1,
+            }),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({ status: 'pending-application', guard }),
+      ]);
+    });
+
     it('should report stored configurations as a draft when only a guard the Safe no longer uses has their root', () => {
       const config = configurations();
 
