@@ -10,7 +10,8 @@ export type PendingPolicy =
   | PendingQueuedPolicy
   | PendingGuardInstallation
   | PendingImmediateGuardPolicies
-  | PendingDelayedGuardPolicies;
+  | PendingDelayedGuardPolicies
+  | PendingGuardPoliciesCancellation;
 
 /**
  * The queued Safe transaction a pending policy change was found in.
@@ -113,25 +114,13 @@ export const PendingDelayedGuardPoliciesStatus = {
   ApplicationReady: 'application-ready',
   /** Requested on-chain and `now >= expiresAt`. */
   Expired: 'expired',
-  /**
-   * A queued `invalidateRoot(root)` of a pending root, expired or not, with
-   * fewer confirmations than required. The cancel is its own item, next to the
-   * item of the change it stops, which keeps its status.
-   */
-  CancellationInSigning: 'cancellation-in-signing',
-  /**
-   * A queued `invalidateRoot(root)` with every confirmation in. No delay
-   * applies, so it can execute before `readyAt`.
-   */
-  CancellationReady: 'cancellation-ready',
 };
 
 export type PendingDelayedGuardPoliciesStatus =
   (typeof PendingDelayedGuardPoliciesStatus)[keyof typeof PendingDelayedGuardPoliciesStatus];
 
 /**
- * A delayed configuration change of the `SafePolicyGuard`, one per root, or
- * the queued cancel of one, which shares its root.
+ * A delayed configuration change of the `SafePolicyGuard`, one per root.
  */
 export type PendingDelayedGuardPolicies = {
   kind: 'delayed-guard-policies';
@@ -147,10 +136,7 @@ export type PendingDelayedGuardPolicies = {
   readyAt: number | null;
   /** Unix seconds the application window closes; `null` until requested. */
   expiresAt: number | null;
-  /**
-   * The queued request, apply or cancel transaction the status comes from, if
-   * any. One cancel can cover several roots, so items can share it.
-   */
+  /** The queued request or apply transaction, if one is queued. */
   transaction: PendingTransaction | null;
   /**
    * Unix seconds the change was first seen: when CGW stored its
@@ -158,6 +144,29 @@ export type PendingDelayedGuardPolicies = {
    * root requested outside the wallet, which CGW has no record of.
    */
   createdAt: number | null;
+};
+
+export const PendingGuardPoliciesCancellationStatus = {
+  /** Fewer confirmations than the threshold. */
+  InSigning: 'in-signing',
+  /** Every confirmation is in. No delay applies to a cancel. */
+  Ready: 'ready',
+};
+
+export type PendingGuardPoliciesCancellationStatus =
+  (typeof PendingGuardPoliciesCancellationStatus)[keyof typeof PendingGuardPoliciesCancellationStatus];
+
+/**
+ * A queued `invalidateRoot(root)` of a pending root, expired or not: the
+ * cancel of the `delayed-guard-policies` item with the same guard and root.
+ */
+export type PendingGuardPoliciesCancellation = {
+  kind: 'guard-policies-cancellation';
+  status: PendingGuardPoliciesCancellationStatus;
+  safe: SafeRef;
+  guard: Address;
+  root: Hex;
+  transaction: PendingTransaction;
 };
 
 /**

@@ -23,6 +23,7 @@ import type {
   PolicyIndexerConfigurationRoot,
   PolicyIndexerGuardEnforcedPolicy,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { PendingGuardPoliciesCancellation } from '#/modules/policies/domain/entities/pending-policy.entity';
 import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafePolicyGuardConfiguration } from '#/modules/policies/domain/entities/safe-policy-guard-configuration.entity';
@@ -389,14 +390,18 @@ describe('DelayedGuardPoliciesMapper', () => {
       const config = configurations();
       const transaction = apply(config, 1);
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [
           onChain({ configurations: config, readyAt: now - 60 }),
         ],
         transactions: [transaction],
       });
 
-      expect(item.createdAt).toBe(unixSeconds(transaction.submissionDate));
+      expect(items).toStrictEqual([
+        expect.objectContaining({
+          createdAt: unixSeconds(transaction.submissionDate),
+        }),
+      ]);
     });
 
     it('should not report a stored root as a draft while an apply is queued', () => {
@@ -641,9 +646,9 @@ describe('DelayedGuardPoliciesMapper', () => {
     /** The one cancel item among `items`. */
     function cancelOf(
       items: ReturnType<typeof map>,
-    ): ReturnType<typeof map>[number] {
-      const cancels = items.filter((item) =>
-        item.status.startsWith('cancellation-'),
+    ): PendingGuardPoliciesCancellation {
+      const cancels = items.filter(
+        (item) => item.kind === 'guard-policies-cancellation',
       );
       expect(cancels).toHaveLength(1);
       return cancels[0];
@@ -653,26 +658,28 @@ describe('DelayedGuardPoliciesMapper', () => {
       const config = configurations();
       const root = onChain({ configurations: config });
       const cancel = invalidate(config, 1);
-      const change = {
-        kind: 'delayed-guard-policies',
-        status: 'pending-application',
-        safe,
-        guard,
-        root: root.root,
-        configurations: null,
-        readyAt: root.readyAt,
-        expiresAt: root.expiresAt,
-        transaction: null,
-        createdAt: null,
-      };
 
       expect(
         map({ onChainConfigurations: [root], transactions: [cancel] }),
       ).toStrictEqual([
-        change,
         {
-          ...change,
-          status: 'cancellation-in-signing',
+          kind: 'delayed-guard-policies',
+          status: 'pending-application',
+          safe,
+          guard,
+          root: root.root,
+          configurations: null,
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+          transaction: null,
+          createdAt: null,
+        },
+        {
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
+          safe,
+          guard,
+          root: root.root,
           transaction: {
             safeTxHash: cancel.safeTxHash,
             nonce: cancel.nonce,
@@ -695,7 +702,7 @@ describe('DelayedGuardPoliciesMapper', () => {
         transactions: [invalidate(config, 2)],
       });
 
-      expect(cancelOf(items).status).toBe('cancellation-ready');
+      expect(cancelOf(items).status).toBe('ready');
     });
 
     it.each([
@@ -728,7 +735,8 @@ describe('DelayedGuardPoliciesMapper', () => {
             }),
           }),
           expect.objectContaining({
-            status: 'cancellation-in-signing',
+            kind: 'guard-policies-cancellation',
+            status: 'in-signing',
             transaction: expect.objectContaining({
               safeTxHash: cancel.safeTxHash,
               nonce: cancel.nonce,
@@ -749,7 +757,7 @@ describe('DelayedGuardPoliciesMapper', () => {
 
       expect(cancelOf(items)).toStrictEqual(
         expect.objectContaining({
-          status: 'cancellation-in-signing',
+          status: 'in-signing',
           transaction: expect.objectContaining({
             safeTxHash: first.safeTxHash,
           }),
@@ -765,7 +773,7 @@ describe('DelayedGuardPoliciesMapper', () => {
         transactions: [batched([invalidateData(root.root)])],
       });
 
-      expect(cancelOf(items).status).toBe('cancellation-in-signing');
+      expect(cancelOf(items).status).toBe('in-signing');
     });
 
     it("should report both roots of a removal's cancel with the same transaction", () => {
@@ -788,8 +796,9 @@ describe('DelayedGuardPoliciesMapper', () => {
           transaction: null,
         }),
         expect.objectContaining({
+          kind: 'guard-policies-cancellation',
           root: rootA.root,
-          status: 'cancellation-in-signing',
+          status: 'in-signing',
           transaction,
         }),
         expect.objectContaining({
@@ -798,8 +807,9 @@ describe('DelayedGuardPoliciesMapper', () => {
           transaction: null,
         }),
         expect.objectContaining({
+          kind: 'guard-policies-cancellation',
           root: rootB.root,
-          status: 'cancellation-in-signing',
+          status: 'in-signing',
           transaction,
         }),
       ]);
@@ -823,9 +833,8 @@ describe('DelayedGuardPoliciesMapper', () => {
           transaction: null,
         }),
         expect.objectContaining({
-          status: 'cancellation-in-signing',
-          readyAt: root.readyAt,
-          expiresAt: root.expiresAt,
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
           transaction: expect.objectContaining({
             safeTxHash: cancel.safeTxHash,
           }),
@@ -843,7 +852,7 @@ describe('DelayedGuardPoliciesMapper', () => {
 
       expect(cancelOf(items)).toStrictEqual(
         expect.objectContaining({
-          status: 'cancellation-in-signing',
+          status: 'in-signing',
           transaction: expect.objectContaining({ confirmations: 0 }),
         }),
       );
@@ -966,8 +975,9 @@ describe('DelayedGuardPoliciesMapper', () => {
           transaction: null,
         }),
         expect.objectContaining({
+          kind: 'guard-policies-cancellation',
           root: cancelled.root,
-          status: 'cancellation-in-signing',
+          status: 'in-signing',
           transaction,
         }),
         expect.objectContaining({

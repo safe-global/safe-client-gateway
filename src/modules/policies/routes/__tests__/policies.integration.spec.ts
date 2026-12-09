@@ -1799,16 +1799,16 @@ describe('Space Policies Controller', () => {
           expiresAt: readyAt + expiry,
           transaction: null,
         }),
-        expect.objectContaining({
-          kind: 'delayed-guard-policies',
+        {
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
+          safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
+          guard,
           root: configurationRoot(configurations),
-          status: 'cancellation-in-signing',
-          readyAt,
-          expiresAt: readyAt + expiry,
           transaction: expect.objectContaining({
             safeTxHash: cancel.safeTxHash,
           }),
-        }),
+        },
       ]);
     });
   });
