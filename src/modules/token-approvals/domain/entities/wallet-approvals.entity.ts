@@ -4,7 +4,7 @@ import { WalletApprovalSchema } from '#/modules/token-approvals/domain/entities/
 
 export type WalletApprovals = z.infer<typeof WalletApprovalsSchema>;
 
-export const WalletApprovalsSchema = z.object({
+const WalletApprovalsSchema = z.object({
   approvals: z.array(WalletApprovalSchema),
   isComplete: z.boolean(),
 });

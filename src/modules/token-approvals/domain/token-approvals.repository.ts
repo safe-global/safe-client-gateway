@@ -13,7 +13,10 @@ import {
   AllowanceResultSchema,
   DecimalsResultSchema,
 } from '#/modules/token-approvals/domain/entities/multicall-result.entity';
-import type { TokenAllowance } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
+import type {
+  TokenAllowance,
+  TokenAllowances,
+} from '#/modules/token-approvals/domain/entities/token-allowance.entity';
 import {
   type WalletApproval,
   WalletApprovalsPageSchema,
@@ -26,6 +29,11 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
   private readonly maxPages: number;
   private readonly multicallAddress: Address;
   private readonly rpcTimeoutMilliseconds: number;
+  /** Approval reads in progress in this process, by Safe, so concurrent cold requests share one. */
+  private readonly inFlightApprovals = new Map<
+    string,
+    Promise<WalletApprovals>
+  >();
 
   constructor(
     @Inject(IConfigurationService)
@@ -50,7 +58,23 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     return this.moralisApi.isSupportedChain(chainId);
   }
 
-  async getApprovals(args: {
+  getApprovals(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): Promise<WalletApprovals> {
+    const key = `${args.chainId}_${args.safeAddress}`;
+    const inFlight = this.inFlightApprovals.get(key);
+    if (inFlight) {
+      return inFlight;
+    }
+    const pending = this.fetchApprovals(args).finally(() => {
+      this.inFlightApprovals.delete(key);
+    });
+    this.inFlightApprovals.set(key, pending);
+    return pending;
+  }
+
+  private async fetchApprovals(args: {
     chainId: string;
     safeAddress: Address;
   }): Promise<WalletApprovals> {
@@ -93,10 +117,29 @@ export class TokenApprovalsRepository implements ITokenApprovalsRepository {
     chainId: string;
     owner: Address;
     pairs: Array<{ token: Address; spender: Address }>;
-  }): Promise<Array<TokenAllowance>> {
+  }): Promise<TokenAllowances> {
     if (args.pairs.length === 0) {
-      return [];
+      return { allowances: [], isComplete: true };
     }
+    try {
+      const allowances = await this.readAllowances(args);
+      return { allowances, isComplete: true };
+    } catch (error) {
+      this.loggingService.warn({
+        message: 'Failed to read token allowances',
+        chainId: args.chainId,
+        safeAddress: args.owner,
+        error: asError(error).message,
+      });
+      return { allowances: [], isComplete: false };
+    }
+  }
+
+  private async readAllowances(args: {
+    chainId: string;
+    owner: Address;
+    pairs: Array<{ token: Address; spender: Address }>;
+  }): Promise<Array<TokenAllowance>> {
     const tokens = [...new Set(args.pairs.map(({ token }) => token))];
     // Uncached so a revoke shows at once; one bounded attempt keeps the response fast.
     const client = await this.blockchainApiManager.getUncachedApi({

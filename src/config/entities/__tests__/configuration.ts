@@ -317,7 +317,7 @@ export default (): ReturnType<typeof configuration> => ({
     safeShieldCoreDisabled: false,
     safenet: false,
     guardPolicies: true,
-    tokenApprovals: true,
+    tokenApprovals: false,
     monthEndCapture: false,
     workspaceReports: false,
   },

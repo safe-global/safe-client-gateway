@@ -58,7 +58,7 @@ export class TokenApprovals {
 
   @ApiProperty({
     description:
-      'False when the list may be missing approvals: the provider page cap was hit, a later page failed, or allowances could not be read',
+      'False when the list may be missing approvals: the provider page cap was hit, a later page failed, or the allowance read did not reach the chain. A token whose own allowance call reverts is left out without setting this to false.',
   })
   readonly isComplete!: boolean;
 }

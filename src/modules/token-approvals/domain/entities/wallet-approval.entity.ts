@@ -7,7 +7,7 @@ export type WalletApprovalSpender = z.infer<typeof WalletApprovalSpenderSchema>;
 export type WalletApproval = z.infer<typeof WalletApprovalSchema>;
 export type WalletApprovalsPage = z.infer<typeof WalletApprovalsPageSchema>;
 
-export const WalletApprovalTokenSchema = z.object({
+const WalletApprovalTokenSchema = z.object({
   address: AddressSchema,
   name: z.string().nullish().default(null),
   symbol: z.string().nullish().default(null),
@@ -15,7 +15,7 @@ export const WalletApprovalTokenSchema = z.object({
   possible_spam: z.boolean().nullish().default(null),
 });
 
-export const WalletApprovalSpenderSchema = z.object({
+const WalletApprovalSpenderSchema = z.object({
   address: AddressSchema,
   address_label: z.string().nullish().default(null),
   entity: z.string().nullish().default(null),

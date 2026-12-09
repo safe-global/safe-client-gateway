@@ -131,3 +131,82 @@ describe('configuration - entitlements.gracePeriodClaimEndsAt', () => {
     },
   );
 });
+
+describe('configuration - features.tokenApprovals', () => {
+  const ENV_KEY = 'FF_TOKEN_APPROVALS';
+  const original = process.env[ENV_KEY];
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[ENV_KEY];
+    } else {
+      process.env[ENV_KEY] = original;
+    }
+  });
+
+  it('defaults to false when unset', () => {
+    delete process.env[ENV_KEY];
+
+    expect(configuration().features.tokenApprovals).toBe(false);
+  });
+
+  it.each(['true', 'TRUE', 'True'])('is enabled when set to %s', (value) => {
+    process.env[ENV_KEY] = value;
+
+    expect(configuration().features.tokenApprovals).toBe(true);
+  });
+
+  it.each(['false', '0', '1'])('is disabled when set to %s', (value) => {
+    process.env[ENV_KEY] = value;
+
+    expect(configuration().features.tokenApprovals).toBe(false);
+  });
+});
+
+describe('configuration - tokenApprovals defaults', () => {
+  const ENV_KEYS = [
+    'MORALIS_BASE_URI',
+    'MORALIS_APPROVALS_PAGE_SIZE',
+    'MORALIS_APPROVALS_MAX_PAGES',
+    'MORALIS_TIMEOUT_MILLISECONDS',
+    'TOKEN_APPROVALS_MULTICALL_ADDRESS',
+    'TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS',
+    'TOKEN_APPROVALS_RATE_LIMIT_MAX',
+    'TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS',
+  ];
+  const original = Object.fromEntries(
+    ENV_KEYS.map((key) => [key, process.env[key]]),
+  );
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) {
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (original[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = original[key];
+      }
+    }
+  });
+
+  it('serves Ethereum, Polygon and Sepolia with bounded paging, timeouts and rate limit', () => {
+    expect(configuration().tokenApprovals).toEqual({
+      moralis: {
+        baseUri: 'https://deep-index.moralis.io/api/v2.2',
+        apiKey: process.env.MORALIS_API_KEY,
+        chains: { '1': 'eth', '137': 'polygon', '11155111': 'sepolia' },
+        pageSize: 100,
+        maxPages: 2,
+        timeoutMilliseconds: 1_000,
+      },
+      multicallAddress: '0xcA11bde05977b3631167028862bE2a173976CA11',
+      rpcTimeoutMilliseconds: 1_000,
+      rateLimit: { max: 30, windowSeconds: 60 },
+    });
+  });
+});

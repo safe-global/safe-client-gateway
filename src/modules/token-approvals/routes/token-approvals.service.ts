@@ -3,13 +3,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import {
-  type ILoggingService,
-  LoggingService,
-} from '#/logging/logging.interface';
-import { asError } from '#/logging/utils';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
-import type { TokenAllowance } from '#/modules/token-approvals/domain/entities/token-allowance.entity';
 import { ITokenApprovalsRepository } from '#/modules/token-approvals/domain/token-approvals.repository.interface';
 import type {
   TokenApproval,
@@ -27,7 +21,6 @@ export class TokenApprovalsService {
     private readonly tokenApprovalsRepository: ITokenApprovalsRepository,
     @Inject(ISafeRepository)
     private readonly safeRepository: ISafeRepository,
-    @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {}
 
   async getTokenApprovals(args: {
@@ -58,9 +51,8 @@ export class TokenApprovalsService {
       return { results: [], isComplete };
     }
 
-    let allowances: Array<TokenAllowance>;
-    try {
-      allowances = await this.tokenApprovalsRepository.getAllowances({
+    const { allowances, isComplete: isAllowancesComplete } =
+      await this.tokenApprovalsRepository.getAllowances({
         chainId: args.chainId,
         owner: args.safeAddress,
         pairs: uniqueApprovals.map(({ token, spender }) => ({
@@ -68,15 +60,6 @@ export class TokenApprovalsService {
           spender: spender.address,
         })),
       });
-    } catch (error) {
-      this.loggingService.warn({
-        message: 'Failed to read token allowances',
-        chainId: args.chainId,
-        safeAddress: args.safeAddress,
-        error: asError(error).message,
-      });
-      return { results: [], isComplete: false };
-    }
 
     const allowancesByPair = new Map(
       allowances.map((allowance) => [
@@ -113,6 +96,6 @@ export class TokenApprovalsService {
       },
     );
 
-    return { results, isComplete };
+    return { results, isComplete: isComplete && isAllowancesComplete };
   }
 }

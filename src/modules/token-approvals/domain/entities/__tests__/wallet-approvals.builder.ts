@@ -12,5 +12,5 @@ export function walletApprovalsBuilder(): IBuilder<WalletApprovals> {
         count: { min: 1, max: 5 },
       }),
     )
-    .with('isComplete', faker.datatype.boolean());
+    .with('isComplete', true);
 }

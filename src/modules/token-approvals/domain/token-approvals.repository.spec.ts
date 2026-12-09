@@ -82,6 +82,32 @@ describe('TokenApprovalsRepository', () => {
   });
 
   describe('getApprovals', () => {
+    it('should share one provider read between concurrent requests for the same Safe', async () => {
+      const safeAddress = randomAddress();
+      const page = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals.mockResolvedValue(rawify(page));
+
+      const [first, second] = await Promise.all([
+        target.getApprovals({ chainId, safeAddress }),
+        target.getApprovals({ chainId, safeAddress }),
+      ]);
+
+      expect(first).toEqual({ approvals: page.result, isComplete: true });
+      expect(second).toBe(first);
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(1);
+    });
+
+    it('should read again once the shared read has settled', async () => {
+      const safeAddress = randomAddress();
+      const page = walletApprovalsPageBuilder().with('cursor', null).build();
+      mockMoralisApi.getWalletApprovals.mockResolvedValue(rawify(page));
+
+      await target.getApprovals({ chainId, safeAddress });
+      await target.getApprovals({ chainId, safeAddress });
+
+      expect(mockMoralisApi.getWalletApprovals).toHaveBeenCalledTimes(2);
+    });
+
     it('should return a single page as complete', async () => {
       const safeAddress = randomAddress();
       const page = walletApprovalsPageBuilder().with('cursor', null).build();
@@ -221,10 +247,13 @@ describe('TokenApprovalsRepository', () => {
         pairs: spenders.map((spender) => ({ token, spender })),
       });
 
-      expect(actual).toEqual([
-        { token, spender: spenders[0], allowance: allowances[0], decimals },
-        { token, spender: spenders[1], allowance: allowances[1], decimals },
-      ]);
+      expect(actual).toEqual({
+        allowances: [
+          { token, spender: spenders[0], allowance: allowances[0], decimals },
+          { token, spender: spenders[1], allowance: allowances[1], decimals },
+        ],
+        isComplete: true,
+      });
       expect(mockBlockchainApiManager.getUncachedApi).toHaveBeenCalledWith({
         chainId,
         timeoutMilliseconds: rpcTimeoutMilliseconds,
@@ -269,7 +298,10 @@ describe('TokenApprovalsRepository', () => {
         pairs: [pair],
       });
 
-      expect(actual).toEqual([{ ...pair, allowance: null, decimals: null }]);
+      expect(actual).toEqual({
+        allowances: [{ ...pair, allowance: null, decimals: null }],
+        isComplete: true,
+      });
     });
 
     it('should map each token decimals to its own pairs when one token read fails', async () => {
@@ -293,13 +325,16 @@ describe('TokenApprovalsRepository', () => {
 
       const actual = await target.getAllowances({ chainId, owner, pairs });
 
-      expect(actual).toEqual([
-        { ...pairs[0], allowance: allowances[0], decimals: null },
-        { ...pairs[1], allowance: null, decimals },
-      ]);
+      expect(actual).toEqual({
+        allowances: [
+          { ...pairs[0], allowance: allowances[0], decimals: null },
+          { ...pairs[1], allowance: null, decimals },
+        ],
+        isComplete: true,
+      });
     });
 
-    it('should throw when the batch never reached the chain instead of reading it as no allowance', async () => {
+    it('should return no allowances as incomplete when the batch never reached the chain instead of reading it as no allowance', async () => {
       const owner = randomAddress();
       const pairs = [{ token: randomAddress(), spender: randomAddress() }];
       const error = new ContractFunctionExecutionError(
@@ -311,9 +346,15 @@ describe('TokenApprovalsRepository', () => {
         { status: 'failure', error },
       ]);
 
-      await expect(
-        target.getAllowances({ chainId, owner, pairs }),
-      ).rejects.toBe(error);
+      const actual = await target.getAllowances({ chainId, owner, pairs });
+
+      expect(actual).toEqual({ allowances: [], isComplete: false });
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        message: 'Failed to read token allowances',
+        chainId,
+        safeAddress: owner,
+        error: error.message,
+      });
     });
 
     it('should not call the chain when there is nothing to read', async () => {
@@ -323,21 +364,28 @@ describe('TokenApprovalsRepository', () => {
         pairs: [],
       });
 
-      expect(actual).toEqual([]);
+      expect(actual).toEqual({ allowances: [], isComplete: true });
       expect(mockBlockchainApiManager.getUncachedApi).not.toHaveBeenCalled();
     });
 
-    it('should throw when the multicall itself fails', async () => {
+    it('should return no allowances as incomplete and log when the multicall itself fails', async () => {
+      const owner = randomAddress();
       const error = new Error('RPC unavailable');
       mockMulticall.mockRejectedValue(error);
 
-      await expect(
-        target.getAllowances({
-          chainId,
-          owner: randomAddress(),
-          pairs: [{ token: randomAddress(), spender: randomAddress() }],
-        }),
-      ).rejects.toBe(error);
+      const actual = await target.getAllowances({
+        chainId,
+        owner,
+        pairs: [{ token: randomAddress(), spender: randomAddress() }],
+      });
+
+      expect(actual).toEqual({ allowances: [], isComplete: false });
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        message: 'Failed to read token allowances',
+        chainId,
+        safeAddress: owner,
+        error: 'RPC unavailable',
+      });
     });
   });
 
