@@ -444,6 +444,30 @@ describe('SpaceTransactionNotesService', () => {
       expect(notesRepository.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a nested proposal whose nested transaction cannot be hashed, and logs why', async () => {
+      const { dto } = nestedProposal({ chainId });
+      safeRepository.getSafe.mockResolvedValue(
+        safeBuilder().with('address', dto.to).with('version', null).build(),
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        message: 'Nested transaction not hashed',
+        chainId,
+        safeAddress: dto.to,
+        error: 'Safe version is required',
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
     it('does not check the nested transaction when there is no note', async () => {
       const { dto } = nestedProposal({
         chainId,
