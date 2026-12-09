@@ -8,6 +8,8 @@ import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log
 import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
+import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
+import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
@@ -63,6 +65,9 @@ describe('PolicyConfigurationRequestsService', () => {
   const verifier: MockedObject<
     Pick<PolicyConfigurationRequestVerifier, 'verify'>
   > = { verify: vi.fn() };
+  const entitlements: MockedObject<
+    Pick<IEntitlementEnforcement, 'assertFeatureGranted'>
+  > = { assertFeatureGranted: vi.fn() };
   const maxPerSpaceSafe = faker.number.int({ min: 2, max: 5 });
   const configurationService = new FakeConfigurationService();
   configurationService.set(
@@ -78,6 +83,7 @@ describe('PolicyConfigurationRequestsService', () => {
     configurationService,
     loggingService as MockedObject<ILoggingService>,
     verifier as MockedObject<PolicyConfigurationRequestVerifier>,
+    entitlements as MockedObject<IEntitlementEnforcement>,
   );
 
   const spaceId = faker.number.int({ min: 1, max: 100 });
@@ -123,6 +129,7 @@ describe('PolicyConfigurationRequestsService', () => {
       policyIndexerResponseBuilder().build(),
     );
     verifier.verify.mockResolvedValue();
+    entitlements.assertFeatureGranted.mockResolvedValue();
   });
 
   it('should store the configurations of a root', async () => {
@@ -293,6 +300,68 @@ describe('PolicyConfigurationRequestsService', () => {
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     expect(verifier.verify).not.toHaveBeenCalled();
+    expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
+  });
+
+  it('should check the policies feature of the space', async () => {
+    await target.create({ ...request, payload: validPayload() });
+
+    expect(entitlements.assertFeatureGranted).toHaveBeenCalledWith({
+      spaceId,
+      featureKey: 'policies',
+    });
+  });
+
+  it('should reject a space whose plan does not grant policies, before any upstream call', async () => {
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(
+      target.create({ ...request, payload: validPayload() }),
+    ).rejects.toThrow(new FeatureNotGrantedError('policies'));
+    expect(
+      configurationRequestsRepository.findRootsBySafe,
+    ).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
+    expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+    expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('should reject a space whose plan does not grant policies for a root it already stores', async () => {
+    const payload = validPayload();
+    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
+      rootOf(payload),
+    ]);
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(target.create({ ...request, payload })).rejects.toThrow(
+      new FeatureNotGrantedError('policies'),
+    );
+  });
+
+  it('should reject a space whose plan does not grant policies before validating its policies', async () => {
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(
+      target.create({
+        ...request,
+        payload: validPayload(getAddress(faker.finance.ethereumAddress())),
+      }),
+    ).rejects.toThrow(new FeatureNotGrantedError('policies'));
+  });
+
+  it('should not check the plan of a caller who is not a member of the space', async () => {
+    membersRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      target.create({ ...request, payload: validPayload() }),
+    ).rejects.toThrow('User is not a member of this workspace');
+    expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
   });
 
   describe('cap', () => {

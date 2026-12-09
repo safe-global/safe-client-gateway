@@ -15,17 +15,20 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import {
+  createSpaceForSigner,
+  grantEntitlements,
+} from '#/__tests__/util/space-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
+import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
-import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { getAllMultiSendDeployments } from '#/domain/common/utils/deployments';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import {
   addDelegateEncoder,
@@ -38,6 +41,7 @@ import {
 import { setGuardEncoder } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { delegateBuilder } from '#/modules/delegate/domain/entities/__tests__/delegate.builder';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
+import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import {
@@ -106,6 +110,8 @@ describe('Space Policies Controller', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
   let networkService: MockedObject<INetworkService>;
+  let postgresDatabaseService: PostgresDatabaseService;
+  let entitlementsService: EntitlementsService;
   let safeConfigUrl: string;
   let indexerBaseUri: string;
   let queueBaseUri: string;
@@ -139,32 +145,28 @@ describe('Space Policies Controller', () => {
   const txServiceUrl = chain.transactionService;
 
   /**
-   * Signs up a user, creates a space and adds `safeAddress` to it.
+   * Signs up a user, creates a space on a plan that grants `policies` (unless
+   * `withPolicies` is false) and adds `safeAddress` to it.
    *
-   * @returns the access token of the space admin and the space UUID
+   * @returns the access token of the space admin, the space UUID and its ID
    */
   async function createSpaceWithSafe(args: {
     withSafe: boolean;
     withSafeOnPolygon?: boolean;
-  }): Promise<{ accessToken: string; spaceId: string }> {
-    const walletResponse = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    const accessToken = jwtService.sign(
-      siweAuthPayloadDtoBuilder()
-        .with('sub', String(walletResponse.body.id))
-        .build(),
-    );
-
-    const { body } = await request(app.getHttpServer())
-      .post('/v1/spaces')
-      .set('Cookie', [`access_token=${accessToken}`])
-      .send({ name: nameBuilder() })
-      .expect(201);
-    const spaceId = (body as { uuid: string }).uuid;
+    withPolicies?: boolean;
+  }): Promise<{ accessToken: string; spaceId: string; id: number }> {
+    const {
+      accessToken,
+      spaceUuid: spaceId,
+      spaceId: id,
+    } = await createSpaceForSigner({
+      app,
+      jwtService,
+      postgresDatabaseService,
+    });
+    if (args.withPolicies ?? true) {
+      await grantPolicies(id);
+    }
 
     if (args.withSafe) {
       const safes = [{ chainId: SEPOLIA_CHAIN_ID, address: safeAddress }];
@@ -181,7 +183,19 @@ describe('Space Policies Controller', () => {
         .expect(201);
     }
 
-    return { accessToken, spaceId };
+    return { accessToken, spaceId, id };
+  }
+
+  async function grantPolicies(spaceId: number): Promise<void> {
+    await grantEntitlements({
+      entitlementsService,
+      spaceId,
+      entitlements: [{ featureKey: 'policies', quota: null }],
+    });
+  }
+
+  async function dropPlan(spaceId: number): Promise<void> {
+    await grantEntitlements({ entitlementsService, spaceId, entitlements: [] });
   }
 
   /**
@@ -514,6 +528,8 @@ describe('Space Policies Controller', () => {
 
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
     networkService = moduleFixture.get(NetworkService);
+    postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+    entitlementsService = moduleFixture.get(EntitlementsService);
     const configurationService = moduleFixture.get<IConfigurationService>(
       IConfigurationService,
     );
@@ -1420,6 +1436,101 @@ describe('Space Policies Controller', () => {
         .send(body)
         .expect(201)
         .expect({ root });
+    });
+
+    it('should reject a space whose plan does not grant policies, without storing anything', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+        withPolicies: false,
+      });
+      const { body } = await payload({ safe });
+      const create = vi.spyOn(
+        app.get<ISafePolicyGuardConfigurationRequestsRepository>(
+          ISafePolicyGuardConfigurationRequestsRepository,
+        ),
+        'create',
+      );
+      networkService.get.mockClear();
+      networkService.post.mockClear();
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(402)
+        .expect({
+          code: 'FEATURE_NOT_GRANTED',
+          message: "Feature 'policies' is not available on the current plan.",
+          feature: 'policies',
+        });
+      expect(create).not.toHaveBeenCalled();
+      expect(networkService.get).not.toHaveBeenCalled();
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
+    it('should check the plan before the payload: an unknown policy contract on a space without policies gets 402, not 422', async () => {
+      mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+        withPolicies: false,
+      });
+      const policy = getAddress(faker.finance.ethereumAddress());
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(unverifiedBody(policy))
+        .expect(402)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            code: 'FEATURE_NOT_GRANTED',
+            feature: 'policies',
+          }),
+        );
+    });
+
+    it('should reject a root stored under the plan once the plan no longer grants policies', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId, id } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { body } = await payload({ safe });
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(201);
+      await dropPlan(id);
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(402);
+    });
+
+    it('should still serve a request stored under the plan once the plan no longer grants policies', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId, id } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await payload({ safe });
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(201);
+      await dropPlan(id);
+
+      const { body: pending } = await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/pending`)
+        .query({ types: Object.values(PolicyType).join(',') })
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      expect(
+        (pending as Array<Record<string, unknown>>).map((item) => item.root),
+      ).toContain(root);
     });
 
     it('should accept the same root twice', async () => {
