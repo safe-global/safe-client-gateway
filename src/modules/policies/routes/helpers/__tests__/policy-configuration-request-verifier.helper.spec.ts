@@ -33,6 +33,10 @@ import {
   GUARD_POLICY_TYPES,
   guardPolicyKindsOf,
 } from '#/modules/policies/domain/utils/policy.utils';
+import {
+  POLICY_CONFIGURATION_REQUEST_ERROR_CODES,
+  type PolicyConfigurationRequestErrorMessage,
+} from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -207,8 +211,15 @@ describe('PolicyConfigurationRequestVerifier', () => {
     });
   }
 
-  function rejection(message: string): HttpExceptionNoLog {
-    return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
+  function rejection(
+    message: `${PolicyConfigurationRequestErrorMessage}`,
+  ): HttpExceptionNoLog {
+    return new HttpExceptionNoLog(
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      undefined,
+      { code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message] },
+    );
   }
 
   const notSigned = rejection(

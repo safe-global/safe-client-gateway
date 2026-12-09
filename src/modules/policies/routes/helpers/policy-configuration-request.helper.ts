@@ -3,7 +3,10 @@ import { HttpStatus } from '@nestjs/common';
 import { type Hash, isAddressEqual } from 'viem';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSafeTxHash, isQueuedTransaction } from '#/domain/common/utils/safe';
-import { PolicyConfigurationRequestErrorMessage as ErrorMessage } from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
+import {
+  PolicyConfigurationRequestErrorMessage as ErrorMessage,
+  POLICY_CONFIGURATION_REQUEST_ERROR_CODES,
+} from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 
@@ -37,9 +40,14 @@ export function assertSafeTxHash(args: {
   }
 }
 
-/** A request its Safe transaction does not prove, rejected without logging. */
+/** A request its Safe transaction does not prove, rejected without logging and with a stable `code`. */
 export function rejectConfigurationRequest(
   message: ErrorMessage,
 ): HttpExceptionNoLog {
-  return new HttpExceptionNoLog(message, HttpStatus.UNPROCESSABLE_ENTITY);
+  return new HttpExceptionNoLog(
+    message,
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    undefined,
+    { code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message] },
+  );
 }

@@ -1493,11 +1493,12 @@ describe('Space Policies Controller', () => {
         .set('Cookie', [`access_token=${accessToken}`])
         .send(body)
         .expect(422)
-        .expect(({ body }) =>
-          expect(body.message).toBe(
+        .expect({
+          statusCode: 422,
+          message:
             'The Safe transaction does not request the configuration root',
-          ),
-        );
+          code: 'NOT_REQUEST_CONFIGURATION',
+        });
       expect(create).not.toHaveBeenCalled();
     });
 
@@ -1526,11 +1527,32 @@ describe('Space Policies Controller', () => {
         .set('Cookie', [`access_token=${accessToken}`])
         .send(body)
         .expect(422)
-        .expect(({ body }) =>
-          expect(body.message).toBe(
-            'The Safe transaction is unknown for this Safe',
-          ),
-        );
+        .expect({
+          statusCode: 422,
+          message: 'The Safe transaction is unknown for this Safe',
+          code: 'TRANSACTION_UNKNOWN',
+        });
+    });
+
+    it('should reject an executed request whose root is not pending on the policy guard, with a code to retry on', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { body } = await payload({ safe, isExecuted: true });
+      mockIndexer(rawPolicyIndexerResponse());
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(422)
+        .expect({
+          statusCode: 422,
+          message:
+            'The configuration root is not pending on the policy guard: it was never requested, or is already applied, invalidated or expired',
+          code: 'ROOT_NOT_PENDING',
+        });
     });
 
     it('should store the removal of a policy', async () => {
@@ -1567,9 +1589,10 @@ describe('Space Policies Controller', () => {
         .send(unverifiedBody(policy))
         .expect(422)
         .expect(({ body }) =>
-          expect(body.message).toBe(
-            `Unknown policy contract ${policy} on chain ${SEPOLIA_CHAIN_ID}`,
-          ),
+          expect(body).toEqual({
+            statusCode: 422,
+            message: `Unknown policy contract ${policy} on chain ${SEPOLIA_CHAIN_ID}`,
+          }),
         );
       expect(create).not.toHaveBeenCalled();
     });

@@ -34,6 +34,7 @@ import {
   CreatePolicyConfigurationRequestSchema,
   PolicyConfigurationRootSchema,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import { PolicyConfigurationRequestErrorResponse } from '#/modules/policies/routes/entities/policy-configuration-request-error-response.entity';
 import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
@@ -81,8 +82,9 @@ export class PoliciesController {
       'Invalid space identifier, or the Safe holds the maximum number of active requests in this space',
   })
   @ApiUnprocessableEntityResponse({
+    type: PolicyConfigurationRequestErrorResponse,
     description:
-      "Invalid chain ID, Safe address or body, the chain has no policy engine, a policy is neither a known policy contract on the chain nor the zero address, the Safe transaction is unknown for this Safe, can no longer be executed, or does not call `requestConfiguration(root)` on the Safe's policy guard, an executed request's root is not pending on the policy guard, or it is neither confirmed by a current owner nor, while queued, proposed by a proposer of one",
+      "Invalid chain ID, Safe address or body, the chain has no policy engine, a policy is neither a known policy contract on the chain nor the zero address, the Safe transaction is unknown for this Safe, can no longer be executed, or does not call `requestConfiguration(root)` on the Safe's policy guard, an executed request's root is not pending on the policy guard, or it is neither confirmed by a current owner nor, while queued, proposed by a proposer of one. A rejected Safe transaction carries a `code`; `TRANSACTION_UNKNOWN` and `ROOT_NOT_PENDING` can clear once the indexers see the transaction, so clients may retry them.",
   })
   @ApiUnauthorizedResponse({ description: 'Authentication required' })
   @ApiForbiddenResponse({
