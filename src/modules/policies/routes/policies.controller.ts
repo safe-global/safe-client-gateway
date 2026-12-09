@@ -19,6 +19,7 @@ import {
   ApiNotFoundResponse,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
@@ -90,6 +91,11 @@ export class PoliciesController {
   @ApiForbiddenResponse({
     description:
       'Access forbidden - user is not a member of this space, or the Safe is not in it',
+  })
+  @ApiResponse({
+    status: HttpStatus.PAYMENT_REQUIRED,
+    description:
+      'The Space has no policies entitlement; nothing is stored. The body carries `{ code: "FEATURE_NOT_GRANTED", feature }`',
   })
   @Post('requests')
   public async createConfigurationRequest(
