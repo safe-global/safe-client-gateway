@@ -5,8 +5,10 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
+  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
@@ -14,6 +16,7 @@ import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id
 import { TokenApprovals } from '#/modules/token-approvals/routes/entities/token-approvals.dto.entity';
 import { TokenApprovalsRateLimitGuard } from '#/modules/token-approvals/routes/guards/token-approvals-rate-limit.guard';
 import { TokenApprovalsService } from '#/modules/token-approvals/routes/token-approvals.service';
+import { CaptchaGuard } from '#/routes/captcha/guards/captcha.guard';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
 
@@ -33,8 +36,12 @@ export class TokenApprovalsController {
   @ApiUnprocessableEntityResponse({
     description: 'Invalid chain ID or Safe address',
   })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid CAPTCHA token' })
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
-  @UseGuards(TokenApprovalsRateLimitGuard)
+  @ApiServiceUnavailableResponse({
+    description: 'Token approvals provider unavailable',
+  })
+  @UseGuards(TokenApprovalsRateLimitGuard, CaptchaGuard)
   @Get('chains/:chainId/safes/:safeAddress/token-approvals')
   getTokenApprovals(
     @Param('chainId', new ValidationPipe(ChainIdSchema)) chainId: string,

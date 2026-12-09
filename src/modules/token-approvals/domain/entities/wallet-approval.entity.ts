@@ -11,7 +11,11 @@ const WalletApprovalTokenSchema = z.object({
   address: AddressSchema,
   name: z.string().nullish().default(null),
   symbol: z.string().nullish().default(null),
-  logo: z.string().nullish().default(null),
+  // An invalid or non-HTTPS logo is dropped rather than failing the page.
+  logo: z
+    .url({ protocol: /^https$/ })
+    .nullable()
+    .catch(null),
   possible_spam: z.boolean().nullish().default(null),
 });
 

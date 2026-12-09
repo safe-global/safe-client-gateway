@@ -6,7 +6,6 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import type { CacheFirstDataSource } from '#/datasources/cache/cache.first.data.source';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
-import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MoralisApi } from '#/modules/token-approvals/datasources/moralis-api.service';
@@ -60,7 +59,6 @@ describe('MoralisApi', () => {
       fakeConfigurationService,
       mockCacheService,
       mockDataSource,
-      new HttpErrorFactory(),
     );
   }
 
@@ -177,9 +175,11 @@ describe('MoralisApi', () => {
       expect(mockDataSource.get).not.toHaveBeenCalled();
     });
 
-    it('should forward an upstream failure as a DataSourceError', async () => {
+    it('should report any upstream response failure as a 503', async () => {
       const safeAddress = getAddress(faker.finance.ethereumAddress());
-      const status = faker.helpers.arrayElement([401, 429, 500, 502]);
+      const status = faker.helpers.arrayElement([
+        400, 401, 402, 404, 429, 500, 502,
+      ]);
       mockDataSource.get.mockRejectedValue(
         new NetworkResponseError(
           new URL(`${baseUri}/wallets/${safeAddress}/approvals`),
@@ -194,7 +194,30 @@ describe('MoralisApi', () => {
           safeAddress,
           cursor: null,
         }),
-      ).rejects.toBeInstanceOf(DataSourceError);
+      ).rejects.toEqual(
+        new DataSourceError(
+          `Token approvals provider unavailable (status ${status})`,
+          503,
+        ),
+      );
+    });
+
+    it('should report a failure without a response as a 503', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      mockDataSource.get.mockRejectedValue(new Error(faker.lorem.sentence()));
+
+      await expect(
+        buildApi({ apiKey }).getWalletApprovals({
+          chainId,
+          safeAddress,
+          cursor: null,
+        }),
+      ).rejects.toEqual(
+        new DataSourceError(
+          'Token approvals provider unavailable (no response)',
+          503,
+        ),
+      );
     });
   });
 

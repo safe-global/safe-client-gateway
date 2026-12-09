@@ -29,6 +29,8 @@ import {
   walletApprovalsPageBuilder,
 } from '#/modules/token-approvals/domain/entities/__tests__/wallet-approval.builder';
 import type { WalletApprovalsPage } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
+import { erc20TokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
+import type { Token } from '#/modules/tokens/domain/entities/token.entity';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const SUPPORTED_CHAIN_IDS = ['1', '137', '11155111'];
@@ -82,8 +84,25 @@ describe('TokenApprovalsController', () => {
       chain: Chain;
       safeAddress: Address;
       page: WalletApprovalsPage;
+      moralisStatus?: number;
+      tokens?: Array<Token>;
     }): void {
       networkService.get.mockImplementation(({ url }) => {
+        const token = args.tokens?.find(
+          ({ address }) =>
+            url ===
+            `${args.chain.transactionService}/api/v1/tokens/${address}/`,
+        );
+        if (token) {
+          return Promise.resolve({ data: rawify(token), status: 200 });
+        }
+        if (url === moralisUrl(args.safeAddress) && args.moralisStatus) {
+          return Promise.reject(
+            new NetworkResponseError(new URL(url), {
+              status: args.moralisStatus,
+            } as Response),
+          );
+        }
         switch (url) {
           case `${safeConfigUrl}/api/v1/chains`:
             return Promise.resolve({
@@ -271,6 +290,55 @@ describe('TokenApprovalsController', () => {
       expect(networkService.get).not.toHaveBeenCalled();
     });
 
+    it('shows the Transaction Service logo of a token it knows', async () => {
+      const chain = chainBuilder()
+        .with('chainId', faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS))
+        .build();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const approval = walletApprovalBuilder().build();
+      const token = erc20TokenBuilder()
+        .with('address', approval.token.address)
+        .build();
+      mockNetwork({
+        chain,
+        safeAddress,
+        page: walletApprovalsPageBuilder().with('result', [approval]).build(),
+        tokens: [token],
+      });
+      multicall.mockResolvedValue([
+        { status: 'success', result: faker.number.bigInt({ min: 1n }) },
+        { status: 'success', result: faker.number.int({ min: 0, max: 18 }) },
+      ]);
+
+      const response = await request(app.getHttpServer())
+        .get(`/v1/chains/${chain.chainId}/safes/${safeAddress}/token-approvals`)
+        .expect(200);
+
+      expect(response.body.results[0].token.logoUri).toBe(token.logoUri);
+    });
+
+    it('returns 503 when Moralis rejects the request', async () => {
+      const chain = chainBuilder()
+        .with('chainId', faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS))
+        .build();
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const moralisStatus = faker.helpers.arrayElement([401, 402, 429]);
+      mockNetwork({
+        chain,
+        safeAddress,
+        page: walletApprovalsPageBuilder().build(),
+        moralisStatus,
+      });
+
+      await request(app.getHttpServer())
+        .get(`/v1/chains/${chain.chainId}/safes/${safeAddress}/token-approvals`)
+        .expect(503)
+        .expect({
+          code: 503,
+          message: `Token approvals provider unavailable (status ${moralisStatus})`,
+        });
+    });
+
     it('returns 429 once a client exceeds the rate limit', async () => {
       const chain = chainBuilder()
         .with('chainId', faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS))
@@ -289,6 +357,44 @@ describe('TokenApprovalsController', () => {
       networkService.get.mockClear();
 
       await request(app.getHttpServer()).get(path).expect(429);
+
+      expect(networkService.get).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('with CAPTCHA enabled', () => {
+    let app: INestApplication<Server>;
+    let networkService: MockedObject<INetworkService>;
+
+    beforeEach(async () => {
+      vi.resetAllMocks();
+      const testConfiguration = (): typeof defaultConfiguration => ({
+        ...defaultConfiguration,
+        features: { ...defaultConfiguration.features, tokenApprovals: true },
+        captcha: {
+          enabled: true,
+          secretKey: faker.string.alphanumeric(32),
+        },
+      });
+      const moduleFixture = await createTestModule({
+        config: testConfiguration,
+      });
+      networkService = moduleFixture.get(NetworkService);
+      app = await new TestAppProvider().provide(moduleFixture);
+      await initTestApplication(app);
+    });
+
+    afterEach(async () => {
+      await app.close();
+    });
+
+    it('returns 401 without a CAPTCHA token and calls no upstream', async () => {
+      const chainId = faker.helpers.arrayElement(SUPPORTED_CHAIN_IDS);
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+      await request(app.getHttpServer())
+        .get(`/v1/chains/${chainId}/safes/${safeAddress}/token-approvals`)
+        .expect(401);
 
       expect(networkService.get).not.toHaveBeenCalled();
     });

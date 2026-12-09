@@ -298,7 +298,7 @@ export default () => ({
         10,
       ),
       timeoutMilliseconds: Number.parseInt(
-        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${1_000}`,
+        process.env.MORALIS_TIMEOUT_MILLISECONDS ?? `${30_000}`,
         10,
       ),
     },
@@ -306,16 +306,16 @@ export default () => ({
       process.env.TOKEN_APPROVALS_MULTICALL_ADDRESS ??
       '0xcA11bde05977b3631167028862bE2a173976CA11',
     rpcTimeoutMilliseconds: Number.parseInt(
-      process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${1_000}`,
+      process.env.TOKEN_APPROVALS_RPC_TIMEOUT_MILLISECONDS ?? `${30_000}`,
       10,
     ),
     rateLimit: {
       max: Number.parseInt(
-        process.env.TOKEN_APPROVALS_RATE_LIMIT_MAX ?? `${30}`,
+        process.env.TOKEN_APPROVALS_RATE_LIMIT_MAX ?? `${1_000}`,
         10,
       ),
       windowSeconds: Number.parseInt(
-        process.env.TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+        process.env.TOKEN_APPROVALS_RATE_LIMIT_WINDOW_SECONDS ?? `${86_400}`,
         10,
       ),
     },

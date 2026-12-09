@@ -9,6 +9,7 @@ import type {
   TokenApproval,
   TokenApprovals,
 } from '#/modules/token-approvals/routes/entities/token-approvals.dto.entity';
+import { ITokenRepository } from '#/modules/tokens/domain/token.repository.interface';
 
 function getPairKey(token: Address, spender: Address): string {
   return `${token}_${spender}`;
@@ -21,6 +22,8 @@ export class TokenApprovalsService {
     private readonly tokenApprovalsRepository: ITokenApprovalsRepository,
     @Inject(ISafeRepository)
     private readonly safeRepository: ISafeRepository,
+    @Inject(ITokenRepository)
+    private readonly tokenRepository: ITokenRepository,
   ) {}
 
   async getTokenApprovals(args: {
@@ -51,15 +54,21 @@ export class TokenApprovalsService {
       return { results: [], isComplete };
     }
 
-    const { allowances, isComplete: isAllowancesComplete } =
-      await this.tokenApprovalsRepository.getAllowances({
-        chainId: args.chainId,
-        owner: args.safeAddress,
-        pairs: uniqueApprovals.map(({ token, spender }) => ({
-          token: token.address,
-          spender: spender.address,
-        })),
-      });
+    const [{ allowances, isComplete: isAllowancesComplete }, logoUris] =
+      await Promise.all([
+        this.tokenApprovalsRepository.getAllowances({
+          chainId: args.chainId,
+          owner: args.safeAddress,
+          pairs: uniqueApprovals.map(({ token, spender }) => ({
+            token: token.address,
+            spender: spender.address,
+          })),
+        }),
+        this.getLogoUris({
+          chainId: args.chainId,
+          tokens: uniqueApprovals.map(({ token }) => token.address),
+        }),
+      ]);
 
     const allowancesByPair = new Map(
       allowances.map((allowance) => [
@@ -83,7 +92,8 @@ export class TokenApprovalsService {
               name: approval.token.name,
               symbol: approval.token.symbol,
               decimals: read.decimals,
-              logoUri: approval.token.logo,
+              logoUri:
+                logoUris.get(approval.token.address) ?? approval.token.logo,
               possibleSpam: approval.token.possible_spam,
             },
             spender: {
@@ -97,5 +107,26 @@ export class TokenApprovalsService {
     );
 
     return { results, isComplete: isComplete && isAllowancesComplete };
+  }
+
+  /** Logos of the tokens the Transaction Service knows, the ones the rest of the app shows. */
+  private async getLogoUris(args: {
+    chainId: string;
+    tokens: Array<Address>;
+  }): Promise<Map<Address, string>> {
+    const addresses = [...new Set(args.tokens)];
+    const settled = await Promise.allSettled(
+      addresses.map((address) =>
+        this.tokenRepository.getToken({ chainId: args.chainId, address }),
+      ),
+    );
+    const logoUris = new Map<Address, string>();
+    // A token the service does not know, or a failed lookup, falls back to the provider's logo.
+    settled.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        logoUris.set(addresses[index], result.value.logoUri);
+      }
+    });
+    return logoUris;
   }
 }

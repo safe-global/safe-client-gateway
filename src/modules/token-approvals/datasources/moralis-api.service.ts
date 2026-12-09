@@ -8,7 +8,7 @@ import {
   CacheService,
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
-import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
+import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { WalletApprovalsPage } from '#/modules/token-approvals/domain/entities/wallet-approval.entity';
 import type { Raw } from '#/validation/entities/raw.entity';
@@ -30,7 +30,6 @@ export class MoralisApi {
     private readonly configurationService: IConfigurationService,
     @Inject(CacheService) private readonly cacheService: ICacheService,
     private readonly dataSource: CacheFirstDataSource,
-    private readonly httpErrorFactory: HttpErrorFactory,
   ) {
     this.apiKey = this.configurationService.get<string>(
       'tokenApprovals.moralis.apiKey',
@@ -97,7 +96,15 @@ export class MoralisApi {
         },
       });
     } catch (error) {
-      throw this.httpErrorFactory.from(error);
+      // Inputs are validated before this call, so any Moralis failure, a 4xx included, is ours.
+      const upstream =
+        error instanceof NetworkResponseError
+          ? `status ${error.response.status}`
+          : 'no response';
+      throw new DataSourceError(
+        `Token approvals provider unavailable (${upstream})`,
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
     }
   }
 
