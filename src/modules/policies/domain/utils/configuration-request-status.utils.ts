@@ -37,7 +37,12 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * root's next `RootConfigured`, and the first apply or invalidation in between
  * closes it. A request whose transaction neither service holds is left out.
  *
+ * A setup, whose transaction applies the root at once with
+ * `configureImmediately`, emits no `RootConfigured`: it is applied once the
+ * indexer has reached its block.
+ *
  * @param args.transactions The Safe transaction of each request, by safeTxHash.
+ * @param args.setups The guard of each setup request, by safeTxHash.
  * @param args.rejectedNonces The nonces at which a rejection was executed.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
@@ -48,6 +53,7 @@ export function resolveConfigurationRequests(args: {
   safeNonce: number;
   requests: ReadonlyArray<StoredConfigurationRequest>;
   transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  setups: ReadonlyMap<Hex, Address>;
   rejectedNonces: ReadonlySet<number>;
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<QueuedRootCall>;
@@ -107,12 +113,21 @@ export function resolveConfigurationRequests(args: {
       return [item];
     }
 
+    const isIndexed =
+      indexedBlock !== null &&
+      transaction.blockNumber !== null &&
+      indexedBlock >= transaction.blockNumber;
+    const setupGuard = args.setups.get(request.safeTxHash);
+    if (setupGuard) {
+      item.guard = setupGuard;
+      item.status = isIndexed
+        ? ConfigurationRequestStatus.Applied
+        : ConfigurationRequestStatus.Processing;
+      return [item];
+    }
+
     const requested = requestEventOf(configured, transaction, request.root);
     if (!requested) {
-      const isIndexed =
-        indexedBlock !== null &&
-        transaction.blockNumber !== null &&
-        indexedBlock >= transaction.blockNumber;
       // Indexed past its block without requesting the root: nothing to wait for.
       item.status = isIndexed
         ? ConfigurationRequestStatus.Failed
