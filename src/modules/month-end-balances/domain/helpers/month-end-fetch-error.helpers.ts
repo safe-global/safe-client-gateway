@@ -5,6 +5,13 @@ import { LimitReachedError } from '#/datasources/network/entities/errors/limit-r
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MonthEndFetchError } from '#/modules/month-end-balances/domain/entities/month-end-balance.entity';
 
+/** The upstream does not know the requested resource; a retry cannot pass. */
+export function isNotFound(error: unknown): boolean {
+  return (
+    error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
+  );
+}
+
 /** The upstream answered 429; a later retry may pass. */
 export function isUpstreamRateLimited(error: unknown): boolean {
   return (
