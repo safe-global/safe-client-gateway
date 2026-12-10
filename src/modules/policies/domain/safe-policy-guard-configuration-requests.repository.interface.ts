@@ -35,7 +35,7 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
   }): Promise<Array<Hex>>;
 
   /**
-   * The configurations stored for {@link args.safes} in one Space, the latest
+   * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first.
    */
   findBySafes(args: {
