@@ -439,6 +439,37 @@ describe('SpaceEncryptionService', () => {
     });
   });
 
+  describe('policy configuration requests', () => {
+    const safeTxHash = (): string =>
+      faker.string.hexadecimal({ length: 64, casing: 'lower' });
+
+    it('encryptPolicyRequestSafeTxHash encrypts the hash under the space scope', async () => {
+      const hash = safeTxHash();
+
+      await expect(
+        target.encryptPolicyRequestSafeTxHash(spaceId, hash),
+      ).resolves.toBe(`enc:${hash}`);
+      expect(fieldCryptoService.encrypt).toHaveBeenCalledExactlyOnceWith(hash, {
+        spaceId: String(spaceId),
+      });
+    });
+
+    it('policyRequestSafeTxHashIndex computes the blind index over just the hash', () => {
+      const hash = safeTxHash();
+
+      expect(target.policyRequestSafeTxHashIndex(hash)).toBe('index-token');
+      expect(fieldCryptoService.blindIndex).toHaveBeenCalledExactlyOnceWith(
+        hash,
+      );
+    });
+
+    it('policyRequestSafeTxHashIndex is null when no index key is configured', () => {
+      fieldCryptoService.blindIndex.mockReturnValue(null);
+
+      expect(target.policyRequestSafeTxHashIndex(safeTxHash())).toBeNull();
+    });
+  });
+
   describe('transaction notes', () => {
     const transactionNote = (): {
       safeAddress: string;
