@@ -10,6 +10,7 @@ describe('rejectConfigurationRequest', () => {
     [ErrorMessage.HashMismatch, 'SAFE_TX_HASH_MISMATCH'],
     [ErrorMessage.NotRequestConfiguration, 'NOT_REQUEST_CONFIGURATION'],
     [ErrorMessage.NotSafeGuard, 'NOT_SAFE_GUARD'],
+    [ErrorMessage.ExecutionFailed, 'TRANSACTION_FAILED'],
     [ErrorMessage.RootNotPending, 'ROOT_NOT_PENDING'],
     [ErrorMessage.NotSigned, 'NOT_SIGNED'],
   ])(

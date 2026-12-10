@@ -388,13 +388,15 @@ describe('Space Policies Controller', () => {
 
   /**
    * A store payload backed by a transaction queued on {@link safe} that
-   * requests `requestedRoot` (the configurations' root unless given), served
-   * by the Transaction Service and signed by {@link owner}.
+   * requests `requestedRoot` (the configurations' root unless given), or with
+   * `setup` calls `configureImmediately` of the configurations, served by the
+   * Transaction Service and signed by {@link owner}.
    */
   async function payload(args: {
     safe: Safe;
     policy?: Address;
     requestedRoot?: Hex;
+    setup?: boolean;
     isExecuted?: boolean;
   }): Promise<{
     root: Hex;
@@ -415,12 +417,17 @@ describe('Space Policies Controller', () => {
       .with('to', knownSafePolicyGuard)
       .with(
         'data',
-        requestConfigurationEncoder()
-          .with('configureRoot', args.requestedRoot ?? root)
-          .encode(),
+        args.setup
+          ? configureImmediatelyEncoder()
+              .with('configurations', configurations)
+              .encode()
+          : requestConfigurationEncoder()
+              .with('configureRoot', args.requestedRoot ?? root)
+              .encode(),
       )
       .with('operation', Operation.CALL)
       .with('isExecuted', args.isExecuted ?? false)
+      .with('isSuccessful', args.isExecuted ? true : null)
       .with('nonce', args.safe.nonce)
       .buildWithConfirmations({
         chainId: SEPOLIA_CHAIN_ID,
@@ -1624,6 +1631,79 @@ describe('Space Policies Controller', () => {
         .expect({ root });
     });
 
+    it('should store the configurations of a setup calling configureImmediately before the guard is enabled', async () => {
+      const safe = mockUpstream({ guard: zeroAddress });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, transaction, body } = await payload({ safe, setup: true });
+      const create = vi.spyOn(
+        app.get<ISafePolicyGuardConfigurationRequestsRepository>(
+          ISafePolicyGuardConfigurationRequestsRepository,
+        ),
+        'create',
+      );
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(201)
+        .expect({ root });
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          safeTxHash: transaction.safeTxHash,
+          root,
+          configurations: body.configurations,
+        }),
+      );
+    });
+
+    it('should store the configurations of an executed setup without a pending root', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await payload({
+        safe,
+        setup: true,
+        isExecuted: true,
+      });
+      mockIndexer(rawPolicyIndexerResponse());
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(201)
+        .expect({ root });
+    });
+
+    it('should reject a setup whose configurations do not match the posted ones', async () => {
+      const safe = mockUpstream({ guard: zeroAddress });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { body } = await payload({ safe, setup: true });
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send({
+          ...body,
+          configurations: [
+            policyConfigurationBuilder().with('policy', KNOWN_POLICY).build(),
+          ],
+        })
+        .expect(422)
+        .expect({
+          statusCode: 422,
+          message:
+            'The Safe transaction neither requests nor immediately configures the configuration root',
+          code: 'NOT_REQUEST_CONFIGURATION',
+        });
+    });
+
     it('should reject configurations whose root the transaction does not request, without storing them', async () => {
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -1650,7 +1730,7 @@ describe('Space Policies Controller', () => {
         .expect({
           statusCode: 422,
           message:
-            'The Safe transaction does not request the configuration root',
+            'The Safe transaction neither requests nor immediately configures the configuration root',
           code: 'NOT_REQUEST_CONFIGURATION',
         });
       expect(create).not.toHaveBeenCalled();

@@ -20,7 +20,13 @@ import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send
 import { delegateBuilder } from '#/modules/delegate/domain/entities/__tests__/delegate.builder';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import type { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
-import { requestConfigurationEncoder } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import {
+  configureImmediatelyEncoder,
+  requestConfigurationEncoder,
+  setModuleGuardEncoder,
+} from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import type { PolicyIndexerConfigurationRoot } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -33,6 +39,7 @@ import {
   GUARD_POLICY_TYPES,
   guardPolicyKindsOf,
 } from '#/modules/policies/domain/utils/policy.utils';
+import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import {
   POLICY_CONFIGURATION_REQUEST_ERROR_CODES,
   type PolicyConfigurationRequestErrorMessage,
@@ -90,7 +97,9 @@ describe('PolicyConfigurationRequestVerifier', () => {
       policyIndexerRepository as MockedObject<IPolicyIndexerRepository>,
       delegatesV3Repository as MockedObject<IDelegatesV3Repository>,
       new MultiSendDecoder(loggingService as MockedObject<ILoggingService>),
+      new SafePolicyGuardDecoder(),
       configurationService,
+      loggingService as MockedObject<ILoggingService>,
     );
   }
 
@@ -203,10 +212,11 @@ describe('PolicyConfigurationRequestVerifier', () => {
     safe: Safe;
     transaction: MultisigTransaction;
     verifier?: PolicyConfigurationRequestVerifier;
+    root?: Hex;
   }): Promise<void> {
     return (args.verifier ?? verifierWith()).verify({
       safe: { chainId: CHAIN_ID, address: args.safe.address },
-      root,
+      root: args.root ?? root,
       safeTxHash: args.transaction.safeTxHash,
     });
   }
@@ -499,7 +509,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
         rejection(
-          'The Safe transaction does not request the configuration root',
+          'The Safe transaction neither requests nor immediately configures the configuration root',
         ),
       );
     });
@@ -513,7 +523,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
         rejection(
-          'The Safe transaction does not request the configuration root',
+          'The Safe transaction neither requests nor immediately configures the configuration root',
         ),
       );
     });
@@ -537,7 +547,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
         rejection(
-          'The Safe transaction does not request the configuration root',
+          'The Safe transaction neither requests nor immediately configures the configuration root',
         ),
       );
     });
@@ -594,7 +604,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
         rejection(
-          'The Safe transaction does not request the configuration root',
+          'The Safe transaction neither requests nor immediately configures the configuration root',
         ),
       );
     });
@@ -609,7 +619,7 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
       await expect(verify({ safe, transaction })).rejects.toThrow(
         rejection(
-          'The Safe transaction does not request the configuration root',
+          'The Safe transaction neither requests nor immediately configures the configuration root',
         ),
       );
     });
@@ -627,6 +637,235 @@ describe('PolicyConfigurationRequestVerifier', () => {
           "The Safe transaction does not target the Safe's policy guard",
         ),
       );
+    });
+  });
+
+  describe('setup', () => {
+    const configurations = faker.helpers.multiple(
+      () => policyConfigurationBuilder().build(),
+      { count: { min: 1, max: 3 } },
+    );
+    const setupRoot = configurationRoot(configurations);
+    const notRequested = rejection(
+      'The Safe transaction neither requests nor immediately configures the configuration root',
+    );
+
+    /** A Safe that has not enabled a policy guard yet. */
+    function aSafeWithoutGuard(): Safe {
+      return { ...aSafe(), guard: zeroAddress, moduleGuard: zeroAddress };
+    }
+
+    function aSetupCall(
+      to: `0x${string}` = GUARD,
+      operation: Operation = Operation.CALL,
+    ): Call {
+      return {
+        operation,
+        to,
+        data: configureImmediatelyEncoder()
+          .with('configurations', configurations)
+          .encode(),
+      };
+    }
+
+    function anEnableGuardCall(safe: Safe): Call {
+      return {
+        operation: Operation.CALL,
+        to: safe.address,
+        data: setModuleGuardEncoder().with('moduleGuard', GUARD).encode(),
+      };
+    }
+
+    function verifySetup(args: {
+      safe: Safe;
+      transaction: MultisigTransaction;
+    }): Promise<void> {
+      return verify({ ...args, root: setupRoot });
+    }
+
+    it('should accept a queued configureImmediately on a known policy guard the Safe has not enabled', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aQueuedRequest(safe, { call: aSetupCall() });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).resolves.toBeUndefined();
+      expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+    });
+
+    it('should accept a configureImmediately in a MultiSend batch that enables the guard', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aBatchedRequest({
+        safe,
+        calls: [aSetupCall(), anEnableGuardCall(safe)],
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).resolves.toBeUndefined();
+    });
+
+    it('should accept a queued setup proposed by a proposer of an owner', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = proposedByProposer(
+        await aQueuedRequest(safe, { call: aSetupCall() }),
+      );
+      mockUpstream(safe, transaction);
+      mockDelegates([aProposerOf(owner.address)]);
+
+      await expect(verifySetup({ safe, transaction })).resolves.toBeUndefined();
+    });
+
+    it('should reject a queued setup neither confirmed nor proposed by a proposer', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = {
+        ...(await aQueuedRequest(safe, { call: aSetupCall() })),
+        confirmations: [],
+      };
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        notSigned,
+      );
+    });
+
+    it('should reject a configureImmediately of configurations that do not hash to the root', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aQueuedRequest(safe, {
+        call: {
+          ...aSetupCall(),
+          data: configureImmediatelyEncoder().encode(),
+        },
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        notRequested,
+      );
+    });
+
+    it('should reject a transaction with neither configureImmediately nor requestConfiguration', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aBatchedRequest({
+        safe,
+        calls: [anUnrelatedCall(), anEnableGuardCall(safe)],
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        notRequested,
+      );
+    });
+
+    it('should reject a configureImmediately whose arguments do not decode', async () => {
+      const safe = aSafeWithoutGuard();
+      const { data } = aSetupCall();
+      const transaction = await aQueuedRequest(safe, {
+        call: { ...aSetupCall(), data: `${data.slice(0, 10)}ff` as Hex },
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        notRequested,
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Could not decode a configureImmediately call',
+          chainId: CHAIN_ID,
+          safeTxHash: transaction.safeTxHash,
+        }),
+      );
+    });
+
+    it('should reject a delegatecall of configureImmediately', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aQueuedRequest(safe, {
+        call: aSetupCall(GUARD, Operation.DELEGATE),
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        notRequested,
+      );
+    });
+
+    it('should reject a configureImmediately on a contract that is not a known policy guard', async () => {
+      const safe = aSafeWithoutGuard();
+      const transaction = await aQueuedRequest(safe, {
+        call: aSetupCall(getAddress(faker.finance.ethereumAddress())),
+      });
+      mockUpstream(safe, transaction);
+
+      await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+        rejection(
+          "The Safe transaction does not target the Safe's policy guard",
+        ),
+      );
+    });
+
+    describe('executed', () => {
+      async function anExecutedSetup(args: {
+        isSuccessful: boolean;
+        build?: (safe: Safe) => Promise<MultisigTransaction>;
+      }): Promise<{ safe: Safe; transaction: MultisigTransaction }> {
+        const safe = aSafeWithoutGuard();
+        const transaction = await (
+          args.build ??
+          ((safe: Safe): Promise<MultisigTransaction> =>
+            aBatchedRequest({
+              safe,
+              calls: [aSetupCall(), anEnableGuardCall(safe)],
+            }))
+        )(safe);
+        return {
+          safe: { ...safe, moduleGuard: GUARD, nonce: safe.nonce + 1 },
+          transaction: {
+            ...transaction,
+            isExecuted: true,
+            isSuccessful: args.isSuccessful,
+            executionDate: faker.date.recent(),
+          },
+        };
+      }
+
+      it('should accept a successful one an owner confirmed, without a pending root', async () => {
+        const { safe, transaction } = await anExecutedSetup({
+          isSuccessful: true,
+        });
+        mockUpstream(safe, transaction);
+
+        await expect(
+          verifySetup({ safe, transaction }),
+        ).resolves.toBeUndefined();
+        expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+        expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+      });
+
+      it('should reject a failed one', async () => {
+        const { safe, transaction } = await anExecutedSetup({
+          isSuccessful: false,
+        });
+        mockUpstream(safe, transaction);
+
+        await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+          rejection('The Safe transaction failed on-chain'),
+        );
+      });
+
+      it('should not accept a proposer for an executed setup', async () => {
+        const { safe, transaction } = await anExecutedSetup({
+          isSuccessful: true,
+          build: async (safe) =>
+            proposedByProposer(
+              await aQueuedRequest(safe, { call: aSetupCall() }),
+            ),
+        });
+        mockUpstream(safe, transaction);
+        mockDelegates([aProposerOf(owner.address)]);
+
+        await expect(verifySetup({ safe, transaction })).rejects.toThrow(
+          notSigned,
+        );
+        expect(delegatesV3Repository.getDelegates).not.toHaveBeenCalled();
+      });
     });
   });
 
