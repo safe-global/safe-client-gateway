@@ -11,12 +11,15 @@ import type { ILoggingService } from '#/logging/logging.interface';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
   rawIndexerConfigurationRootBuilder,
+  rawIndexerRootConfiguredBuilder,
+  rawIndexerRootEventBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import type { RawIndexerMeta } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerMetaBuilder,
   rawPolicyIndexerResponse,
+  rawPolicyIndexerRootEventsResponse,
 } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerSafeAllowanceBuilder,
@@ -605,6 +608,314 @@ describe('PolicyIndexerApi', () => {
       });
 
       expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(cacheKey(safe));
+    });
+  });
+
+  describe('getRootEvents', () => {
+    type RootEventRows = Parameters<
+      typeof rawPolicyIndexerRootEventsResponse
+    >[0];
+
+    function rootEventsCacheDirOf(safe: SafeRef): CacheDir {
+      return new CacheDir(cacheKey(safe), 'root-events');
+    }
+
+    function mockRootEvents(rows?: RootEventRows): void {
+      mockNetworkService.post.mockResolvedValue({
+        status: 200,
+        data: rawify({ data: rawPolicyIndexerRootEventsResponse(rows) }),
+      });
+    }
+
+    /** A root of {@link safe} with one event of each kind. */
+    function rootEventsOf(
+      safe: SafeRef,
+    ): Required<Omit<NonNullable<RootEventRows>, '_meta'>> {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('chainId', Number(safe.chainId))
+        .with('safe', safe.address)
+        .build();
+      return {
+        ConfigurationRoot: [root],
+        RootConfigured: [rawIndexerRootConfiguredBuilder(root).build()],
+        RootApplied: [rawIndexerRootEventBuilder(root).build()],
+        RootInvalidated: [rawIndexerRootEventBuilder(root).build()],
+      };
+    }
+
+    beforeEach(() => {
+      mockRootEvents();
+    });
+
+    it('should post the root events query to the GraphQL endpoint', async () => {
+      await target.getRootEvents({ safes: [safeRef(SEPOLIA)] });
+
+      expect(mockNetworkService.post).toHaveBeenCalledTimes(1);
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: `${baseUri}/v1/graphql`,
+          networkRequest: { circuitBreaker: { key: 'policy-indexer' } },
+        }),
+      );
+      for (const field of [
+        'query PolicyIndexerRootEvents',
+        '_meta',
+        'ConfigurationRoot(',
+        'RootConfigured: SafePolicyGuard_RootConfigured(',
+        'RootApplied: SafePolicyGuard_RootApplied(',
+        'RootInvalidated: SafePolicyGuard_RootInvalidated(',
+        'transactionHash',
+      ]) {
+        expect(mockNetworkService.post).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              query: expect.stringContaining(field),
+            }),
+          }),
+        );
+      }
+    });
+
+    it('should filter roots per chain and events per Safe, in one request', async () => {
+      const sepoliaOne = safeRef(SEPOLIA);
+      const sepoliaTwo = safeRef(SEPOLIA);
+      const polygon = safeRef(POLYGON);
+      const groups = [
+        pairGroup(SEPOLIA, sepoliaOne, sepoliaTwo),
+        pairGroup(POLYGON, polygon),
+      ];
+      const events = groups.map(({ safe }) => ({ safe }));
+
+      await target.getRootEvents({ safes: [sepoliaOne, polygon, sepoliaTwo] });
+
+      expect(mockNetworkService.post).toHaveBeenCalledTimes(1);
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            variables: {
+              roots: groups,
+              configured: events,
+              applied: events,
+              invalidated: events,
+            },
+          }),
+        }),
+      );
+    });
+
+    it('should read a cached safe without calling indexer service', async () => {
+      const safe = safeRef(SEPOLIA);
+      const slice = rawPolicyIndexerRootEventsResponse({
+        _meta: [meta(SEPOLIA)],
+        ...rootEventsOf(safe),
+      });
+      mockCacheService.hGet.mockResolvedValue(JSON.stringify(slice));
+
+      const result = await target.getRootEvents({ safes: [safe] });
+
+      expect(mockCacheService.hGet).toHaveBeenCalledWith(
+        rootEventsCacheDirOf(safe),
+      );
+      expect(mockNetworkService.post).not.toHaveBeenCalled();
+      expect(result).toStrictEqual(slice);
+    });
+
+    it('should fetch only the safes that missed', async () => {
+      const cached = safeRef(SEPOLIA);
+      const missed = safeRef(POLYGON);
+      mockCacheService.hGet.mockImplementation((cacheDir: CacheDir) =>
+        Promise.resolve(
+          cacheDir.key === cacheKey(cached)
+            ? JSON.stringify(rawPolicyIndexerRootEventsResponse())
+            : null,
+        ),
+      );
+
+      await target.getRootEvents({ safes: [cached, missed] });
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            variables: {
+              roots: [pairGroup(POLYGON, missed)],
+              configured: [{ safe: { _in: [missed.address] } }],
+              applied: [{ safe: { _in: [missed.address] } }],
+              invalidated: [{ safe: { _in: [missed.address] } }],
+            },
+          }),
+        }),
+      );
+      expect(mockCacheService.hSet).toHaveBeenCalledTimes(1);
+    });
+
+    it("should cache each safe's own slice under the root events field", async () => {
+      // Event rows are placed by the chain in their id: a same-address Safe on
+      // another chain must not land in this slice.
+      const mine = safeRef(SEPOLIA);
+      const other = safeRef(SEPOLIA);
+      const sepoliaMeta = meta(SEPOLIA);
+      const myEvents = rootEventsOf(mine);
+      const otherChainApplied = rawIndexerRootEventBuilder(
+        rawIndexerConfigurationRootBuilder()
+          .with('chainId', Number(POLYGON))
+          .with('safe', mine.address)
+          .build(),
+      ).build();
+      const otherEvents = rootEventsOf(other);
+      mockRootEvents({
+        _meta: [sepoliaMeta],
+        ConfigurationRoot: [
+          ...myEvents.ConfigurationRoot,
+          ...otherEvents.ConfigurationRoot,
+        ],
+        RootConfigured: [
+          ...otherEvents.RootConfigured,
+          ...myEvents.RootConfigured,
+        ],
+        RootApplied: [
+          ...myEvents.RootApplied,
+          otherChainApplied,
+          ...otherEvents.RootApplied,
+        ],
+        RootInvalidated: [
+          ...otherEvents.RootInvalidated,
+          ...myEvents.RootInvalidated,
+        ],
+      });
+
+      await target.getRootEvents({ safes: [mine, other] });
+
+      expect(mockCacheService.hSet).toHaveBeenCalledTimes(2);
+      expect(mockCacheService.hSet).toHaveBeenCalledWith(
+        rootEventsCacheDirOf(mine),
+        JSON.stringify(
+          rawPolicyIndexerRootEventsResponse({
+            _meta: [sepoliaMeta],
+            ...myEvents,
+          }),
+        ),
+        expirationTimeSeconds,
+      );
+      expect(mockCacheService.hSet).toHaveBeenCalledWith(
+        rootEventsCacheDirOf(other),
+        JSON.stringify(
+          rawPolicyIndexerRootEventsResponse({
+            _meta: [sepoliaMeta],
+            ...otherEvents,
+          }),
+        ),
+        expirationTimeSeconds,
+      );
+    });
+
+    it('should merge the slices of several safes on several chains', async () => {
+      const cached = safeRef(SEPOLIA);
+      const sepolia = safeRef(SEPOLIA);
+      const polygon = safeRef(POLYGON);
+      const sepoliaMeta = meta(SEPOLIA);
+      const polygonMeta = meta(POLYGON);
+      const cachedEvents = rootEventsOf(cached);
+      const sepoliaEvents = rootEventsOf(sepolia);
+      const polygonEvents = rootEventsOf(polygon);
+      mockCacheService.hGet.mockImplementation((cacheDir: CacheDir) =>
+        Promise.resolve(
+          cacheDir.key === cacheKey(cached)
+            ? JSON.stringify(
+                rawPolicyIndexerRootEventsResponse({
+                  _meta: [sepoliaMeta],
+                  ...cachedEvents,
+                }),
+              )
+            : null,
+        ),
+      );
+      mockRootEvents({
+        _meta: [sepoliaMeta, polygonMeta],
+        ConfigurationRoot: [
+          ...sepoliaEvents.ConfigurationRoot,
+          ...polygonEvents.ConfigurationRoot,
+        ],
+        RootConfigured: [
+          ...sepoliaEvents.RootConfigured,
+          ...polygonEvents.RootConfigured,
+        ],
+        RootApplied: [
+          ...sepoliaEvents.RootApplied,
+          ...polygonEvents.RootApplied,
+        ],
+        RootInvalidated: [
+          ...sepoliaEvents.RootInvalidated,
+          ...polygonEvents.RootInvalidated,
+        ],
+      });
+
+      const result = await target.getRootEvents({
+        safes: [cached, sepolia, polygon],
+      });
+
+      const all = [cachedEvents, sepoliaEvents, polygonEvents];
+      expect(result).toStrictEqual(
+        rawPolicyIndexerRootEventsResponse({
+          _meta: [sepoliaMeta, polygonMeta],
+          ConfigurationRoot: all.flatMap((rows) => rows.ConfigurationRoot),
+          RootConfigured: all.flatMap((rows) => rows.RootConfigured),
+          RootApplied: all.flatMap((rows) => rows.RootApplied),
+          RootInvalidated: all.flatMap((rows) => rows.RootInvalidated),
+        }),
+      );
+    });
+
+    it('should cache a safe without root events as an empty slice', async () => {
+      const safe = safeRef(SEPOLIA);
+      const sepoliaMeta = meta(SEPOLIA);
+      mockRootEvents({ _meta: [sepoliaMeta] });
+
+      await target.getRootEvents({ safes: [safe] });
+
+      expect(mockCacheService.hSet).toHaveBeenCalledWith(
+        rootEventsCacheDirOf(safe),
+        JSON.stringify(
+          rawPolicyIndexerRootEventsResponse({ _meta: [sepoliaMeta] }),
+        ),
+        expirationTimeSeconds,
+      );
+    });
+
+    it('should not cache a safe cleared while its fetch was in flight', async () => {
+      const safe = safeRef(SEPOLIA);
+      mockCacheService.getInvalidationTimeMs.mockImplementation((key: string) =>
+        Promise.resolve(key === cacheKey(safe) ? Date.now() : null),
+      );
+
+      await target.getRootEvents({ safes: [safe] });
+
+      expect(mockCacheService.hSet).not.toHaveBeenCalled();
+    });
+
+    it('should fail on a GraphQL errors body served with a 200', async () => {
+      mockGraphQlErrors('field "RootApplied" not found');
+
+      await expect(
+        target.getRootEvents({ safes: [safeRef(SEPOLIA)] }),
+      ).rejects.toThrow('Service unavailable');
+      expect(mockCacheService.hSet).not.toHaveBeenCalled();
+    });
+
+    it('should forget the root events of a safe on clearState', async () => {
+      // The hooks call clearState on EXECUTED_MULTISIG_TRANSACTION
+      // (hooks.repository.spec.ts), so this is what drops the root events then.
+      const safe = safeRef(SEPOLIA);
+      await target.getRootEvents({ safes: [safe] });
+      const [[rootEventsCacheDir]] = mockCacheService.hGet.mock.calls;
+
+      await target.clearState({
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+      });
+
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
+        rootEventsCacheDir.key,
+      );
     });
   });
 });

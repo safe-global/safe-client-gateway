@@ -2,6 +2,7 @@
 import type { Address } from 'viem';
 import type {
   PolicyIndexerGuardPolicyKind,
+  PolicyIndexerRootEvents,
   PolicyIndexerState,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
@@ -19,6 +20,15 @@ export interface IPolicyIndexerRepository {
     safes: ReadonlyArray<SafeRef>;
     guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
   }): Promise<PolicyIndexerState>;
+
+  /**
+   * Every request, apply and invalidation of a configuration root on
+   * {@link safes}, with the transaction that emitted it. Cached with the
+   * Safe's policy state, and cleared with it.
+   */
+  getRootEvents(args: {
+    safes: ReadonlyArray<SafeRef>;
+  }): Promise<PolicyIndexerRootEvents>;
 
   /**
    * Forgets the cached policy state of one Safe.

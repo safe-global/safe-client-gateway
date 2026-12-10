@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { Inject, Injectable } from '@nestjs/common';
+import { type Address, type Hex, isAddressEqual } from 'viem';
+import { IConfigurationService } from '#/config/configuration.service.interface';
+import { batched } from '#/domain/common/utils/batch';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
+import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
+import type { PolicyIndexerRootEvents } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
+import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
+import {
+  type QueuedRootCall,
+  resolveConfigurationRequests,
+} from '#/modules/policies/domain/utils/configuration-request-status.utils';
+import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
+import {
+  decodeConfigurations,
+  queuedCalls,
+} from '#/modules/policies/domain/utils/queued-calls.utils';
+import { readTransactionQueue } from '#/modules/policies/routes/helpers/transaction-queue.helper';
+import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
+import { Operation } from '#/modules/safe/domain/entities/operation.entity';
+import { isNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
+import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
+import type { Space } from '#/modules/spaces/domain/entities/space.entity';
+
+/**
+ * Reads what the status of each stored configuration request depends on - its
+ * Safe transaction, the Safe's nonce and queue, and the guard's root events -
+ * and resolves it.
+ */
+@Injectable()
+export class ConfigurationRequestsReader {
+  private readonly batchSize: number;
+
+  public constructor(
+    @Inject(ISafePolicyGuardConfigurationRequestsRepository)
+    private readonly configurationRequestsRepository: ISafePolicyGuardConfigurationRequestsRepository,
+    @Inject(IPolicyIndexerRepository)
+    private readonly policyIndexerRepository: IPolicyIndexerRepository,
+    @Inject(ISafeRepository)
+    private readonly safeRepository: ISafeRepository,
+    private readonly multiSendDecoder: MultiSendDecoder,
+    private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
+    @Inject(IConfigurationService)
+    configurationService: IConfigurationService,
+    @Inject(LoggingService)
+    private readonly loggingService: ILoggingService,
+  ) {
+    this.batchSize =
+      configurationService.getOrThrow<number>('policies.batchSize');
+  }
+
+  /**
+   * One item per stored request of {@link safes} that has a Safe transaction.
+   * A Safe whose transactions could not be read is left out and logged.
+   *
+   * @param args.now Unix seconds.
+   */
+  public async read(args: {
+    spaceId: Space['id'];
+    safes: ReadonlyArray<SafeRef>;
+    now: number;
+  }): Promise<Array<ConfigurationRequest>> {
+    const requests =
+      await this.configurationRequestsRepository.findTransactionsBySafes({
+        spaceId: args.spaceId,
+        safes: args.safes,
+      });
+    const safes = args.safes.filter((safe) =>
+      requests.some((request) => isOfSafe(request, safe)),
+    );
+    if (safes.length === 0) {
+      return [];
+    }
+
+    const events = await this.policyIndexerRepository.getRootEvents({ safes });
+    const results = await batched(safes, this.batchSize, (safe) =>
+      this.readSafe({
+        safe,
+        requests: requests.filter((request) => isOfSafe(request, safe)),
+        events: eventsOf(events, safe),
+        now: args.now,
+      }),
+    );
+
+    return results.flatMap((result, index) => {
+      if (result.status === 'fulfilled') {
+        return result.value;
+      }
+      this.loggingService.warn({
+        message: 'Could not read the configuration requests of a Safe',
+        chainId: safes[index].chainId,
+        safeAddress: safes[index].address,
+        error: asError(result.reason).message,
+      });
+      return [];
+    });
+  }
+
+  private async readSafe(args: {
+    safe: SafeRef;
+    requests: ReadonlyArray<StoredConfigurationRequest>;
+    events: PolicyIndexerRootEvents;
+    now: number;
+  }): Promise<Array<ConfigurationRequest>> {
+    const safeInfo = await this.safeRepository.getSafe({
+      chainId: args.safe.chainId,
+      address: args.safe.address,
+    });
+    const [queue, transactions] = await Promise.all([
+      readTransactionQueue({
+        safeRepository: this.safeRepository,
+        loggingService: this.loggingService,
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        safe: safeInfo,
+      }),
+      this.requestTransactions(args.safe.chainId, args.requests),
+    ]);
+    const rejectedNonces = await this.rejectedNonces({
+      safe: args.safe,
+      safeNonce: safeInfo.nonce,
+      transactions: [...transactions.values()],
+    });
+
+    return resolveConfigurationRequests({
+      safe: args.safe,
+      safeNonce: safeInfo.nonce,
+      requests: args.requests,
+      transactions,
+      rejectedNonces,
+      events: args.events,
+      queuedCalls: this.queuedRootCalls({
+        chainId: args.safe.chainId,
+        queue,
+        events: args.events,
+      }),
+      now: args.now,
+    });
+  }
+
+  /**
+   * The Safe transaction of each request, by its safeTxHash. One that neither
+   * service holds any more is absent.
+   */
+  private async requestTransactions(
+    chainId: string,
+    requests: ReadonlyArray<StoredConfigurationRequest>,
+  ): Promise<Map<Hex, MultisigTransaction>> {
+    const hashes = [...new Set(requests.map((request) => request.safeTxHash))];
+    const results = await batched(hashes, this.batchSize, async (hash) => {
+      try {
+        return await this.safeRepository.getMultiSigTransaction({
+          chainId,
+          safeTransactionHash: hash,
+        });
+      } catch (error) {
+        if (isNotFound(error)) {
+          return null;
+        }
+        throw error;
+      }
+    });
+
+    const transactions = new Map<Hex, MultisigTransaction>();
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+      if (result.value) {
+        transactions.set(hashes[index], result.value);
+      }
+    }
+    return transactions;
+  }
+
+  /**
+   * The nonces, among those of {@link transactions} the Safe has moved past
+   * without executing them, at which a rejection was executed.
+   */
+  private async rejectedNonces(args: {
+    safe: SafeRef;
+    safeNonce: number;
+    transactions: ReadonlyArray<MultisigTransaction>;
+  }): Promise<Set<number>> {
+    const nonces = [
+      ...new Set(
+        args.transactions
+          .filter((tx) => !tx.isExecuted && tx.nonce < args.safeNonce)
+          .map((tx) => tx.nonce),
+      ),
+    ];
+    const results = await batched(nonces, this.batchSize, (nonce) =>
+      this.safeRepository.getMultisigTransactions({
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        nonce: nonce.toString(),
+      }),
+    );
+
+    const rejected = new Set<number>();
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+      const executed = result.value.results.find((tx) => tx.isExecuted);
+      if (executed && isRejection(executed, args.safe.address)) {
+        rejected.add(nonces[index]);
+      }
+    }
+    return rejected;
+  }
+
+  /**
+   * The `applyConfiguration` and `invalidateRoot` calls the queue makes on a
+   * known `SafePolicyGuard`. A call that does not decode is skipped.
+   */
+  private queuedRootCalls(args: {
+    chainId: string;
+    queue: ReadonlyArray<MultisigTransaction>;
+    events: PolicyIndexerRootEvents;
+  }): Array<QueuedRootCall> {
+    const guards = [
+      ...getSafePolicyGuardDeployments(args.chainId),
+      ...args.events.roots.map((root) => root.guard),
+    ];
+
+    return args.queue.flatMap((transaction) =>
+      queuedCalls({
+        chainId: args.chainId,
+        transaction,
+        multiSendDecoder: this.multiSendDecoder,
+      }).flatMap((call): Array<QueuedRootCall> => {
+        if (!guards.some((guard) => isAddressEqual(guard, call.to))) {
+          return [];
+        }
+        const rootCall = this.rootCallOf(call.data);
+        return rootCall ? [{ ...rootCall, guard: call.to, transaction }] : [];
+      }),
+    );
+  }
+
+  private rootCallOf(data: Hex): Pick<QueuedRootCall, 'kind' | 'root'> | null {
+    try {
+      const decoded = this.safePolicyGuardDecoder.decodeFunctionData({ data });
+      if (decoded.functionName === 'invalidateRoot') {
+        return { kind: 'cancel', root: decoded.args[0].toLowerCase() as Hex };
+      }
+      const configurations = decodeConfigurations({
+        decoder: this.safePolicyGuardDecoder,
+        data,
+        functionName: 'applyConfiguration',
+      });
+      return configurations
+        ? { kind: 'apply', root: configurationRoot(configurations) }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function isOfSafe(request: StoredConfigurationRequest, safe: SafeRef): boolean {
+  return (
+    request.chainId === safe.chainId &&
+    isAddressEqual(request.safeAddress, safe.address)
+  );
+}
+
+/** The events of {@link safe}, from a read that covered several Safes. */
+function eventsOf(
+  events: PolicyIndexerRootEvents,
+  safe: SafeRef,
+): PolicyIndexerRootEvents {
+  const isOf = (event: { chainId: string; safe: Address }): boolean =>
+    event.chainId === safe.chainId && isAddressEqual(event.safe, safe.address);
+
+  return {
+    meta: events.meta.filter((meta) => meta.chainId === safe.chainId),
+    roots: events.roots.filter(isOf),
+    configured: events.configured.filter(isOf),
+    applied: events.applied.filter(isOf),
+    invalidated: events.invalidated.filter(isOf),
+  };
+}
+
+/** Whether {@link transaction} is the empty self-call that rejects a nonce. */
+function isRejection(transaction: MultisigTransaction, safe: Address): boolean {
+  return (
+    isAddressEqual(transaction.to, safe) &&
+    (!transaction.data || transaction.data === '0x') &&
+    BigInt(transaction.value) === BigInt(0) &&
+    transaction.operation === Operation.CALL
+  );
+}

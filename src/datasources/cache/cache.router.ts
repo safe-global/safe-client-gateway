@@ -49,6 +49,7 @@ export class CacheRouter {
   private static readonly BILLING_SUBSCRIPTIONS_KEY = 'billing_subscriptions';
   private static readonly RATE_LIMIT_KEY = 'rate_limit';
   private static readonly POLICY_INDEXER_STATE_KEY = 'policy_indexer_state';
+  private static readonly POLICY_INDEXER_ROOT_EVENTS_FIELD = 'root-events';
   private static readonly RELAY_KEY = 'relay';
   private static readonly RPC_REQUESTS_KEY = 'rpc_requests';
   private static readonly SAFE_APPS_KEY = 'safe_apps';
@@ -1406,6 +1407,20 @@ export class CacheRouter {
     return new CacheDir(
       CacheRouter.getPolicyIndexerStateCacheKey(args),
       [...args.guardPolicyKinds].sort().join(','),
+    );
+  }
+
+  /**
+   * The root events of one Safe, under the Safe's policy state key so that
+   * clearing the state clears them too.
+   */
+  static getPolicyIndexerRootEventsCacheDir(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getPolicyIndexerStateCacheKey(args),
+      CacheRouter.POLICY_INDEXER_ROOT_EVENTS_FIELD,
     );
   }
 

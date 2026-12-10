@@ -3,7 +3,7 @@
 import { faker } from '@faker-js/faker';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource, type Repository } from 'typeorm';
-import { type Address, getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, keccak256, toHex } from 'viem';
 import type { MockedObject } from 'vitest';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
@@ -538,6 +538,228 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       await expect(
         repository.findBySafes({ spaceId, safes: [] }),
       ).resolves.toStrictEqual([]);
+    });
+  });
+
+  describe('findTransactionsBySafes', () => {
+    /** The request as read back, for the Safe address the caller asked with. */
+    function storedTransaction(
+      request: StorableRequest,
+    ): Record<string, unknown> {
+      return {
+        chainId: request.chainId,
+        safeAddress: request.safeAddress,
+        safeTxHash: request.safeTxHash,
+        root: request.root,
+        configurations: request.configurations,
+        createdAt: expect.any(Date),
+      };
+    }
+
+    /** Enables encryption, with a ciphertext that decrypts back to its plaintext. */
+    function enableEncryption(): void {
+      const plaintexts = new Map<string, string>();
+      encryptionService.safeAddressIndex.mockImplementation((address) =>
+        keccak256(toHex(address)),
+      );
+      encryptionService.encryptSafeAddress.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockImplementation(
+        (safeTxHash) => keccak256(toHex(safeTxHash)),
+      );
+      encryptionService.encryptPolicyRequestSafeTxHash.mockImplementation(
+        (_, safeTxHash) => {
+          const ciphertext = `kms:v1:${faker.string.alphanumeric(32)}`;
+          plaintexts.set(ciphertext, safeTxHash);
+          return Promise.resolve(ciphertext);
+        },
+      );
+      encryptionService.decryptPolicyRequestSafeTxHash.mockImplementation(
+        (_, ciphertext) => Promise.resolve(plaintexts.get(ciphertext) ?? ''),
+      );
+    }
+
+    /** Inserts a row with a transaction hash at a given time and id. */
+    async function insertRowAt(
+      request: StorableRequest,
+      row: { id: string; createdAt: Date },
+    ): Promise<void> {
+      await postgresDatabaseService
+        .getDataSource()
+        .query(
+          `INSERT INTO "policy_configuration_requests" ("id", "space_id", "chain_id", "safe_address", "safe_tx_hash", "root", "configurations", "created_by", "created_at") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            row.id,
+            request.spaceId,
+            request.chainId,
+            request.safeAddress,
+            request.safeTxHash,
+            request.root,
+            JSON.stringify(request.configurations),
+            request.createdBy,
+            row.createdAt,
+          ],
+        );
+    }
+
+    it('should return every transaction of the given Safes only, oldest first', async () => {
+      const first = storableRequest();
+      const second = storableRequest();
+      const sameRoot = { ...first, safeTxHash: randomHash() };
+      const third = storableRequest({ safeAddress: first.safeAddress });
+      for (const request of [first, second, sameRoot, third]) {
+        await repository.create(request);
+      }
+      await repository.create(storableRequest());
+
+      const stored = await repository.findTransactionsBySafes({
+        spaceId,
+        safes: [
+          { chainId: first.chainId, address: first.safeAddress },
+          { chainId: second.chainId, address: second.safeAddress },
+        ],
+      });
+
+      expect(stored).toStrictEqual(
+        [first, second, sameRoot, third].map(storedTransaction),
+      );
+    });
+
+    it('should order requests stored at the same time by id', async () => {
+      const createdAt = faker.date.recent();
+      const ids = [faker.string.uuid(), faker.string.uuid()];
+      const [later, earlier] = ids.toSorted().toReversed();
+      const first = storableRequest();
+      const second = storableRequest({ safeAddress: first.safeAddress });
+      await insertRowAt(second, { id: later, createdAt });
+      await insertRowAt(first, { id: earlier, createdAt });
+
+      const stored = await repository.findTransactionsBySafes({
+        spaceId,
+        safes: [{ chainId: first.chainId, address: first.safeAddress }],
+      });
+
+      expect(stored).toStrictEqual([first, second].map(storedTransaction));
+    });
+
+    it('should leave out a request stored without a transaction hash', async () => {
+      const legacy = storableRequest();
+      const request = storableRequest({ safeAddress: legacy.safeAddress });
+      await insertRowWithoutHash(legacy);
+      await repository.create(request);
+
+      await expect(
+        repository.findTransactionsBySafes({
+          spaceId,
+          safes: [{ chainId: legacy.chainId, address: legacy.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([storedTransaction(request)]);
+    });
+
+    it('should not return the requests of another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await expect(
+        repository.findTransactionsBySafes({
+          spaceId,
+          safes: [{ chainId: request.chainId, address: request.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([]);
+    });
+
+    it('should not return a Safe of the same address on another chain', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findTransactionsBySafes({
+          spaceId,
+          safes: [{ chainId: '1', address: request.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([]);
+    });
+
+    it('should return nothing for no Safes', async () => {
+      await repository.create(storableRequest());
+
+      await expect(
+        repository.findTransactionsBySafes({ spaceId, safes: [] }),
+      ).resolves.toStrictEqual([]);
+    });
+
+    it('should decrypt the hash and report the plaintext address when encryption is enabled', async () => {
+      enableEncryption();
+      const first = storableRequest();
+      const second = storableRequest();
+      for (const request of [first, second, storableRequest()]) {
+        await repository.create(request);
+      }
+
+      const stored = await repository.findTransactionsBySafes({
+        spaceId,
+        safes: [first, second].map((request) => ({
+          chainId: request.chainId,
+          address: request.safeAddress,
+        })),
+      });
+
+      expect(stored).toStrictEqual([first, second].map(storedTransaction));
+      const rows = await dbRepository.find();
+      expect(rows.map((row) => row.safeTxHash)).not.toContain(first.safeTxHash);
+      expect(
+        encryptionService.decryptPolicyRequestSafeTxHash,
+      ).toHaveBeenCalledTimes(2);
+    });
+
+    it('should read a hash stored without its blind index as stored', async () => {
+      // Address encryption on, hash encryption not yet: the hash is plaintext.
+      encryptionService.safeAddressIndex.mockImplementation((address) =>
+        keccak256(toHex(address)),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findTransactionsBySafes({
+          spaceId,
+          safes: [{ chainId: request.chainId, address: request.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([storedTransaction(request)]);
+      expect(
+        encryptionService.decryptPolicyRequestSafeTxHash,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should leave out a request stored without a transaction hash when encryption is enabled', async () => {
+      enableEncryption();
+      const request = storableRequest();
+      await repository.create(request);
+      await postgresDatabaseService
+        .getDataSource()
+        .query(
+          `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "safe_address_index", "root", "configurations", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            request.spaceId,
+            request.chainId,
+            `kms:v1:${faker.string.alphanumeric(32)}`,
+            keccak256(toHex(request.safeAddress)),
+            storableRequest().root,
+            JSON.stringify(request.configurations),
+            request.createdBy,
+          ],
+        );
+
+      await expect(
+        repository.findTransactionsBySafes({
+          spaceId,
+          safes: [{ chainId: request.chainId, address: request.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([storedTransaction(request)]);
     });
   });
 

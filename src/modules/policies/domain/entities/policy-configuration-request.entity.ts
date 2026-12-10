@@ -28,6 +28,23 @@ export type PolicyConfigurationRequest = z.infer<
   typeof PolicyConfigurationRequestSchema
 >;
 
+/**
+ * A stored request with the Safe transaction it was stored for, as read back:
+ * the address the caller asked for and the hash in plaintext.
+ */
+export const StoredConfigurationRequestSchema =
+  PolicyConfigurationRequestSchema.pick({
+    chainId: true,
+    safeAddress: true,
+    root: true,
+    configurations: true,
+    createdAt: true,
+  }).extend({ safeTxHash: HexSchema });
+
+export type StoredConfigurationRequest = z.infer<
+  typeof StoredConfigurationRequestSchema
+>;
+
 /** A request to store: the Safe transaction it was verified against is known. */
 export type NewPolicyConfigurationRequest = Omit<
   PolicyConfigurationRequest,

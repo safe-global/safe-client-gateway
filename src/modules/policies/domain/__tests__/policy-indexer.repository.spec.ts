@@ -7,12 +7,15 @@ import type { ILoggingService } from '#/logging/logging.interface';
 import type { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
   rawIndexerConfigurationRootBuilder,
+  rawIndexerRootConfiguredBuilder,
+  rawIndexerRootEventBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
   rawPolicyIndexerResponse,
+  rawPolicyIndexerRootEventsResponse,
 } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerSafeAllowanceBuilder,
@@ -23,6 +26,7 @@ import { rawify } from '#/validation/entities/raw.entity';
 
 const mockPolicyIndexerApi = {
   getState: vi.fn(),
+  getRootEvents: vi.fn(),
   clearState: vi.fn(),
 } as MockedObject<PolicyIndexerApi>;
 
@@ -43,6 +47,9 @@ describe('PolicyIndexerRepository', () => {
     vi.resetAllMocks();
     mockPolicyIndexerApi.getState.mockResolvedValue(
       rawify(rawPolicyIndexerResponse()),
+    );
+    mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+      rawify(rawPolicyIndexerRootEventsResponse()),
     );
     target = new PolicyIndexerRepository(
       mockPolicyIndexerApi,
@@ -704,6 +711,233 @@ describe('PolicyIndexerRepository', () => {
         progressBlock: 10,
         sourceBlock: 42,
       });
+    });
+  });
+
+  describe('getRootEvents', () => {
+    it('should return empty root events without a request when no safe is given', async () => {
+      await expect(target.getRootEvents({ safes: [] })).resolves.toStrictEqual({
+        meta: [],
+        roots: [],
+        configured: [],
+        applied: [],
+        invalidated: [],
+      });
+      expect(mockPolicyIndexerApi.getRootEvents).not.toHaveBeenCalled();
+    });
+
+    it('should ask for each checksummed safe once', async () => {
+      await target.getRootEvents({
+        safes: [
+          { chainId: SEPOLIA, address: safe.toLowerCase() as `0x${string}` },
+          { chainId: SEPOLIA, address: safe },
+          { chainId: '137', address: safe },
+        ],
+      });
+
+      expect(mockPolicyIndexerApi.getRootEvents).toHaveBeenCalledTimes(1);
+      expect(mockPolicyIndexerApi.getRootEvents).toHaveBeenCalledWith({
+        safes: [
+          { chainId: SEPOLIA, address: safe },
+          { chainId: '137', address: safe },
+        ],
+      });
+    });
+
+    it('should parse the meta, roots and every kind of root event', async () => {
+      const meta = rawIndexerMetaBuilder().build();
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const configured = rawIndexerRootConfiguredBuilder(root).build();
+      const applied = rawIndexerRootEventBuilder(root).build();
+      const invalidated = rawIndexerRootEventBuilder(root).build();
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerRootEventsResponse({
+            _meta: [meta],
+            ConfigurationRoot: [root],
+            RootConfigured: [configured],
+            RootApplied: [applied],
+            RootInvalidated: [invalidated],
+          }),
+        ),
+      );
+
+      const result = await target.getRootEvents({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+      });
+
+      /** The parsed form of a raw `RootApplied` or `RootInvalidated`. */
+      const parsedEvent = (event: typeof applied): Record<string, unknown> => ({
+        chainId: SEPOLIA,
+        safe,
+        guard: getAddress(root.guard),
+        root: root.root,
+        blockNumber: event.blockNumber,
+        logIndex: event.logIndex,
+        executedAt: Number(event.blockTimestamp),
+        transactionHash: event.transactionHash,
+      });
+      expect(result).toStrictEqual({
+        meta: [
+          {
+            chainId: SEPOLIA,
+            progressBlock: meta.progressBlock,
+            sourceBlock: meta.sourceBlock,
+            isReady: meta.isReady,
+          },
+        ],
+        roots: [
+          {
+            chainId: SEPOLIA,
+            safe,
+            guard: getAddress(root.guard),
+            root: root.root,
+            readyAt: Number(root.readyAt),
+            expiresAt: Number(root.expiresAt),
+            status: 'PENDING',
+          },
+        ],
+        configured: [
+          {
+            ...parsedEvent(configured),
+            readyAt: Number(root.readyAt),
+          },
+        ],
+        applied: [parsedEvent(applied)],
+        invalidated: [parsedEvent(invalidated)],
+      });
+    });
+
+    it('should read the chain of an event from its id', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('chainId', 137)
+        .with('safe', safe)
+        .build();
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerRootEventsResponse({
+            RootApplied: [rawIndexerRootEventBuilder(root).build()],
+          }),
+        ),
+      );
+
+      const result = await target.getRootEvents({
+        safes: [{ chainId: '137', address: safe }],
+      });
+
+      expect(result.applied[0].chainId).toBe('137');
+    });
+
+    it('should lower-case the transaction hash and the root', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const event = rawIndexerRootEventBuilder(root).build();
+      const upperCased = (hex: string): string =>
+        `0x${hex.slice(2).toUpperCase()}`;
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerRootEventsResponse({
+            ConfigurationRoot: [{ ...root, root: upperCased(root.root) }],
+            RootInvalidated: [
+              {
+                ...event,
+                root: upperCased(event.root),
+                transactionHash: upperCased(event.transactionHash),
+              },
+            ],
+          }),
+        ),
+      );
+
+      const result = await target.getRootEvents({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+      });
+
+      expect(result.roots[0].root).toBe(root.root.toLowerCase());
+      expect(result.invalidated[0]).toMatchObject({
+        root: root.root.toLowerCase(),
+        transactionHash: event.transactionHash.toLowerCase(),
+      });
+    });
+
+    it('should drop and log a root event it cannot read', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const readable = rawIndexerRootEventBuilder(root).build();
+      const withoutTransaction = {
+        ...rawIndexerRootEventBuilder(root).build(),
+        transactionHash: null,
+      };
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerRootEventsResponse({
+            RootApplied: [readable, withoutTransaction],
+          }),
+        ),
+      );
+
+      const result = await target.getRootEvents({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+      });
+
+      expect(result.applied).toHaveLength(1);
+      expect(result.applied[0].transactionHash).toBe(readable.transactionHash);
+      expect(mockLoggingService.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Dropped unreadable policy indexer rows',
+          field: 'RootApplied',
+          dropped: 1,
+          of: 2,
+        }),
+      );
+    });
+
+    it('should drop a RootConfigured without its timestamp', async () => {
+      // Without it the request's readyAt is unknown.
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerRootEventsResponse({
+            RootConfigured: [rawIndexerRootEventBuilder(root).build()],
+          }),
+        ),
+      );
+
+      const result = await target.getRootEvents({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+      });
+
+      expect(result.configured).toStrictEqual([]);
+    });
+
+    it('should fail the read when the envelope itself is unreadable', async () => {
+      mockPolicyIndexerApi.getRootEvents.mockResolvedValue(
+        rawify({ _meta: [], ConfigurationRoot: [] }),
+      );
+
+      await expect(
+        target.getRootEvents({
+          safes: [{ chainId: SEPOLIA, address: safe }],
+        }),
+      ).rejects.toThrow(ZodError);
+    });
+
+    it('should propagate a failed read', async () => {
+      mockPolicyIndexerApi.getRootEvents.mockRejectedValue(
+        new Error('Service unavailable'),
+      );
+
+      await expect(
+        target.getRootEvents({
+          safes: [{ chainId: SEPOLIA, address: safe }],
+        }),
+      ).rejects.toThrow('Service unavailable');
     });
   });
 });

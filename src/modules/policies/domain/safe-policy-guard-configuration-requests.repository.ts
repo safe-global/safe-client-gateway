@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { type FindOptionsWhere, IsNull } from 'typeorm';
+import { type FindOptionsWhere, IsNull, Not } from 'typeorm';
 import type { Address, Hex } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
-import type { NewPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import {
+  type NewPolicyConfigurationRequest,
+  type StoredConfigurationRequest,
+  StoredConfigurationRequestSchema,
+} from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import {
   type SafePolicyGuardConfiguration,
   SafePolicyGuardConfigurationSchema,
@@ -125,15 +129,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
     if (args.safes.length === 0) {
       return [];
     }
-    // Keyed by chain and blind index (or plaintext address), as rows store it.
-    const safesByKey = new Map(
-      args.safes.map((safe) => {
-        const index = this.spaceEncryptionService.safeAddressIndex(
-          safe.address,
-        );
-        return [`${safe.chainId}:${index ?? safe.address}`, { safe, index }];
-      }),
-    );
+    const safesByKey = this.safesByKey(args.safes);
 
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
     const rows = await repository.find({
@@ -177,6 +173,58 @@ export class SafePolicyGuardConfigurationRequestsRepository
       });
   }
 
+  public async findTransactionsBySafes(args: {
+    spaceId: number;
+    safes: ReadonlyArray<SafeRef>;
+  }): Promise<Array<StoredConfigurationRequest>> {
+    if (args.safes.length === 0) {
+      return [];
+    }
+    const safesByKey = this.safesByKey(args.safes);
+
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    const rows = await repository.find({
+      where: [...safesByKey.values()].map(({ safe, index }) => ({
+        ...this.safeMatch({
+          spaceId: args.spaceId,
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+          safeAddressIndex: index,
+        }),
+        safeTxHash: Not(IsNull()),
+      })),
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+
+    const requests = await Promise.all(
+      rows.map(async (row) => {
+        const match = safesByKey.get(
+          `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
+        );
+        if (!match || row.safeTxHash === null) {
+          return null;
+        }
+        // Encrypted exactly when indexed; a plaintext row is read as stored.
+        const safeTxHash =
+          row.safeTxHashIndex === null
+            ? row.safeTxHash
+            : await this.spaceEncryptionService.decryptPolicyRequestSafeTxHash(
+                args.spaceId,
+                row.safeTxHash,
+              );
+        return StoredConfigurationRequestSchema.parse({
+          chainId: row.chainId,
+          safeAddress: match.safe.address,
+          safeTxHash,
+          root: row.root,
+          configurations: row.configurations,
+          createdAt: row.createdAt,
+        });
+      }),
+    );
+    return requests.filter((request) => request !== null);
+  }
+
   /** Deletes the request stored under {@link args.root}, matched like {@link create}. */
   public async delete(args: {
     spaceId: number;
@@ -218,6 +266,20 @@ export class SafePolicyGuardConfigurationRequestsRepository
         : { safeTxHashIndex }),
       root: args.root,
     };
+  }
+
+  /** Keyed by chain and blind index (or plaintext address), as rows store it. */
+  private safesByKey(
+    safes: ReadonlyArray<SafeRef>,
+  ): Map<string, { safe: SafeRef; index: string | null }> {
+    return new Map(
+      safes.map((safe) => {
+        const index = this.spaceEncryptionService.safeAddressIndex(
+          safe.address,
+        );
+        return [`${safe.chainId}:${index ?? safe.address}`, { safe, index }];
+      }),
+    );
   }
 
   private normalizeHash(safeTxHash: Hex): Hex {

@@ -29,6 +29,7 @@ import type {
   SpendingLimitAllowance,
   SpendingLimitPolicyData,
 } from '#/modules/policies/domain/entities/active-policy.entity';
+import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
@@ -47,6 +48,7 @@ import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { guardPolicyKindsOf } from '#/modules/policies/domain/utils/policy.utils';
+import type { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import type { DelayedGuardPoliciesMapper } from '#/modules/policies/routes/mappers/delayed-guard-policies.mapper';
 import type { GuardInstallationMapper } from '#/modules/policies/routes/mappers/guard-installation.mapper';
 import { GuardPolicyMapper } from '#/modules/policies/routes/mappers/guard-policy.mapper';
@@ -79,6 +81,10 @@ const mockConfigurationRequestsRepository: MockedObject<
 > = {
   findBySafes: vi.fn(),
 };
+
+const mockConfigurationRequestsReader = {
+  read: vi.fn(),
+} as MockedObject<Pick<ConfigurationRequestsReader, 'read'>>;
 
 const mockGuardInstallationMapper = {
   map: vi.fn(),
@@ -229,6 +235,7 @@ describe('PoliciesService', () => {
       mockGuardInstallationMapper,
       mockImmediateGuardPoliciesMapper,
       mockDelayedGuardPoliciesMapper,
+      mockConfigurationRequestsReader as MockedObject<ConfigurationRequestsReader>,
     );
   }
 
@@ -1824,6 +1831,83 @@ describe('PoliciesService', () => {
       expect(
         mockConfigurationRequestsRepository.findBySafes,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('configuration requests', () => {
+    const configurationRequestsRequest = { spaceId, authPayload };
+
+    it('should read the requests of every Safe of the space at the current time', async () => {
+      const items = [
+        { safeTxHash: faker.string.hexadecimal({ length: 64 }) },
+      ] as unknown as Array<ConfigurationRequest>;
+      mockConfigurationRequestsReader.read.mockResolvedValue(items);
+      const before = Math.floor(Date.now() / 1_000);
+
+      const actual = await target.getSpaceConfigurationRequests(
+        configurationRequestsRequest,
+      );
+
+      expect(actual).toBe(items);
+      expect(mockConfigurationRequestsReader.read).toHaveBeenCalledWith({
+        spaceId,
+        safes: [{ chainId: SEPOLIA, address: safeAddress }],
+        now: expect.any(Number),
+      });
+      const [{ now }] = mockConfigurationRequestsReader.read.mock.calls[0];
+      expect(now).toBeGreaterThanOrEqual(before);
+      expect(now).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000));
+    });
+
+    it('should narrow the read to the requested Safes', async () => {
+      const other = getAddress(faker.finance.ethereumAddress());
+      mockSpaceSafesRepository.findBySpaceId.mockResolvedValue([
+        { chainId: SEPOLIA, address: safeAddress },
+        { chainId: SEPOLIA, address: other },
+      ]);
+      mockConfigurationRequestsReader.read.mockResolvedValue([]);
+
+      await target.getSpaceConfigurationRequests({
+        ...configurationRequestsRequest,
+        safes: [{ chainId: SEPOLIA, address: other }],
+      });
+
+      expect(mockConfigurationRequestsReader.read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          safes: [{ chainId: SEPOLIA, address: other }],
+        }),
+      );
+    });
+
+    it('should reject a Safe outside the space', async () => {
+      const outsider = getAddress(faker.finance.ethereumAddress());
+
+      await expect(
+        target.getSpaceConfigurationRequests({
+          ...configurationRequestsRequest,
+          safes: [{ chainId: SEPOLIA, address: outsider }],
+        }),
+      ).rejects.toThrow(`Safe ${SEPOLIA}:${outsider} is not in this space`);
+      expect(mockConfigurationRequestsReader.read).not.toHaveBeenCalled();
+    });
+
+    it('should reject a caller who is not a member of the space', async () => {
+      mockMembersRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        target.getSpaceConfigurationRequests(configurationRequestsRequest),
+      ).rejects.toThrow('User is not a member of this workspace');
+      expect(mockConfigurationRequestsReader.read).not.toHaveBeenCalled();
+    });
+
+    it('should report none, after the member check, while guard policies are off', async () => {
+      target = policiesService(batchSize, { guardPoliciesEnabled: false });
+
+      await expect(
+        target.getSpaceConfigurationRequests(configurationRequestsRequest),
+      ).resolves.toEqual([]);
+      expect(mockMembersRepository.findOne).toHaveBeenCalled();
+      expect(mockConfigurationRequestsReader.read).not.toHaveBeenCalled();
     });
   });
 });

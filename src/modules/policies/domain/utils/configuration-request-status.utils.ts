@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { type Address, type Hex, isAddressEqual } from 'viem';
+import { toSecondsTimestamp } from '#/domain/common/utils/time';
+import {
+  ACTIVE_CONFIGURATION_REQUEST_STATUSES,
+  type ConfigurationRequest,
+  ConfigurationRequestStatus,
+  type LinkedTransaction,
+} from '#/modules/policies/domain/entities/configuration-request.entity';
+import type {
+  PolicyIndexerRootConfigured,
+  PolicyIndexerRootEvent,
+  PolicyIndexerRootEvents,
+} from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
+
+/** A queued `applyConfiguration` or `invalidateRoot` of a root. */
+export type QueuedRootCall = {
+  kind: 'apply' | 'cancel';
+  guard: Address;
+  root: Hex;
+  transaction: MultisigTransaction;
+};
+
+type Position = Pick<PolicyIndexerRootEvent, 'blockNumber' | 'logIndex'>;
+
+type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
+
+/**
+ * The status and linked transactions of each stored request of one Safe.
+ *
+ * A request is identified by its own Safe transaction. On-chain events are tied
+ * to it by that transaction's hash, then ordered by block and log index: a
+ * request owns the guard state of its root from its `RootConfigured` until the
+ * root's next `RootConfigured`, and the first apply or invalidation in between
+ * closes it. A request whose transaction neither service holds is left out.
+ *
+ * @param args.transactions The Safe transaction of each request, by safeTxHash.
+ * @param args.rejectedNonces The nonces at which a rejection was executed.
+ * @param args.events The Safe's root events, scoped to its chain.
+ * @param args.queuedCalls The applies and cancels in the Safe's queue.
+ * @param args.now Unix seconds.
+ */
+export function resolveConfigurationRequests(args: {
+  safe: SafeRef;
+  safeNonce: number;
+  requests: ReadonlyArray<StoredConfigurationRequest>;
+  transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  rejectedNonces: ReadonlySet<number>;
+  events: PolicyIndexerRootEvents;
+  queuedCalls: ReadonlyArray<QueuedRootCall>;
+  now: number;
+}): Array<ConfigurationRequest> {
+  const configured = [...args.events.configured].sort(byPosition);
+  const closing: Array<ClosingEvent> = [
+    ...args.events.applied.map((event) => ({
+      ...event,
+      kind: 'apply' as const,
+    })),
+    ...args.events.invalidated.map((event) => ({
+      ...event,
+      kind: 'cancel' as const,
+    })),
+  ].sort(byPosition);
+  const indexedBlock =
+    args.events.meta.find((meta) => meta.chainId === args.safe.chainId)
+      ?.progressBlock ?? null;
+  // EXPIRY is a constant of each guard.
+  const expiryOf = (guard: Address): number | null => {
+    const root = args.events.roots.find((root) =>
+      isAddressEqual(root.guard, guard),
+    );
+    return root ? root.expiresAt - root.readyAt : null;
+  };
+
+  const resolved = args.requests.flatMap((request) => {
+    const transaction = args.transactions.get(request.safeTxHash);
+    if (!transaction) {
+      return [];
+    }
+    const item: ConfigurationRequest = {
+      safe: args.safe,
+      safeTxHash: request.safeTxHash,
+      guard: null,
+      root: request.root,
+      configurations: request.configurations,
+      status: ConfigurationRequestStatus.Queued,
+      requestedAt: null,
+      readyAt: null,
+      expiresAt: null,
+      createdAt: toSecondsTimestamp(request.createdAt),
+      transactions: {
+        request: linkedOf(transaction, args.safeNonce),
+        apply: [],
+        cancel: [],
+      },
+    };
+
+    if (!transaction.isExecuted) {
+      item.status = unexecutedStatus(transaction, args);
+      return [item];
+    }
+    if (transaction.isSuccessful === false) {
+      item.status = ConfigurationRequestStatus.Failed;
+      return [item];
+    }
+
+    const requested = requestEventOf(configured, transaction, request.root);
+    if (!requested) {
+      const isIndexed =
+        indexedBlock !== null &&
+        transaction.blockNumber !== null &&
+        indexedBlock >= transaction.blockNumber;
+      // Indexed past its block without requesting the root: nothing to wait for.
+      item.status = isIndexed
+        ? ConfigurationRequestStatus.Failed
+        : ConfigurationRequestStatus.Processing;
+      return [item];
+    }
+
+    const expiry = expiryOf(requested.guard);
+    item.guard = requested.guard;
+    item.requestedAt = requested.executedAt;
+    item.readyAt = requested.readyAt;
+    item.expiresAt = expiry === null ? null : requested.readyAt + expiry;
+
+    const next = configured.find(
+      (event) => sameRoot(event, requested) && isAfter(event, requested),
+    );
+    const owned = closing.filter(
+      (event) =>
+        sameRoot(event, requested) &&
+        isAfter(event, requested) &&
+        (!next || isAfter(next, event)),
+    );
+    for (const event of owned) {
+      item.transactions[event.kind].push(executedLinkOf(event));
+    }
+    item.status = windowStatus({
+      expiresAt: item.expiresAt,
+      readyAt: requested.readyAt,
+      closedBy: owned[0] ?? null,
+      supersededBy: next ?? null,
+      now: args.now,
+    });
+    return [item];
+  });
+
+  for (const call of args.queuedCalls) {
+    const owner = ownerOf(resolved, call);
+    owner?.transactions[call.kind].push(
+      linkedOf(call.transaction, args.safeNonce),
+    );
+  }
+
+  return resolved;
+}
+
+function unexecutedStatus(
+  transaction: MultisigTransaction,
+  args: { safeNonce: number; rejectedNonces: ReadonlySet<number> },
+): ConfigurationRequestStatus {
+  if (transaction.nonce >= args.safeNonce) {
+    return ConfigurationRequestStatus.Queued;
+  }
+  return args.rejectedNonces.has(transaction.nonce)
+    ? ConfigurationRequestStatus.Rejected
+    : ConfigurationRequestStatus.Replaced;
+}
+
+/** The `RootConfigured` of {@link root} that {@link transaction} emitted. */
+function requestEventOf(
+  configured: ReadonlyArray<PolicyIndexerRootConfigured>,
+  transaction: MultisigTransaction,
+  root: Hex,
+): PolicyIndexerRootConfigured | null {
+  const hash = transaction.transactionHash?.toLowerCase();
+  return (
+    configured.findLast(
+      (event) => event.transactionHash === hash && event.root === root,
+    ) ?? null
+  );
+}
+
+/**
+ * The first of apply, cancel and expiry wins. An invalidation of an expired
+ * root, or a new request of it, leaves it expired.
+ */
+function windowStatus(args: {
+  readyAt: number;
+  expiresAt: number | null;
+  closedBy: ClosingEvent | null;
+  supersededBy: PolicyIndexerRootConfigured | null;
+  now: number;
+}): ConfigurationRequestStatus {
+  const hasExpiredBy = (time: number): boolean =>
+    args.expiresAt !== null && time >= args.expiresAt;
+
+  if (args.closedBy?.kind === 'apply') {
+    return ConfigurationRequestStatus.Applied;
+  }
+  const closedAt =
+    args.closedBy?.executedAt ?? args.supersededBy?.executedAt ?? null;
+  if (closedAt !== null) {
+    return hasExpiredBy(closedAt)
+      ? ConfigurationRequestStatus.Expired
+      : ConfigurationRequestStatus.Cancelled;
+  }
+  if (hasExpiredBy(args.now)) {
+    return ConfigurationRequestStatus.Expired;
+  }
+  return args.now < args.readyAt
+    ? ConfigurationRequestStatus.Delay
+    : ConfigurationRequestStatus.Ready;
+}
+
+/**
+ * The active request a queued apply or cancel of a root belongs to: the one
+ * holding the root on the guard, else the latest still waiting to. Never the
+ * request the call is part of, as when a request again first invalidates the
+ * root.
+ */
+function ownerOf(
+  requests: ReadonlyArray<ConfigurationRequest>,
+  call: QueuedRootCall,
+): ConfigurationRequest | null {
+  const candidates = requests.filter(
+    (request) =>
+      request.root === call.root &&
+      request.safeTxHash !== call.transaction.safeTxHash &&
+      ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status) &&
+      (request.guard === null || isAddressEqual(request.guard, call.guard)),
+  );
+  return (
+    candidates.find((request) => request.guard !== null) ??
+    candidates.at(-1) ??
+    null
+  );
+}
+
+function linkedOf(
+  transaction: MultisigTransaction,
+  safeNonce: number,
+): LinkedTransaction {
+  return {
+    safeTxHash: transaction.safeTxHash,
+    transactionHash: transaction.transactionHash,
+    nonce: transaction.nonce,
+    confirmations: transaction.confirmations?.length ?? 0,
+    confirmationsRequired: transaction.confirmationsRequired,
+    isExecuted: transaction.isExecuted,
+    canRunNow: !transaction.isExecuted && transaction.nonce === safeNonce,
+    executedAt: transaction.executionDate
+      ? toSecondsTimestamp(transaction.executionDate)
+      : null,
+  };
+}
+
+function executedLinkOf(event: PolicyIndexerRootEvent): LinkedTransaction {
+  return {
+    safeTxHash: null,
+    transactionHash: event.transactionHash,
+    nonce: null,
+    confirmations: null,
+    confirmationsRequired: null,
+    isExecuted: true,
+    canRunNow: false,
+    executedAt: event.executedAt,
+  };
+}
+
+function sameRoot(
+  a: { guard: Address; root: Hex },
+  b: { guard: Address; root: Hex },
+): boolean {
+  return a.root === b.root && isAddressEqual(a.guard, b.guard);
+}
+
+function isAfter(a: Position, b: Position): boolean {
+  return byPosition(a, b) > 0;
+}
+
+function byPosition(a: Position, b: Position): number {
+  return a.blockNumber - b.blockNumber || a.logIndex - b.logIndex;
+}

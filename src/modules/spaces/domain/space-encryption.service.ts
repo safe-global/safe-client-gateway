@@ -195,6 +195,13 @@ export class SpaceEncryptionService {
     return this.kmsEncryption.blindIndex(safeTxHash);
   }
 
+  async decryptPolicyRequestSafeTxHash(
+    spaceId: number,
+    value: string,
+  ): Promise<string> {
+    return await this.kmsEncryption.decrypt(value, this.context(spaceId));
+  }
+
   /**
    * Encrypts a Workspace transaction note's Safe address, safeTxHash and
    * text under the space scope, with a blind index for the hash. The caller

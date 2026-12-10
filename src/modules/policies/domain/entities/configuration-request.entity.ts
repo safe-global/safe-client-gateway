@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import type { Address, Hex } from 'viem';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
+import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+
+/**
+ * Where one stored configuration request stands, worked out from its own Safe
+ * transaction and the guard events that transaction and its successors emitted.
+ */
+export const ConfigurationRequestStatus = {
+  /** Not executed, and its nonce is not used yet. */
+  Queued: 'queued',
+  /** Executed, and the indexer has not reached its block yet. */
+  Processing: 'processing',
+  /** Requested on-chain, before `readyAt`. */
+  Delay: 'delay',
+  /** Requested on-chain, from `readyAt` until `expiresAt`, neither applied nor cancelled. */
+  Ready: 'ready',
+  /** The root was applied in this request's window. */
+  Applied: 'applied',
+  /** The root was invalidated in this request's window, before it expired. */
+  Cancelled: 'cancelled',
+  /** The window closed with neither an apply nor a cancel before it. */
+  Expired: 'expired',
+  /** Executed without success, or without requesting the root. */
+  Failed: 'failed',
+  /** Not executed, and another transaction executed at its nonce. */
+  Replaced: 'replaced',
+  /** Not executed, and a rejection executed at its nonce. */
+  Rejected: 'rejected',
+} as const;
+
+export type ConfigurationRequestStatus =
+  (typeof ConfigurationRequestStatus)[keyof typeof ConfigurationRequestStatus];
+
+/** The statuses that still wait for a user action. */
+export const ACTIVE_CONFIGURATION_REQUEST_STATUSES: ReadonlySet<ConfigurationRequestStatus> =
+  new Set([
+    ConfigurationRequestStatus.Queued,
+    ConfigurationRequestStatus.Processing,
+    ConfigurationRequestStatus.Delay,
+    ConfigurationRequestStatus.Ready,
+  ]);
+
+/**
+ * A Safe transaction linked to a request: its own, or an apply or cancel of its
+ * root.
+ */
+export type LinkedTransaction = {
+  /** `null` for an apply or cancel known only from its on-chain event. */
+  safeTxHash: Hex | null;
+  /** The Ethereum transaction; `null` until executed. */
+  transactionHash: Hex | null;
+  nonce: number | null;
+  confirmations: number | null;
+  confirmationsRequired: number | null;
+  isExecuted: boolean;
+  /** Not executed, and its nonce is the Safe's next one. */
+  canRunNow: boolean;
+  /** Unix seconds; `null` until executed. */
+  executedAt: number | null;
+};
+
+/** One stored configuration request, with its status and linked transactions. */
+export type ConfigurationRequest = {
+  safe: SafeRef;
+  /** The Safe transaction the request was stored for: its id. */
+  safeTxHash: Hex;
+  /** `null` until the request is executed on a guard. */
+  guard: Address | null;
+  root: Hex;
+  configurations: Array<PolicyConfiguration>;
+  status: ConfigurationRequestStatus;
+  /** Unix seconds of the block the root was requested in. */
+  requestedAt: number | null;
+  readyAt: number | null;
+  expiresAt: number | null;
+  /** Unix seconds the request was stored. */
+  createdAt: number;
+  transactions: {
+    request: LinkedTransaction;
+    apply: Array<LinkedTransaction>;
+    cancel: Array<LinkedTransaction>;
+  };
+};

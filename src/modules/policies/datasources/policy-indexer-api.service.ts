@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
+import type { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import {
   CacheService,
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
+import { type CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { CircuitBreakerKeys } from '#/datasources/circuit-breaker/circuit-breaker.keys';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import {
@@ -18,21 +20,36 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import {
+  POLICY_INDEXER_ROOT_EVENTS_QUERY,
   POLICY_INDEXER_STATE_QUERY,
+  toPolicyIndexerRootEventsVariables,
   toPolicyIndexerVariables,
 } from '#/modules/policies/datasources/policy-indexer.query';
 import {
-  PolicyIndexerResponseSchema,
+  policyIndexerResponseSchema,
+  ROOT_EVENT_ROW_FIELDS,
   ROW_FIELDS,
   RowLocationSchema,
 } from '#/modules/policies/datasources/policy-indexer-response.schema';
-import type { PolicyIndexerGuardPolicyKind } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import {
-  type PolicyIndexerRows,
+  type PolicyIndexerGuardPolicyKind,
+  PolicyIndexerRootEventRowsSchema,
   PolicyIndexerRowsSchema,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { type Raw, rawify } from '#/validation/entities/raw.entity';
+
+type IndexerRows = { _meta: Array<unknown> } & Record<string, Array<unknown>>;
+
+/** One cached read: its query, its rows and where each Safe's slice is cached. */
+type IndexerRead<T extends IndexerRows> = {
+  safes: ReadonlyArray<SafeRef>;
+  query: string;
+  variables: (safes: ReadonlyArray<SafeRef>) => unknown;
+  schema: z.ZodType<T>;
+  fields: ReadonlyArray<Exclude<keyof T, '_meta'> & string>;
+  cacheDir: (safe: SafeRef) => CacheDir;
+};
 
 /**
  * Reads current policy state from the Policy Indexer.
@@ -83,43 +100,45 @@ export class PolicyIndexerApi {
     safes: ReadonlyArray<SafeRef>;
     guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
   }): Promise<Raw<unknown>> {
-    const cacheHits = await Promise.all(
-      args.safes.map((safe) => this.cachedSlice(safe, args.guardPolicyKinds)),
-    );
-    const misses = args.safes.filter((_, index) => cacheHits[index] === null);
-
-    if (misses.length === 0) {
-      return rawify(
-        this.mergePolicyIndexerRows(
-          cacheHits.filter((hit): hit is PolicyIndexerRows => hit !== null),
-        ),
-      );
-    }
-
-    const fetchStartTimeMs = Date.now();
-    const { rows, requestStartedAtMs } = await this.fetch(
-      misses,
-      args.guardPolicyKinds,
-    );
-    const policiesStates = await Promise.all(
-      args.safes.map(async (safe, index) => {
-        const hit = cacheHits[index];
-        if (hit) {
-          return hit;
-        }
-
-        const policiesState = this.filterPolicyIndexerRowsBySafe(rows, safe);
-        await this.cache(
-          safe,
-          args.guardPolicyKinds,
-          policiesState,
-          requestStartedAtMs ?? fetchStartTimeMs,
-        );
-        return policiesState;
+    return rawify(
+      await this.read({
+        safes: args.safes,
+        query: POLICY_INDEXER_STATE_QUERY,
+        variables: (misses) =>
+          toPolicyIndexerVariables(misses, args.guardPolicyKinds),
+        schema: PolicyIndexerRowsSchema,
+        fields: ROW_FIELDS,
+        cacheDir: (safe) =>
+          CacheRouter.getPolicyIndexerStateCacheDir({
+            chainId: safe.chainId,
+            safeAddress: safe.address,
+            guardPolicyKinds: args.guardPolicyKinds,
+          }),
       }),
     );
+  }
 
-    return rawify(this.mergePolicyIndexerRows(policiesStates));
+  /**
+   * Every request, apply and invalidation of a root on {@link args.safes},
+   * cached and fetched like {@link getState}, under the same per-Safe key.
+   */
+  public async getRootEvents(args: {
+    safes: ReadonlyArray<SafeRef>;
+  }): Promise<Raw<unknown>> {
+    return rawify(
+      await this.read({
+        safes: args.safes,
+        query: POLICY_INDEXER_ROOT_EVENTS_QUERY,
+        variables: toPolicyIndexerRootEventsVariables,
+        schema: PolicyIndexerRootEventRowsSchema,
+        fields: ROOT_EVENT_ROW_FIELDS,
+        cacheDir: (safe) =>
+          CacheRouter.getPolicyIndexerRootEventsCacheDir({
+            chainId: safe.chainId,
+            safeAddress: safe.address,
+          }),
+      }),
+    );
   }
 
   /**
@@ -138,20 +157,56 @@ export class PolicyIndexerApi {
     );
   }
 
+  private async read<T extends IndexerRows>(spec: IndexerRead<T>): Promise<T> {
+    const cacheHits: Array<T | null> = await Promise.all(
+      spec.safes.map((safe) => this.cachedSlice<T>(spec, safe)),
+    );
+    const misses = spec.safes.filter((_, index) => cacheHits[index] === null);
+
+    if (misses.length === 0) {
+      return this.merge<T>(
+        spec,
+        cacheHits.filter((hit): hit is T => hit !== null),
+      );
+    }
+
+    const fetchStartTimeMs = Date.now();
+    const { rows, requestStartedAtMs } = await this.fetch<T>(spec, misses);
+    const slices = await Promise.all(
+      spec.safes.map(async (safe, index) => {
+        const hit = cacheHits[index];
+        if (hit) {
+          return hit;
+        }
+
+        const slice = this.sliceOf<T>(spec, rows, safe);
+        await this.cache(
+          spec,
+          safe,
+          slice,
+          requestStartedAtMs ?? fetchStartTimeMs,
+        );
+        return slice;
+      }),
+    );
+
+    return this.merge<T>(spec, slices);
+  }
+
   /**
    * One request for every Safe that missed the cache.
    */
-  private async fetch(
+  private async fetch<T extends IndexerRows>(
+    spec: IndexerRead<T>,
     safes: ReadonlyArray<SafeRef>,
-    guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
-  ): Promise<{ rows: PolicyIndexerRows; requestStartedAtMs?: number }> {
+  ): Promise<{ rows: T; requestStartedAtMs?: number }> {
     try {
       const { data, requestStartedAtMs } =
         await this.networkService.post<unknown>({
           url: `${this.baseUri}/v1/graphql`,
           data: {
-            query: POLICY_INDEXER_STATE_QUERY,
-            variables: toPolicyIndexerVariables(safes, guardPolicyKinds),
+            query: spec.query,
+            variables: spec.variables(safes),
           },
           networkRequest: {
             // Envio Cloud ignores the header until API key auth is enabled.
@@ -162,7 +217,7 @@ export class PolicyIndexerApi {
           },
         });
 
-      return { rows: this.queried(data), requestStartedAtMs };
+      return { rows: this.queried(spec, data), requestStartedAtMs };
     } catch (error) {
       throw this.httpErrorFactory.from(error);
     }
@@ -176,8 +231,11 @@ export class PolicyIndexerApi {
    * upstream fault, so the caller gets the funnel's generic error while the
    * detail that identifies the fault stays in the logs.
    */
-  private queried(body: unknown): PolicyIndexerRows {
-    const response = PolicyIndexerResponseSchema.parse(body);
+  private queried<T extends IndexerRows>(
+    spec: IndexerRead<T>,
+    body: unknown,
+  ): T {
+    const response = policyIndexerResponseSchema(spec.schema).parse(body);
 
     if (response.errors) {
       this.loggingService.error({
@@ -193,22 +251,20 @@ export class PolicyIndexerApi {
       throw new Error('Policy indexer answered without data');
     }
 
-    return response.data;
+    return response.data as T;
   }
 
-  private async cachedSlice(
+  private async cachedSlice<T extends IndexerRows>(
+    spec: IndexerRead<T>,
     safe: SafeRef,
-    guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
-  ): Promise<PolicyIndexerRows | null> {
-    const cached = await this.cacheService.hGet(
-      this.cacheDir(safe, guardPolicyKinds),
-    );
+  ): Promise<T | null> {
+    const cached = await this.cacheService.hGet(spec.cacheDir(safe));
 
     if (!cached) {
       return null;
     }
 
-    const parsed = PolicyIndexerRowsSchema.safeParse(this.parseJson(cached));
+    const parsed = spec.schema.safeParse(this.parseJson(cached));
 
     if (!parsed.success) {
       // A shape written by an older release. Treat it as a miss rather than
@@ -233,10 +289,10 @@ export class PolicyIndexerApi {
    * transaction, so writing it would undo the invalidation and serve the
    * pre-transaction state.
    */
-  private async cache(
+  private async cache<T extends IndexerRows>(
+    spec: IndexerRead<T>,
     safe: SafeRef,
-    guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
-    slice: PolicyIndexerRows,
+    slice: T,
     fetchStartTimeMs: number,
   ): Promise<void> {
     const invalidationTimeMs = await this.cacheService.getInvalidationTimeMs(
@@ -253,21 +309,10 @@ export class PolicyIndexerApi {
     }
 
     await this.cacheService.hSet(
-      this.cacheDir(safe, guardPolicyKinds),
+      spec.cacheDir(safe),
       JSON.stringify(slice),
       this.expirationTimeSeconds,
     );
-  }
-
-  private cacheDir(
-    safe: SafeRef,
-    guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
-  ): ReturnType<typeof CacheRouter.getPolicyIndexerStateCacheDir> {
-    return CacheRouter.getPolicyIndexerStateCacheDir({
-      chainId: safe.chainId,
-      safeAddress: safe.address,
-      guardPolicyKinds,
-    });
   }
 
   private cacheKey(safe: SafeRef): string {
@@ -290,17 +335,11 @@ export class PolicyIndexerApi {
    *
    * `_meta` is deduplicated by chain, since every slice of a chain carries it.
    */
-  private mergePolicyIndexerRows(
-    slices: ReadonlyArray<PolicyIndexerRows>,
-  ): PolicyIndexerRows {
-    const merged: PolicyIndexerRows = {
-      _meta: [],
-      SafeAllowance: [],
-      SafeDelegate: [],
-      GuardPolicyBinding: [],
-      ConfigurationRoot: [],
-      RootRequest: [],
-    };
+  private merge<T extends IndexerRows>(
+    spec: IndexerRead<T>,
+    slices: ReadonlyArray<T>,
+  ): T {
+    const merged = this.emptyRows(spec);
     const chains = new Set<number>();
 
     for (const slice of slices) {
@@ -311,7 +350,7 @@ export class PolicyIndexerApi {
           merged._meta.push(meta);
         }
       }
-      for (const field of ROW_FIELDS) {
+      for (const field of spec.fields) {
         merged[field].push(...slice[field]);
       }
     }
@@ -322,10 +361,11 @@ export class PolicyIndexerApi {
   /**
    * The row(s) of {@link response} belonging to {@link safe}.
    */
-  private filterPolicyIndexerRowsBySafe(
-    response: PolicyIndexerRows,
+  private sliceOf<T extends IndexerRows>(
+    spec: IndexerRead<T>,
+    response: T,
     safe: SafeRef,
-  ): PolicyIndexerRows {
+  ): T {
     const belongsToChain = (row: unknown): boolean => {
       const location = RowLocationSchema.safeParse(row);
       return location.success && String(location.data.chainId) === safe.chainId;
@@ -339,19 +379,18 @@ export class PolicyIndexerApi {
       );
     };
 
-    const slice: PolicyIndexerRows = {
-      _meta: response._meta.filter(belongsToChain),
-      SafeAllowance: [],
-      SafeDelegate: [],
-      GuardPolicyBinding: [],
-      ConfigurationRoot: [],
-      RootRequest: [],
-    };
-
-    for (const field of ROW_FIELDS) {
-      slice[field] = response[field].filter(belongsToSafe);
+    const slice = this.emptyRows(spec);
+    slice._meta.push(...response._meta.filter(belongsToChain));
+    for (const field of spec.fields) {
+      slice[field].push(...response[field].filter(belongsToSafe));
     }
 
     return slice;
+  }
+
+  private emptyRows<T extends IndexerRows>(spec: IndexerRead<T>): T {
+    return Object.fromEntries(
+      ['_meta', ...spec.fields].map((field) => [field, []]),
+    ) as unknown as T;
   }
 }

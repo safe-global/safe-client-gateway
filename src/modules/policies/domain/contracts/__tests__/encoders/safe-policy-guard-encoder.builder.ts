@@ -91,6 +91,30 @@ export function requestConfigurationEncoder(): RequestConfigurationEncoder<Reque
   );
 }
 
+// invalidateRoot
+
+class InvalidateRootEncoder<T extends RequestConfigurationArgs>
+  extends Builder<T>
+  implements IEncoder
+{
+  encode(): Hex {
+    const args = this.build();
+
+    return encodeFunctionData({
+      abi: SafePolicyGuardAbi,
+      functionName: 'invalidateRoot',
+      args: [args.configureRoot],
+    });
+  }
+}
+
+export function invalidateRootEncoder(): InvalidateRootEncoder<RequestConfigurationArgs> {
+  return new InvalidateRootEncoder().with(
+    'configureRoot',
+    keccak256(toHex(faker.string.alphanumeric(32))),
+  );
+}
+
 // setModuleGuard
 
 type SetModuleGuardArgs = {

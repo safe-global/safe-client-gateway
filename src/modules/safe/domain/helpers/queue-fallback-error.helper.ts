@@ -11,7 +11,7 @@ function isQueueUnavailable(error: unknown): error is DataSourceError {
   );
 }
 
-function isNotFound(error: unknown): boolean {
+export function isNotFound(error: unknown): boolean {
   return (
     error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
   );
