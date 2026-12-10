@@ -11,12 +11,16 @@ import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send
 import {
   applyConfigurationEncoder,
   invalidateRootEncoder,
+  requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { ConfigurationRequestStatus } from '#/modules/policies/domain/entities/configuration-request.entity';
 import { policyIndexerRootConfiguredBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
-import type { PolicyIndexerRootEvents } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type {
+  PolicyIndexerRootConfigured,
+  PolicyIndexerRootEvents,
+} from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import {
@@ -24,6 +28,7 @@ import {
   POLICY_ENGINE_CHAIN_IDS,
 } from '#/modules/policies/domain/policy-deployments.constants';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import type { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
@@ -63,6 +68,9 @@ const safeRepository = {
     | 'getMultisigTransactions'
   >
 >;
+const safePolicyGuardRepository = {
+  getWindow: vi.fn(),
+} as MockedObject<ISafePolicyGuardRepository>;
 const loggingService = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -93,6 +101,7 @@ describe('ConfigurationRequestsReader', () => {
       safeRepository as MockedObject<ISafeRepository>,
       new MultiSendDecoder(loggingService),
       new SafePolicyGuardDecoder(),
+      safePolicyGuardRepository,
       configurationService,
       loggingService,
     );
@@ -482,6 +491,228 @@ describe('ConfigurationRequestsReader', () => {
 
       expect(item.transactions).toMatchObject({ apply: [], cancel: [] });
       expect(item.status).toBe(ConfigurationRequestStatus.Ready);
+    });
+  });
+
+  describe('countActive', () => {
+    function executedRequest(
+      safe: SafeRef,
+      request: StoredConfigurationRequest,
+      executedAt: number,
+      overrides: Partial<MultisigTransaction> = {},
+    ): MultisigTransaction {
+      return transactionOf(safe, request.safeTxHash, {
+        to: GUARD,
+        data: requestConfigurationEncoder()
+          .with('configureRoot', request.root)
+          .encode(),
+        operation: Operation.CALL,
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+        transactionHash: hash(),
+        executionDate: new Date(executedAt * 1_000),
+        ...overrides,
+      });
+    }
+
+    function configuredBy(
+      safe: SafeRef,
+      request: StoredConfigurationRequest,
+      transaction: MultisigTransaction,
+      readyAt: number,
+    ): PolicyIndexerRootConfigured {
+      return policyIndexerRootConfiguredBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', GUARD)
+        .with('root', request.root)
+        .with('blockNumber', transaction.blockNumber as number)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', readyAt)
+        .build();
+    }
+
+    it('should count nothing, reading nothing upstream, when no request is stored', async () => {
+      configurationRequestsRepository.findTransactionsBySafes.mockResolvedValue(
+        [],
+      );
+
+      await expect(
+        reader.countActive({ spaceId, safe: safeRef(), now }),
+      ).resolves.toBe(0);
+      expect(policyIndexerRepository.getRootEvents).not.toHaveBeenCalled();
+    });
+
+    it('should count the queued, processing, delayed and ready requests', async () => {
+      const safe = safeRef();
+      const [queued, replaced, processing, delayed, ready, applied] =
+        Array.from({ length: 6 }, () => storedRequest(safe));
+      const processingTx = executedRequest(safe, processing, now);
+      const delayedTx = executedRequest(safe, delayed, now);
+      const readyTx = executedRequest(safe, ready, now);
+      const appliedTx = executedRequest(safe, applied, now);
+      arrange({
+        requests: [queued, replaced, processing, delayed, ready, applied],
+        transactions: [
+          transactionOf(safe, queued.safeTxHash),
+          transactionOf(safe, replaced.safeTxHash, { nonce: safeNonce - 1 }),
+          processingTx,
+          delayedTx,
+          readyTx,
+          appliedTx,
+        ],
+        events: {
+          ...noEvents(),
+          meta: [
+            {
+              chainId: safe.chainId,
+              progressBlock: 1_000_001,
+              sourceBlock: 1_000_001,
+              isReady: true,
+            },
+          ],
+          configured: [
+            configuredBy(safe, delayed, delayedTx, now + 60),
+            configuredBy(safe, ready, readyTx, now - 1),
+            configuredBy(safe, applied, appliedTx, now - 1),
+          ],
+          applied: [
+            {
+              ...configuredBy(safe, applied, appliedTx, now - 1),
+              blockNumber: (appliedTx.blockNumber as number) + 1,
+            },
+          ],
+        },
+      });
+      // Not indexed yet: its block is past the indexer's progress.
+      processingTx.blockNumber = 1_000_002;
+      safeRepository.getMultisigTransactions.mockResolvedValue(
+        pageBuilder<MultisigTransaction>()
+          .with('results', [])
+          .with('next', null)
+          .build(),
+      );
+
+      await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(4);
+      expect(safePolicyGuardRepository.getWindow).not.toHaveBeenCalled();
+    });
+
+    describe('when the indexer cannot be read', () => {
+      let safe: SafeRef;
+      let window: { delay: number; expiry: number };
+
+      beforeEach(() => {
+        safe = safeRef();
+        window = {
+          delay: faker.number.int({ min: 60, max: 86_400 }),
+          expiry: faker.number.int({ min: 60, max: 604_800 }),
+        };
+        safePolicyGuardRepository.getWindow.mockResolvedValue(window);
+      });
+
+      function arrangeWithoutIndexer(args: {
+        requests: Array<StoredConfigurationRequest>;
+        transactions: Array<MultisigTransaction>;
+      }): void {
+        arrange(args);
+        policyIndexerRepository.getRootEvents.mockRejectedValue(
+          new DataSourceError('Unavailable', HttpStatus.SERVICE_UNAVAILABLE),
+        );
+      }
+
+      it('should count queued requests, and not replaced, reverted or gone ones', async () => {
+        const [queued, later, replaced, reverted, gone] = Array.from(
+          { length: 5 },
+          () => storedRequest(safe),
+        );
+        arrangeWithoutIndexer({
+          requests: [queued, later, replaced, reverted, gone],
+          transactions: [
+            transactionOf(safe, queued.safeTxHash),
+            transactionOf(safe, later.safeTxHash, { nonce: safeNonce + 1 }),
+            transactionOf(safe, replaced.safeTxHash, { nonce: safeNonce - 1 }),
+            executedRequest(safe, reverted, now, { isSuccessful: false }),
+          ],
+        });
+
+        await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(
+          2,
+        );
+        expect(loggingService.warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message:
+              'Could not read the root events of a Safe, counting its active configuration requests from its transactions',
+          }),
+        );
+      });
+
+      it("should count an executed request until its guard's delay and expiry have passed", async () => {
+        const [open, closed] = [storedRequest(safe), storedRequest(safe)];
+        const span = window.delay + window.expiry;
+        arrangeWithoutIndexer({
+          requests: [open, closed],
+          transactions: [
+            executedRequest(safe, open, now - span + 1),
+            executedRequest(safe, closed, now - span),
+          ],
+        });
+
+        await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(
+          1,
+        );
+        expect(safePolicyGuardRepository.getWindow).toHaveBeenCalledWith({
+          chainId: safe.chainId,
+          guard: GUARD,
+        });
+      });
+
+      it('should count an executed request whose guard window cannot be read', async () => {
+        const request = storedRequest(safe);
+        arrangeWithoutIndexer({
+          requests: [request],
+          transactions: [executedRequest(safe, request, now - 10 ** 9)],
+        });
+        safePolicyGuardRepository.getWindow.mockRejectedValue(
+          new Error('RPC unavailable'),
+        );
+
+        await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(
+          1,
+        );
+      });
+
+      it('should count an executed request that requests its root on no known guard', async () => {
+        const request = storedRequest(safe);
+        arrangeWithoutIndexer({
+          requests: [request],
+          transactions: [
+            executedRequest(safe, request, now - 10 ** 9, {
+              to: getAddress(faker.finance.ethereumAddress()),
+            }),
+          ],
+        });
+
+        await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(
+          1,
+        );
+        expect(safePolicyGuardRepository.getWindow).not.toHaveBeenCalled();
+      });
+
+      it('should fail when a Safe transaction cannot be read', async () => {
+        const request = storedRequest(safe);
+        arrangeWithoutIndexer({ requests: [request], transactions: [] });
+        const error = new DataSourceError(
+          'Unavailable',
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+        safeRepository.getMultiSigTransaction.mockRejectedValue(error);
+
+        await expect(reader.countActive({ spaceId, safe, now })).rejects.toBe(
+          error,
+        );
+      });
     });
   });
 });

@@ -4,11 +4,6 @@ import { type Hex, isAddressEqual, zeroAddress } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
-import {
-  type ILoggingService,
-  LoggingService,
-} from '#/logging/logging.interface';
-import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
@@ -17,18 +12,13 @@ import {
   getPolicyTypeOfContract,
   getSafePolicyGuardDeployments,
 } from '#/modules/policies/domain/policy-deployments.constants';
-import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
-import {
-  GUARD_POLICY_TYPES,
-  guardPolicyKindsOf,
-  isRootApplicable,
-} from '#/modules/policies/domain/utils/policy.utils';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import type {
   CreatePolicyConfigurationRequestPayload,
   CreatePolicyConfigurationRequestResponse,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -49,16 +39,14 @@ export class PolicyConfigurationRequestsService {
     private readonly membersRepository: IMembersRepository,
     @Inject(ISpaceSafesRepository)
     private readonly spaceSafesRepository: ISpaceSafesRepository,
-    @Inject(IPolicyIndexerRepository)
-    private readonly policyIndexerRepository: IPolicyIndexerRepository,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
-    @Inject(LoggingService)
-    private readonly loggingService: ILoggingService,
     @Inject(PolicyConfigurationRequestVerifier)
     private readonly verifier: PolicyConfigurationRequestVerifier,
     @Inject(IEntitlementEnforcement)
     private readonly entitlements: IEntitlementEnforcement,
+    @Inject(ConfigurationRequestsReader)
+    private readonly configurationRequestsReader: ConfigurationRequestsReader,
   ) {
     this.maxPerSpaceSafe = this.configurationService.getOrThrow<number>(
       'policies.maxConfigurationRequestsPerSpaceSafe',
@@ -113,14 +101,7 @@ export class PolicyConfigurationRequestsService {
       root,
       safeTxHash: args.payload.safeTxHash,
     });
-    const stored = await this.configurationRequestsRepository.findRootsBySafe({
-      spaceId: args.spaceId,
-      safe: args.safe,
-    });
-    // Another request of a stored root adds no root to the cap.
-    if (!stored.includes(root)) {
-      await this.assertBelowCap({ safe: args.safe, stored });
-    }
+    await this.assertBelowCap({ spaceId: args.spaceId, safe: args.safe });
 
     await this.configurationRequestsRepository.create({
       spaceId: args.spaceId,
@@ -200,52 +181,24 @@ export class PolicyConfigurationRequestsService {
   }
 
   /**
-   * Rejects a new root once the Safe holds the maximum number of active ones:
-   * stored roots that are not applied, invalidated or expired on-chain.
+   * Rejects a new request once the Safe holds the maximum number of active
+   * ones in the Space: queued, processing, in the delay or ready to apply.
+   * Closed requests stay stored but never count.
    */
   private async assertBelowCap(args: {
+    spaceId: Space['id'];
     safe: SafeRef;
-    stored: ReadonlyArray<Hex>;
   }): Promise<void> {
-    const closed = await this.closedRootsOf(args.safe);
-    const active = args.stored.filter((root) => !closed.has(root));
-    if (active.length >= this.maxPerSpaceSafe) {
+    const active = await this.configurationRequestsReader.countActive({
+      spaceId: args.spaceId,
+      safe: args.safe,
+      now: toSecondsTimestamp(new Date()),
+    });
+    if (active >= this.maxPerSpaceSafe) {
       throw new HttpExceptionNoLog(
         `This Safe only allows a maximum of ${this.maxPerSpaceSafe} active policy configuration requests in this space.`,
         HttpStatus.BAD_REQUEST,
       );
-    }
-  }
-
-  /**
-   * The Safe's roots that can no longer be applied on any guard. None when
-   * the indexer cannot be read, so every stored root counts.
-   */
-  private async closedRootsOf(safe: SafeRef): Promise<Set<Hex>> {
-    try {
-      // Roots are only read along with at least one guard kind.
-      const { roots } = await this.policyIndexerRepository.getState({
-        safes: [safe],
-        guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
-      });
-      const now = toSecondsTimestamp(new Date());
-      // One entry per guard and root: open on any guard keeps a root active.
-      const open = new Set(
-        roots
-          .filter((root) => isRootApplicable(root, now))
-          .map(({ root }) => root),
-      );
-      return new Set(
-        roots.map(({ root }) => root).filter((root) => !open.has(root)),
-      );
-    } catch (error) {
-      this.loggingService.warn({
-        message: 'Could not read the configuration roots of a Safe',
-        chainId: safe.chainId,
-        safeAddress: safe.address,
-        error: asError(error).message,
-      });
-      return new Set();
     }
   }
 }
