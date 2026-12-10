@@ -33,6 +33,18 @@ export const ConfigurationRequestStatus = {
 export type ConfigurationRequestStatus =
   (typeof ConfigurationRequestStatus)[keyof typeof ConfigurationRequestStatus];
 
+/**
+ * How a request's root reaches the guard: `requestConfiguration` then
+ * `applyConfiguration` after the delay, or `configureImmediately` at setup.
+ */
+export const ConfigurationRequestKind = {
+  Request: 'request',
+  Setup: 'setup',
+} as const;
+
+export type ConfigurationRequestKind =
+  (typeof ConfigurationRequestKind)[keyof typeof ConfigurationRequestKind];
+
 /** The statuses that still wait for a user action. */
 export const ACTIVE_CONFIGURATION_REQUEST_STATUSES: ReadonlySet<ConfigurationRequestStatus> =
   new Set([
@@ -66,6 +78,7 @@ export type ConfigurationRequest = {
   safe: SafeRef;
   /** The Safe transaction the request was stored for: its id. */
   safeTxHash: Hex;
+  kind: ConfigurationRequestKind;
   /** `null` until the request is executed on a guard. */
   guard: Address | null;
   root: Hex;
