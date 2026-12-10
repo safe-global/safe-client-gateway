@@ -699,65 +699,120 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
-  describe('delete', () => {
-    it('should delete every transaction of the given root', async () => {
+  describe('deleteByTransaction', () => {
+    /** Encryption on: ciphertext, and blind indexes derived from the value. */
+    function enableEncryption(): void {
+      const key = faker.string.alphanumeric(16);
+      encryptionService.encryptSafeAddress.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+      encryptionService.safeAddressIndex.mockImplementation(
+        (address) => `${key}:${address.toLowerCase()}`,
+      );
+      encryptionService.encryptPolicyRequestSafeTxHash.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockImplementation(
+        (safeTxHash) => `${key}:${safeTxHash.toLowerCase()}`,
+      );
+    }
+
+    function transactionOf(request: StorableRequest): {
+      chainId: string;
+      safeAddress: Address;
+      safeTxHash: Hex;
+    } {
+      return {
+        chainId: request.chainId,
+        safeAddress: request.safeAddress,
+        safeTxHash: request.safeTxHash,
+      };
+    }
+
+    it.each([
+      ['disabled', (): void => {}],
+      ['enabled', enableEncryption],
+    ])(
+      'should delete every root of the transaction, whatever the hash case, with encryption %s',
+      async (_, setUp) => {
+        setUp();
+        const request = storableRequest();
+        await repository.create(request);
+        await repository.create(
+          storableRequest({
+            safeAddress: request.safeAddress,
+            safeTxHash: request.safeTxHash,
+          }),
+        );
+
+        await repository.deleteByTransaction({
+          ...transactionOf(request),
+          safeTxHash: `0x${request.safeTxHash.slice(2).toUpperCase()}`,
+        });
+
+        await expect(dbRepository.count()).resolves.toBe(0);
+      },
+    );
+
+    it.each([
+      ['disabled', (): void => {}],
+      ['enabled', enableEncryption],
+    ])(
+      'should delete the rows of the transaction in every Space holding the Safe, with encryption %s',
+      async (_, setUp) => {
+        setUp();
+        const request = storableRequest();
+        await repository.create(request);
+        await repository.create({ ...request, spaceId: await insertSpace() });
+
+        await repository.deleteByTransaction(transactionOf(request));
+
+        await expect(dbRepository.count()).resolves.toBe(0);
+      },
+    );
+
+    it.each([
+      ['disabled', (): void => {}],
+      ['enabled', enableEncryption],
+    ])(
+      'should keep the rows of another transaction, Safe or chain, with encryption %s',
+      async (_, setUp) => {
+        setUp();
+        const deleted = storableRequest();
+        const otherTransaction = storableRequest({
+          safeAddress: deleted.safeAddress,
+        });
+        const otherSafe = storableRequest({ safeTxHash: deleted.safeTxHash });
+        const otherChain = storableRequest({
+          chainId: faker.string.numeric({ length: 6 }),
+          safeAddress: deleted.safeAddress,
+          safeTxHash: deleted.safeTxHash,
+        });
+        for (const request of [
+          deleted,
+          otherTransaction,
+          otherSafe,
+          otherChain,
+        ]) {
+          await repository.create(request);
+        }
+
+        await repository.deleteByTransaction(transactionOf(deleted));
+
+        const kept = await dbRepository.find({ select: { root: true } });
+        expect(kept.map(({ root }) => root).sort()).toStrictEqual(
+          [otherTransaction.root, otherSafe.root, otherChain.root].sort(),
+        );
+      },
+    );
+
+    it('should keep the rows stored before the transaction hash was kept', async () => {
       const request = storableRequest();
-      await repository.create(request);
-      await repository.create({ ...request, safeTxHash: randomHash() });
       await insertRowWithoutHash(request);
 
-      await repository.delete({
-        spaceId,
-        safe: { chainId: request.chainId, address: request.safeAddress },
-        root: request.root,
-      });
-
-      await expect(dbRepository.count()).resolves.toBe(0);
-    });
-
-    it('should delete only the given root of the Safe', async () => {
-      const deleted = storableRequest();
-      const kept = storableRequest({ safeAddress: deleted.safeAddress });
-      await repository.create(deleted);
-      await repository.create(kept);
-      const safe = { chainId: deleted.chainId, address: deleted.safeAddress };
-
-      await repository.delete({ spaceId, safe, root: deleted.root });
-
-      await expect(
-        repository.findBySafes({ spaceId, safes: [safe] }),
-      ).resolves.toStrictEqual([expect.objectContaining({ root: kept.root })]);
-    });
-
-    it('should not delete the root of the Safe in another Space', async () => {
-      const request = storableRequest({ spaceId: await insertSpace() });
-      await repository.create(request);
-
-      await repository.delete({
-        spaceId,
-        safe: { chainId: request.chainId, address: request.safeAddress },
-        root: request.root,
-      });
+      await repository.deleteByTransaction(transactionOf(request));
 
       await expect(dbRepository.count()).resolves.toBe(1);
-    });
-
-    it('should match the Safe by its blind index when encryption is enabled', async () => {
-      const request = storableRequest();
-      encryptionService.safeAddressIndex.mockReturnValue(
-        faker.string.hexadecimal({ length: 64 }),
-      );
-      encryptionService.encryptSafeAddress.mockResolvedValue(
-        `kms:v1:${faker.string.alphanumeric(32)}`,
-      );
-      await repository.create(request);
-      const safe = { chainId: request.chainId, address: request.safeAddress };
-
-      await repository.delete({ spaceId, safe, root: request.root });
-
-      await expect(
-        repository.findBySafes({ spaceId, safes: [safe] }),
-      ).resolves.toStrictEqual([]);
     });
   });
 });

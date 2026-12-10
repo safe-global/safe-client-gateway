@@ -14,8 +14,6 @@ const Bytes32Schema = HexBytesSchema.refine((value) => size(value) === 32, {
   error: 'Invalid 32-byte hex',
 });
 
-export const PolicyConfigurationRootSchema = Bytes32Schema;
-
 export const CreatePolicyConfigurationRequestSchema = z.object({
   configurations: PolicyConfigurationsSchema,
   safeTxHash: Bytes32Schema,
