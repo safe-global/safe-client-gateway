@@ -23,7 +23,7 @@ export class SpaceProposeTransactionDto
     nullable: true,
     maxLength: WORKSPACE_NOTE_MAX_LENGTH,
     description:
-      'A note readable by Workspace members only, saved on the transaction (on the child transaction of a nested proposal). Markup is stripped.',
+      'A note readable by Workspace members only, saved with a direct proposal. Markup is stripped.',
   })
   workspaceNote!: string | null;
 }

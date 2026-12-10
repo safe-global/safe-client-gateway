@@ -9,6 +9,7 @@ import {
   getAddress,
   type Hex,
   parseAbi,
+  zeroAddress,
 } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -403,13 +404,15 @@ describe('SpaceTransactionNotesService', () => {
       });
     });
 
-    it('saves the note on the child transaction only for a nested proposal', async () => {
+    it('accepts a nested proposal without saving a note when Safe Queue only confirms the parent', async () => {
       const { dto, childHash } = nestedProposal({ chainId });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
 
-      await target.propose({ spaceId, chainId, safeAddress, dto, authPayload });
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).resolves.toMatchObject({ workspaceNote: null });
 
       expect(safeRepository.getSafe).toHaveBeenCalledWith({
         chainId,
@@ -422,14 +425,41 @@ describe('SpaceTransactionNotesService', () => {
         withText: false,
         withSafeAddress: false,
       });
-      expect(notesRepository.create).toHaveBeenCalledWith({
-        spaceId,
-        spaceUuid,
-        createdBy: userId,
-        note: dto.workspaceNote,
-        target: { chainId, safeAddress: dto.to, safeTxHash: childHash },
-      });
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
+      expect(notesRepository.create).not.toHaveBeenCalled();
       expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves no note on an already-proposed child when its parent proposal succeeds', async () => {
+      const { dto, childSafe, childHash, nestedTransaction } = nestedProposal({
+        chainId,
+      });
+      const { notes: _, ...childFields } = nestedTransaction;
+      const childProposal = {
+        ...proposal(null),
+        ...childFields,
+        to: childFields.to ?? zeroAddress,
+        gasToken: childFields.gasToken ?? zeroAddress,
+        safeTxHash: childHash,
+      };
+      transactionsService.getProposedTransactionDetails
+        .mockResolvedValueOnce(transactionDetails(childSafe.address))
+        .mockResolvedValueOnce(transactionDetails(safeAddress));
+
+      await target.propose({
+        spaceId,
+        chainId,
+        safeAddress: childSafe.address,
+        dto: childProposal,
+        authPayload,
+      });
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).resolves.toMatchObject({ safeAddress, workspaceNote: null });
+
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(2);
+      expect(notesRepository.create).not.toHaveBeenCalled();
     });
 
     it('rejects a nested proposal whose approveHash call names a hash other than its nested transaction, before proposing', async () => {
