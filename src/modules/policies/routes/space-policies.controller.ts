@@ -228,9 +228,6 @@ export class SpacePoliciesController {
     description:
       'Access forbidden - authentication missing or invalid, or user is not a member of this space',
   })
-  @ApiServiceUnavailableResponse({
-    description: 'The policy api is unavailable',
-  })
   @Get('requests')
   public async getConfigurationRequests(
     @Param('spaceId', SpaceIdPipe) spaceId: number,

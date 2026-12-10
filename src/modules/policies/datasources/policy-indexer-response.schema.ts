@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { z } from 'zod';
-import {
-  type PolicyIndexerRootEventRows,
-  type PolicyIndexerRows,
-  PolicyIndexerRowsSchema,
+import type {
+  PolicyIndexerRootEventRows,
+  PolicyIndexerRows,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 
 /**
@@ -20,12 +19,6 @@ export function policyIndexerResponseSchema<T extends z.ZodType>(data: T) {
       .optional(),
   });
 }
-
-export const PolicyIndexerResponseSchema = policyIndexerResponseSchema(
-  PolicyIndexerRowsSchema,
-);
-
-export type PolicyIndexerResponse = z.infer<typeof PolicyIndexerResponseSchema>;
 
 /**
  * Enough of a row to place it: which chain, and which Safe.
@@ -47,6 +40,12 @@ export const RowLocationSchema = z.union([
       safe,
     })),
 ]);
+
+/** Enough of a `_meta` row to compare how far the indexer had read a chain. */
+export const MetaProgressSchema = z.object({
+  chainId: z.number().int(),
+  progressBlock: z.number().int(),
+});
 
 export const ROW_FIELDS = [
   'SafeAllowance',

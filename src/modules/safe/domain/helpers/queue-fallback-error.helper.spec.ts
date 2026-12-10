@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { HttpStatus } from '@nestjs/common';
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { DataSourceError } from '#/domain/errors/data-source.error';
-import { getQueueFallbackError } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
+import {
+  getQueueFallbackError,
+  isTransactionNotFound,
+} from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 
 const dataSourceError = (code?: number): DataSourceError =>
   new DataSourceError(faker.lorem.sentence(), code);
@@ -82,5 +85,32 @@ describe('getQueueFallbackError', () => {
     });
 
     expect(error).toBe(txServiceError);
+  });
+});
+
+describe('isTransactionNotFound', () => {
+  it('should be true for a 404 from a service', () => {
+    expect(isTransactionNotFound(dataSourceError(HttpStatus.NOT_FOUND))).toBe(
+      true,
+    );
+  });
+
+  it('should be true for the HTTP 404 of a transaction of another chain', () => {
+    expect(
+      isTransactionNotFound(
+        new HttpException(faker.lorem.sentence(), HttpStatus.NOT_FOUND),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['a service error', dataSourceError(HttpStatus.SERVICE_UNAVAILABLE)],
+    [
+      'an HTTP error',
+      new HttpException(faker.lorem.sentence(), HttpStatus.BAD_GATEWAY),
+    ],
+    ['any other error', new Error(faker.lorem.sentence())],
+  ])('should be false for %s', (_, error) => {
+    expect(isTransactionNotFound(error)).toBe(false);
   });
 });

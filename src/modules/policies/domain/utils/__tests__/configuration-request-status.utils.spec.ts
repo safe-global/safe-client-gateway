@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { type Address, getAddress, type Hex } from 'viem';
-import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
+import { storedConfigurationRequestBuilder } from '#/modules/policies/domain/entities/__tests__/stored-configuration-request.builder';
 import { ConfigurationRequestStatus } from '#/modules/policies/domain/entities/configuration-request.entity';
 import {
   policyIndexerConfigurationRootBuilder,
@@ -19,8 +19,8 @@ import {
   type QueuedRootCall,
   resolveConfigurationRequests,
 } from '#/modules/policies/domain/utils/configuration-request-status.utils';
-import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
+import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 
 function hash(): Hex {
@@ -29,6 +29,7 @@ function hash(): Hex {
 
 describe('resolveConfigurationRequests', () => {
   const now = Math.floor(Date.now() / 1_000);
+  const indexingGracePeriodMs = 60_000;
   let safe: SafeRef;
   let guard: Address;
   let safeNonce: number;
@@ -47,15 +48,11 @@ describe('resolveConfigurationRequests', () => {
   });
 
   function storedRequest(root?: Hex): StoredConfigurationRequest {
-    const configurations = [policyConfigurationBuilder().build()];
-    return {
-      chainId: safe.chainId,
-      safeAddress: safe.address,
-      root: root ?? configurationRoot(configurations),
-      configurations,
-      createdAt: faker.date.recent(),
-      safeTxHash: hash(),
-    };
+    const request = storedConfigurationRequestBuilder()
+      .with('chainId', safe.chainId)
+      .with('safeAddress', safe.address)
+      .build();
+    return root ? { ...request, root } : request;
   }
 
   function queuedTransaction(
@@ -173,6 +170,7 @@ describe('resolveConfigurationRequests', () => {
       rejectedNonces: new Set(args.rejectedNonces ?? []),
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
+      indexingGracePeriodMs,
       now,
     });
   }
@@ -256,6 +254,52 @@ describe('resolveConfigurationRequests', () => {
       expect(item.status).toBe(ConfigurationRequestStatus.Rejected);
     });
 
+    it('should report a confirmed transaction the Safe just moved past as processing', () => {
+      const request = storedRequest();
+      const confirmationsRequired = faker.number.int({ min: 1, max: 3 });
+      const transaction = multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('safeTxHash', request.safeTxHash)
+        .with('nonce', safeNonce - 1)
+        .with('isExecuted', false)
+        .with('confirmationsRequired', confirmationsRequired)
+        .with(
+          'confirmations',
+          Array.from({ length: confirmationsRequired }, () =>
+            confirmationBuilder().build(),
+          ),
+        )
+        .with('modified', new Date(now * 1_000 - indexingGracePeriodMs / 2))
+        .build();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+    });
+
+    it('should report a confirmed transaction the Safe moved past after the grace period as replaced', () => {
+      const request = storedRequest();
+      const transaction = multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('safeTxHash', request.safeTxHash)
+        .with('nonce', safeNonce - 1)
+        .with('isExecuted', false)
+        .with('confirmationsRequired', 1)
+        .with('confirmations', [confirmationBuilder().build()])
+        .with('modified', new Date(now * 1_000 - indexingGracePeriodMs * 2))
+        .build();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Replaced);
+    });
+
     it('should leave out a request whose transaction is gone', () => {
       const request = storedRequest();
 
@@ -301,6 +345,56 @@ describe('resolveConfigurationRequests', () => {
       });
 
       expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+    });
+
+    it('should report a transaction the indexer reached exactly as failed when it did not request the root', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [executedTransaction(request)],
+        events: events({ progressBlock: block }),
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
+    });
+
+    it('should report an executed transaction without a block number as processing', () => {
+      const request = storedRequest();
+      const transaction = {
+        ...executedTransaction(request),
+        blockNumber: null,
+      };
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+    });
+
+    it('should report no expiry when the guard has no root row', () => {
+      const request = storedRequest();
+      const transaction = executedTransaction(request);
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+        events: {
+          ...events({
+            configured: [configuredBy(transaction, request.root, now - 1)],
+          }),
+          roots: [],
+        },
+      });
+
+      expect(item).toMatchObject({
+        guard,
+        readyAt: now - 1,
+        expiresAt: null,
+        status: ConfigurationRequestStatus.Ready,
+      });
     });
 
     it('should report an indexed transaction that did not request the root as failed', () => {

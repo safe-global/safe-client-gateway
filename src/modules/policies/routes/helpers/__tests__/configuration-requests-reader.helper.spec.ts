@@ -16,8 +16,13 @@ import {
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
+import { storedConfigurationRequestBuilder } from '#/modules/policies/domain/entities/__tests__/stored-configuration-request.builder';
 import { ConfigurationRequestStatus } from '#/modules/policies/domain/entities/configuration-request.entity';
-import { policyIndexerRootConfiguredBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
+import {
+  policyIndexerConfigurationRootBuilder,
+  policyIndexerRootConfiguredBuilder,
+  policyIndexerRootEventBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import type {
   PolicyIndexerRootConfigured,
   PolicyIndexerRootEvents,
@@ -99,6 +104,10 @@ describe('ConfigurationRequestsReader', () => {
       'policies.batchSize',
       faker.number.int({ min: 1, max: 5 }),
     );
+    configurationService.set(
+      'transactions.statusIndexingGracePeriodMs',
+      faker.number.int({ min: 1_000, max: 60_000 }),
+    );
     reader = new ConfigurationRequestsReader(
       configurationRequestsRepository as MockedObject<ISafePolicyGuardConfigurationRequestsRepository>,
       policyIndexerRepository as MockedObject<IPolicyIndexerRepository>,
@@ -121,15 +130,10 @@ describe('ConfigurationRequestsReader', () => {
   }
 
   function storedRequest(safe: SafeRef): StoredConfigurationRequest {
-    const configurations = [policyConfigurationBuilder().build()];
-    return {
-      chainId: safe.chainId,
-      safeAddress: safe.address,
-      root: configurationRoot(configurations),
-      configurations,
-      createdAt: faker.date.recent(),
-      safeTxHash: hash(),
-    };
+    return storedConfigurationRequestBuilder()
+      .with('chainId', safe.chainId)
+      .with('safeAddress', safe.address)
+      .build();
   }
 
   function transactionOf(
@@ -461,6 +465,10 @@ describe('ConfigurationRequestsReader', () => {
         { value: faker.string.numeric({ length: 3, exclude: ['0'] }) },
       ],
       ['delegatecalls', { operation: Operation.DELEGATE }],
+      [
+        'calls another address',
+        { to: getAddress(faker.finance.ethereumAddress()) },
+      ],
     ])(
       'should report it as replaced when the executed transaction %s',
       async (_, overrides) => {
@@ -472,6 +480,81 @@ describe('ConfigurationRequestsReader', () => {
         expect(item.status).toBe(ConfigurationRequestStatus.Replaced);
       },
     );
+
+    it('should judge only the executed transaction at the nonce', async () => {
+      const safe = safeRef();
+      arrangePassedNonce(safe, rejectionOf(safe));
+      safeRepository.getMultisigTransactions.mockResolvedValue(
+        pageBuilder<MultisigTransaction>()
+          .with('results', [
+            rejectionOf(safe, { isExecuted: false }),
+            rejectionOf(safe, { data: hash() }),
+          ])
+          .with('next', null)
+          .build(),
+      );
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Replaced);
+    });
+  });
+
+  it('should resolve each Safe from its own events when two Safes request the same root', async () => {
+    const [applied, pending] = [safeRef(), safeRef()];
+    const configurations = [policyConfigurationBuilder().build()];
+    const requests = [applied, pending].map((safe) => ({
+      ...storedRequest(safe),
+      configurations,
+      root: configurationRoot(configurations),
+    }));
+    const transactions = requests.map((request, index) =>
+      transactionOf([applied, pending][index], request.safeTxHash, {
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+        transactionHash: hash(),
+      }),
+    );
+    const configured = transactions.map((transaction, index) =>
+      policyIndexerRootConfiguredBuilder()
+        .with('chainId', CHAIN_ID)
+        .with('safe', [applied, pending][index].address)
+        .with('guard', GUARD)
+        .with('root', requests[index].root)
+        .with('blockNumber', transaction.blockNumber as number)
+        .with('logIndex', 0)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', now - 1)
+        .build(),
+    );
+    const apply = policyIndexerRootEventBuilder()
+      .with('chainId', CHAIN_ID)
+      .with('safe', applied.address)
+      .with('guard', GUARD)
+      .with('root', requests[0].root)
+      .with('blockNumber', (transactions[0].blockNumber as number) + 1)
+      .with('executedAt', now)
+      .build();
+    arrange({
+      requests,
+      transactions,
+      events: { ...noEvents(), configured, applied: [apply] },
+    });
+
+    const items = await reader.read({
+      spaceId,
+      safes: [applied, pending],
+      now,
+    });
+
+    expect(
+      items.map(({ safe, status }) => ({ safe: safe.address, status })),
+    ).toEqual([
+      { safe: applied.address, status: ConfigurationRequestStatus.Applied },
+      { safe: pending.address, status: ConfigurationRequestStatus.Ready },
+    ]);
   });
 
   describe('queued calls of a root', () => {
@@ -573,6 +656,55 @@ describe('ConfigurationRequestsReader', () => {
 
       expect(item.transactions).toMatchObject({ apply: [], cancel: [] });
       expect(item.status).toBe(ConfigurationRequestStatus.Ready);
+      expect(loggingService.debug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Could not decode a queued call to a SafePolicyGuard',
+          chainId: safe.chainId,
+        }),
+      );
+    });
+
+    it('should link a call to a guard known only from its root events', async () => {
+      const safe = safeRef();
+      const guard = getAddress(faker.finance.ethereumAddress());
+      const request = storedRequest(safe);
+      const transaction = transactionOf(safe, request.safeTxHash, {
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+        transactionHash: hash(),
+      });
+      const configured = policyIndexerRootConfiguredBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', guard)
+        .with('root', request.root)
+        .with('blockNumber', transaction.blockNumber as number)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', now - 1)
+        .build();
+      const root = policyIndexerConfigurationRootBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', guard)
+        .build();
+      const cancel = queuedCallTo(
+        guard,
+        invalidateRootEncoder().with('configureRoot', request.root).encode(),
+      );
+      arrange({
+        requests: [request],
+        transactions: [transaction],
+        queue: [cancel],
+        events: { ...noEvents(), roots: [root], configured: [configured] },
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.transactions.cancel).toEqual([
+        expect.objectContaining({ safeTxHash: cancel.safeTxHash }),
+      ]);
     });
   });
 
