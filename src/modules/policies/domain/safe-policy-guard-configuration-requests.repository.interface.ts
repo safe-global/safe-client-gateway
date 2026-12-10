@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import type { Hex } from 'viem';
+import type { Address, Hex } from 'viem';
 import type {
   NewPolicyConfigurationRequest,
   StoredConfigurationRequest,
@@ -28,12 +28,6 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     root: Hex;
   }): Promise<boolean>;
 
-  /** The distinct roots stored for {@link args.safe} in one Space. */
-  findRootsBySafe(args: {
-    spaceId: number;
-    safe: SafeRef;
-  }): Promise<Array<Hex>>;
-
   /**
    * The configurations stored for {@link args.safes} in one Space, the latest
    * request per root, oldest first.
@@ -53,6 +47,13 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     safes: ReadonlyArray<SafeRef>;
   }): Promise<Array<StoredConfigurationRequest>>;
 
-  /** Deletes the request stored under {@link args.root} for a Safe in a Space. */
-  delete(args: { spaceId: number; safe: SafeRef; root: Hex }): Promise<void>;
+  /**
+   * Deletes the rows of one Safe transaction, in every Space holding the
+   * Safe. The caller must have established that the transaction is deleted.
+   */
+  deleteByTransaction(args: {
+    chainId: string;
+    safeAddress: Address;
+    safeTxHash: Hex;
+  }): Promise<void>;
 }

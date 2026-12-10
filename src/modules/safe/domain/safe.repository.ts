@@ -663,7 +663,7 @@ export class SafeRepository implements ISafeRepository {
     chainId: string;
     safeTxHash: string;
     signature: string;
-  }): Promise<void> {
+  }): Promise<Address> {
     // Queue-first resolution: a not-yet-executed transaction only exists in
     // the queue service, so resolving exclusively via the tx-service would 404.
     const transaction = await this.resolveMultisigTransaction({
@@ -679,6 +679,8 @@ export class SafeRepository implements ISafeRepository {
       safeAddress: safe,
       safeTxHash: args.safeTxHash,
     });
+
+    return safe;
   }
 
   /**
@@ -1036,14 +1038,50 @@ export class SafeRepository implements ISafeRepository {
       await this.safeQueueService.getMultisigTransactionWithNoCache(args);
       return true;
     } catch (error) {
-      if (
-        error instanceof DataSourceError &&
-        error.code === HttpStatus.NOT_FOUND
-      ) {
+      if (this.isNotFound(error)) {
         return false;
       }
       throw error;
     }
+  }
+
+  async isMultisigTransactionDeleted(args: {
+    chainId: string;
+    safeTxHash: string;
+  }): Promise<boolean> {
+    try {
+      const queued = SafeQueueMultisigTransactionSchema.parse(
+        await this.safeQueueService.getMultisigTransactionWithNoCache({
+          safeTxHash: args.safeTxHash,
+        }),
+      );
+      if (queued.chainId === args.chainId) {
+        return false;
+      }
+    } catch (error) {
+      if (!this.isNotFound(error)) {
+        throw error;
+      }
+    }
+
+    try {
+      await this.fetchTxServiceMultisig({
+        chainId: args.chainId,
+        safeTransactionHash: args.safeTxHash,
+      });
+      return false;
+    } catch (error) {
+      if (this.isNotFound(error)) {
+        return true;
+      }
+      throw error;
+    }
+  }
+
+  private isNotFound(error: unknown): boolean {
+    return (
+      error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
+    );
   }
 
   async getNonces(args: {

@@ -39,10 +39,9 @@ describe('PolicyConfigurationRequestsService', () => {
     {
       create: vi.fn(),
       exists: vi.fn(),
-      findRootsBySafe: vi.fn(),
       findBySafes: vi.fn(),
       findTransactionsBySafes: vi.fn(),
-      delete: vi.fn(),
+      deleteByTransaction: vi.fn(),
     };
   const membersRepository: MockedObject<Pick<IMembersRepository, 'findOne'>> = {
     findOne: vi.fn(),
@@ -115,7 +114,6 @@ describe('PolicyConfigurationRequestsService', () => {
     spaceSafesRepository.existsInSpace.mockResolvedValue(true);
     configurationRequestsRepository.create.mockResolvedValue();
     configurationRequestsRepository.exists.mockResolvedValue(false);
-    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([]);
     configurationRequestsReader.countActive.mockResolvedValue(0);
     verifier.verify.mockResolvedValue();
     entitlements.assertFeatureGranted.mockResolvedValue();
@@ -419,9 +417,6 @@ describe('PolicyConfigurationRequestsService', () => {
 
     it('should count another transaction of a stored root as a new request', async () => {
       const payload = validPayload();
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        rootOf(payload),
-      ]);
       configurationRequestsReader.countActive.mockResolvedValue(
         maxPerSpaceSafe,
       );
@@ -452,61 +447,6 @@ describe('PolicyConfigurationRequestsService', () => {
         target.create({ ...request, payload: validPayload() }),
       ).rejects.toBe(error);
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('delete', () => {
-    const root = configurationRoot([policyConfigurationBuilder().build()]);
-
-    beforeEach(() => {
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([root]);
-      configurationRequestsRepository.delete.mockResolvedValue();
-    });
-
-    it('should delete a stored root, matching it lower-cased', async () => {
-      const upperCased: Hex = `0x${root.slice(2).toUpperCase()}`;
-
-      await expect(
-        target.delete({ ...request, root: upperCased }),
-      ).resolves.toBeUndefined();
-      expect(configurationRequestsRepository.delete).toHaveBeenCalledWith({
-        spaceId,
-        safe,
-        root,
-      });
-    });
-
-    it('should reject a root that is not stored', async () => {
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([]);
-
-      await expect(target.delete({ ...request, root })).rejects.toThrow(
-        new HttpExceptionNoLog(
-          'No configuration request is stored for this root',
-          HttpStatus.NOT_FOUND,
-        ),
-      );
-      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
-    });
-
-    it('should reject a caller who is not a member of the space', async () => {
-      membersRepository.findOne.mockResolvedValue(null);
-
-      await expect(target.delete({ ...request, root })).rejects.toThrow(
-        'User is not a member of this workspace',
-      );
-      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
-    });
-
-    it('should reject a Safe that is not in the space', async () => {
-      spaceSafesRepository.existsInSpace.mockResolvedValue(false);
-
-      await expect(target.delete({ ...request, root })).rejects.toThrow(
-        new HttpExceptionNoLog(
-          'Safe is not in this workspace',
-          HttpStatus.FORBIDDEN,
-        ),
-      );
-      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
     });
   });
 });

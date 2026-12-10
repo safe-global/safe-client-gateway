@@ -24,7 +24,7 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
 import { AddConfirmationDto } from '#/modules/transactions/routes/entities/add-confirmation.dto';
 import { CreationTransaction } from '#/modules/transactions/routes/entities/creation-transaction.entity';
@@ -232,7 +232,7 @@ export class TransactionsController {
   @Delete('chains/:chainId/transactions/:safeTxHash')
   deleteTransaction(
     @Param('chainId', new ValidationPipe(ChainIdSchema)) chainId: string,
-    @Param('safeTxHash', new ValidationPipe(HexSchema)) safeTxHash: string,
+    @Param('safeTxHash', new ValidationPipe(HexSchema)) safeTxHash: Hex,
     @Body(new ValidationPipe(DeleteTransactionDtoSchema))
     deleteTransactionDto: DeleteTransactionDto,
   ): Promise<void> {
