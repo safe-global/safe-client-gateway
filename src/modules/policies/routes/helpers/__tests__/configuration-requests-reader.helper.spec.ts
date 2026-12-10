@@ -10,6 +10,7 @@ import type { ILoggingService } from '#/logging/logging.interface';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import {
   applyConfigurationEncoder,
+  configureImmediatelyEncoder,
   invalidateRootEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
@@ -647,6 +648,113 @@ describe('ConfigurationRequestsReader', () => {
       expect(item.transactions.cancel).toEqual([
         expect.objectContaining({ safeTxHash: cancel.safeTxHash }),
       ]);
+    });
+  });
+
+  describe('setups', () => {
+    function executedSetup(
+      safe: SafeRef,
+      request: StoredConfigurationRequest,
+      overrides: Partial<MultisigTransaction> = {},
+    ): MultisigTransaction {
+      return transactionOf(safe, request.safeTxHash, {
+        to: GUARD,
+        data: configureImmediatelyEncoder()
+          .with('configurations', request.configurations)
+          .encode(),
+        operation: Operation.CALL,
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: 1_000,
+        transactionHash: hash(),
+        executionDate: new Date(now * 1_000),
+        ...overrides,
+      });
+    }
+
+    function indexedTo(safe: SafeRef, block: number): PolicyIndexerRootEvents {
+      return {
+        ...noEvents(),
+        meta: [
+          {
+            chainId: safe.chainId,
+            progressBlock: block,
+            sourceBlock: block,
+            isReady: true,
+          },
+        ],
+      };
+    }
+
+    it('should report an indexed setup as applied on its guard', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [executedSetup(safe, request)],
+        events: indexedTo(safe, 1_000),
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'setup',
+          status: ConfigurationRequestStatus.Applied,
+          guard: GUARD,
+        }),
+      );
+    });
+
+    it('should report a setup the indexer has not reached as processing', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [executedSetup(safe, request)],
+        events: indexedTo(safe, 999),
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+    });
+
+    it('should not take configureImmediately of other configurations as the setup', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [
+          executedSetup(safe, request, {
+            data: configureImmediatelyEncoder().encode(),
+          }),
+        ],
+        events: indexedTo(safe, 1_000),
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
+    });
+
+    it('should not count an executed setup as active without the indexer', async () => {
+      const safe = safeRef();
+      const [setup, queued] = [storedRequest(safe), storedRequest(safe)];
+      arrange({
+        requests: [setup, queued],
+        transactions: [
+          executedSetup(safe, setup),
+          transactionOf(safe, queued.safeTxHash),
+        ],
+      });
+      policyIndexerRepository.getRootEvents.mockRejectedValue(
+        new DataSourceError('Unavailable', HttpStatus.SERVICE_UNAVAILABLE),
+      );
+
+      await expect(reader.countActive({ spaceId, safe, now })).resolves.toBe(1);
+      expect(safePolicyGuardRepository.getWindow).not.toHaveBeenCalled();
     });
   });
 

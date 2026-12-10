@@ -198,6 +198,16 @@ export class ConfigurationRequestsReader {
         if (transaction.isSuccessful === false) {
           return false;
         }
+        // A setup is applied as it executes.
+        if (
+          this.setupGuardOf({
+            chainId: args.safe.chainId,
+            root: request.root,
+            transaction,
+          })
+        ) {
+          return false;
+        }
         const closesAt = await this.windowEndOf({
           chainId: args.safe.chainId,
           root: request.root,
@@ -242,11 +252,83 @@ export class ConfigurationRequestsReader {
     }
   }
 
+  /** The guard of each setup request, by safeTxHash. */
+  private setupsOf(args: {
+    chainId: string;
+    requests: ReadonlyArray<StoredConfigurationRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  }): Map<Hex, Address> {
+    const setups = new Map<Hex, Address>();
+    for (const request of args.requests) {
+      const transaction = args.transactions.get(request.safeTxHash);
+      const guard =
+        transaction &&
+        this.setupGuardOf({
+          chainId: args.chainId,
+          root: request.root,
+          transaction,
+        });
+      if (guard) {
+        setups.set(request.safeTxHash, guard);
+      }
+    }
+    return setups;
+  }
+
+  /**
+   * The known guard {@link transaction} calls `configureImmediately` on with
+   * configurations whose root is {@link root}: a setup.
+   */
+  private setupGuardOf(args: {
+    chainId: string;
+    root: Hex;
+    transaction: MultisigTransaction;
+  }): Address | null {
+    return this.guardCallOf({
+      ...args,
+      matches: (data) => {
+        const configurations = decodeConfigurations({
+          decoder: this.safePolicyGuardDecoder,
+          data,
+          functionName: 'configureImmediately',
+        });
+        return (
+          configurations !== null &&
+          configurationRoot(configurations) === args.root
+        );
+      },
+    });
+  }
+
   /** The known guard {@link transaction} requests {@link root} on. */
   private requestedGuardOf(args: {
     chainId: string;
     root: Hex;
     transaction: MultisigTransaction;
+  }): Address | null {
+    return this.guardCallOf({
+      ...args,
+      matches: (data) => {
+        const decoded = this.safePolicyGuardDecoder.decodeFunctionData({
+          data,
+        });
+        return (
+          decoded.functionName === 'requestConfiguration' &&
+          decoded.args[0].toLowerCase() === args.root
+        );
+      },
+    });
+  }
+
+  /**
+   * The known guard {@link transaction} makes a call on that {@link matches},
+   * directly or one level inside a MultiSend. A call that does not decode
+   * does not match.
+   */
+  private guardCallOf(args: {
+    chainId: string;
+    transaction: MultisigTransaction;
+    matches: (data: Hex) => boolean;
   }): Address | null {
     const guards = getSafePolicyGuardDeployments(args.chainId);
     const call = queuedCalls({
@@ -258,13 +340,7 @@ export class ConfigurationRequestsReader {
         return false;
       }
       try {
-        const decoded = this.safePolicyGuardDecoder.decodeFunctionData({
-          data: call.data,
-        });
-        return (
-          decoded.functionName === 'requestConfiguration' &&
-          decoded.args[0].toLowerCase() === args.root
-        );
+        return args.matches(call.data);
       } catch {
         return false;
       }
@@ -333,6 +409,11 @@ export class ConfigurationRequestsReader {
       safeNonce: safeInfo.nonce,
       requests: args.requests,
       transactions,
+      setups: this.setupsOf({
+        chainId: args.safe.chainId,
+        requests: args.requests,
+        transactions,
+      }),
       rejectedNonces,
       events: args.events,
       queuedCalls: this.queuedRootCalls({

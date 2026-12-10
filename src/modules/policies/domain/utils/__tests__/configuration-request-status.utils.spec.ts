@@ -157,12 +157,16 @@ describe('resolveConfigurationRequests', () => {
     events?: PolicyIndexerRootEvents;
     rejectedNonces?: Array<number>;
     queuedCalls?: Array<QueuedRootCall>;
+    setups?: Array<StoredConfigurationRequest>;
   }): ReturnType<typeof resolveConfigurationRequests> {
     return resolveConfigurationRequests({
       safe,
       safeNonce,
       requests: args.requests,
       transactions: new Map(args.transactions.map((tx) => [tx.safeTxHash, tx])),
+      setups: new Map(
+        (args.setups ?? []).map((request) => [request.safeTxHash, guard]),
+      ),
       rejectedNonces: new Set(args.rejectedNonces ?? []),
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
@@ -674,6 +678,89 @@ describe('resolveConfigurationRequests', () => {
         ConfigurationRequestStatus.Cancelled,
         ConfigurationRequestStatus.Applied,
       ]);
+    });
+  });
+
+  describe('setups', () => {
+    it('should report an unexecuted setup as queued', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [queuedTransaction(request)],
+        setups: [request],
+      });
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'setup',
+          status: ConfigurationRequestStatus.Queued,
+        }),
+      );
+    });
+
+    it('should report a setup the indexer has not reached as processing', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [executedTransaction(request)],
+        events: events({ progressBlock: block - 1 }),
+        setups: [request],
+      });
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          status: ConfigurationRequestStatus.Processing,
+          guard,
+        }),
+      );
+    });
+
+    it('should report an indexed setup as applied without a RootConfigured', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [executedTransaction(request)],
+        setups: [request],
+      });
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'setup',
+          status: ConfigurationRequestStatus.Applied,
+          guard,
+          requestedAt: null,
+          readyAt: null,
+        }),
+      );
+    });
+
+    it('should report a reverted setup as failed', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [
+          { ...executedTransaction(request), isSuccessful: false },
+        ],
+        setups: [request],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
+    });
+
+    it('should report a setup replaced at its nonce as replaced', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [queuedTransaction(request, safeNonce - 1)],
+        setups: [request],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Replaced);
     });
   });
 
