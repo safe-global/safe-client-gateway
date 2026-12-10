@@ -68,6 +68,7 @@ export class MoralisApi {
         HttpStatus.BAD_REQUEST,
       );
     }
+    let page: Raw<WalletApprovalsPage>;
     try {
       const params: Record<string, string | number> = {
         chain,
@@ -76,7 +77,7 @@ export class MoralisApi {
       if (args.cursor) {
         params.cursor = args.cursor;
       }
-      return await this.dataSource.get<WalletApprovalsPage>({
+      page = await this.dataSource.get<WalletApprovalsPage>({
         cacheDir: CacheRouter.getTokenApprovalsCacheDir({
           chainId: args.chainId,
           safeAddress: args.safeAddress,
@@ -103,6 +104,15 @@ export class MoralisApi {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
+    // A body cut off by the timeout reads as null and has already been cached: drop it so the next request refetches.
+    if (!page) {
+      await this.clearWalletApprovals(args);
+      throw new DataSourceError(
+        'Token approvals provider unavailable (empty response)',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    return page;
   }
 
   async clearWalletApprovals(args: {

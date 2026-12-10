@@ -223,6 +223,30 @@ describe('MoralisApi', () => {
     });
   });
 
+  describe('getWalletApprovals with an empty body', () => {
+    it('should report a body cut off by the timeout as a 503 and drop it from the cache', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      mockDataSource.get.mockResolvedValue(rawify(null));
+
+      await expect(
+        buildApi({ apiKey }).getWalletApprovals({
+          chainId,
+          safeAddress,
+          cursor: null,
+          timeoutMilliseconds,
+        }),
+      ).rejects.toEqual(
+        new DataSourceError(
+          'Token approvals provider unavailable (empty response)',
+          503,
+        ),
+      );
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
+        CacheRouter.getTokenApprovalsCacheKey({ chainId, safeAddress }),
+      );
+    });
+  });
+
   describe('clearWalletApprovals', () => {
     it('should delete every cached page of the Safe', async () => {
       const safeAddress = getAddress(faker.finance.ethereumAddress());
