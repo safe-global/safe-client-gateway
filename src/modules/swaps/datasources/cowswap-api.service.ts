@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { Hex } from 'viem';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
-import type { NetworkRequest } from '#/datasources/network/entities/network.request.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import type { ISwapsApi } from '#/domain/interfaces/swaps-api.interface';
 import type { FullAppData } from '#/modules/swaps/domain/entities/full-app-data.entity';
@@ -14,16 +13,12 @@ import type { Raw } from '#/validation/entities/raw.entity';
  * The Partner API rejects a request that has no valid `X-API-Key` header.
  */
 export class CowSwapApi implements ISwapsApi {
-  private readonly networkRequest: NetworkRequest;
-
   constructor(
     private readonly baseUrl: string,
-    apiKey: string,
+    private readonly apiKey: string,
     private readonly networkService: INetworkService,
     private readonly httpErrorFactory: HttpErrorFactory,
-  ) {
-    this.networkRequest = { headers: { 'X-API-Key': apiKey } };
-  }
+  ) {}
 
   getOrder(uid: string): Promise<Raw<Order>> {
     return this.get<Order>(`/api/v1/orders/${uid}`);
@@ -41,7 +36,7 @@ export class CowSwapApi implements ISwapsApi {
     try {
       const { data } = await this.networkService.get<T>({
         url: `${this.baseUrl}${path}`,
-        networkRequest: this.networkRequest,
+        networkRequest: { headers: { 'X-API-Key': this.apiKey } },
       });
       return data;
     } catch (error) {
