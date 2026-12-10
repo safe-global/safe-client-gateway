@@ -59,7 +59,7 @@ export class PoliciesController {
   @ApiOperation({
     summary: 'Store the configurations of a delayed configuration request',
     description:
-      "Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it after proposing the Safe transaction. The transaction must be this Safe's and call `requestConfiguration(root)` on the Safe's policy guard, directly or one level inside an official MultiSend batch, with the root recomputed from the configurations. It is either queued, and confirmed by a current owner or proposed by a proposer whose delegator is one, or executed, confirmed by a current owner, with the root still requested on-chain and neither applied, invalidated nor expired. Idempotent: storing the same root again is a no-op.",
+      "Stores the `Configuration[]` behind a `requestConfiguration(root)`, which publishes only the hash on-chain, so that the configurations a later `applyConfiguration` needs survive the delay. Call it after proposing the Safe transaction. The transaction must be this Safe's and call `requestConfiguration(root)` on the Safe's policy guard, directly or one level inside an official MultiSend batch, with the root recomputed from the configurations. It is either queued, and confirmed by a current owner or proposed by a proposer whose delegator is one, or executed, confirmed by a current owner, with the root still requested on-chain and neither applied, invalidated nor expired. Idempotent: storing the same transaction and root again is a no-op.",
   })
   @ApiParam({
     name: 'spaceId',
