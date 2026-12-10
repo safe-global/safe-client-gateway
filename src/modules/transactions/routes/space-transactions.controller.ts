@@ -226,11 +226,12 @@ export class SpaceTransactionsController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, or a note was sent and Workspace notes are not available on this chain',
+      'Not a member of this Space, the Safe (the child Safe of a nested proposal) is not in it, the parent Safe of a nested proposal does not own the child, or a note was sent and Workspace notes are not available on this chain',
   })
   @ApiNotFoundResponse({ description: 'Space not found' })
   @ApiConflictResponse({
-    description: 'The transaction already has a Workspace note',
+    description:
+      'The transaction already has a Workspace note, or already exists: a note is written only with the proposal that creates its transaction',
   })
   @ApiUnprocessableEntityResponse({
     description:

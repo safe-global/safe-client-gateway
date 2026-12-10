@@ -1031,6 +1031,21 @@ export class SafeRepository implements ISafeRepository {
     return proposal;
   }
 
+  async hasMultisigTransaction(args: { safeTxHash: string }): Promise<boolean> {
+    try {
+      await this.safeQueueService.getMultisigTransactionWithNoCache(args);
+      return true;
+    } catch (error) {
+      if (
+        error instanceof DataSourceError &&
+        error.code === HttpStatus.NOT_FOUND
+      ) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
   async getNonces(args: {
     chainId: string;
     safeAddress: Address;
