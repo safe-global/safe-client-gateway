@@ -47,6 +47,7 @@ import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/dom
 import {
   applyConfigurationEncoder,
   configureImmediatelyEncoder,
+  invalidateRootEncoder,
   requestConfigurationEncoder,
   setModuleGuardEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
@@ -2083,6 +2084,55 @@ describe('Space Policies Controller', () => {
         ]),
       );
       expect(statuses).toHaveLength(2);
+    });
+
+    it('should report a queued invalidateRoot as a cancellation next to the change', async () => {
+      const readyAt =
+        nowInSeconds() + faker.number.int({ min: 1, max: expiry });
+      const configurations = [policyConfigurationBuilder().build()];
+      const cancel = queued({
+        to: guard,
+        data: invalidateRootEncoder()
+          .with('configureRoot', configurationRoot(configurations))
+          .encode(),
+        confirmations: 1,
+      });
+      mockUpstream({ threshold, guard, queuedTransactions: [cancel] });
+      mockIndexer(
+        rawPolicyIndexerResponse({
+          ConfigurationRoot: [aRoot({ configurations, readyAt })],
+        }),
+      );
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      const body = await getPending({
+        accessToken,
+        spaceId,
+        types: Object.values(PolicyType).join(','),
+      });
+
+      expect(body).toStrictEqual([
+        expect.objectContaining({
+          kind: 'delayed-guard-policies',
+          root: configurationRoot(configurations),
+          status: 'pending-application',
+          readyAt,
+          expiresAt: readyAt + expiry,
+          transaction: null,
+        }),
+        {
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
+          safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
+          guard,
+          root: configurationRoot(configurations),
+          transaction: expect.objectContaining({
+            safeTxHash: cancel.safeTxHash,
+          }),
+        },
+      ]);
     });
   });
 

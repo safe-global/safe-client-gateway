@@ -11,6 +11,7 @@ import {
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import {
   applyConfigurationEncoder,
+  invalidateRootEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
@@ -22,6 +23,7 @@ import type {
   PolicyIndexerConfigurationRoot,
   PolicyIndexerGuardEnforcedPolicy,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { PendingGuardPoliciesCancellation } from '#/modules/policies/domain/entities/pending-policy.entity';
 import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafePolicyGuardConfiguration } from '#/modules/policies/domain/entities/safe-policy-guard-configuration.entity';
@@ -153,6 +155,41 @@ describe('DelayedGuardPoliciesMapper', () => {
       to,
       data: applyConfigurationEncoder()
         .with('configurations', configurations)
+        .encode(),
+      confirmations,
+    });
+  }
+
+  function invalidate(
+    configurations: Array<PolicyConfiguration>,
+    confirmations = 1,
+  ): MultisigTransaction {
+    return queued({
+      to: guard,
+      data: invalidateRootEncoder()
+        .with('configureRoot', configurationRoot(configurations))
+        .encode(),
+      confirmations,
+    });
+  }
+
+  /** A MultiSend batch of calls on {@link guard}. */
+  function batched(datas: Array<Hex>, confirmations = 1): MultisigTransaction {
+    return queued({
+      to: randomSepoliaMultiSendAddress(),
+      operation: Operation.DELEGATE,
+      data: multiSendEncoder()
+        .with(
+          'transactions',
+          multiSendTransactionsEncoder(
+            datas.map((data) => ({
+              operation: Operation.CALL,
+              to: guard,
+              value: BigInt(0),
+              data,
+            })),
+          ),
+        )
         .encode(),
       confirmations,
     });
@@ -353,14 +390,18 @@ describe('DelayedGuardPoliciesMapper', () => {
       const config = configurations();
       const transaction = apply(config, 1);
 
-      const [item] = map({
+      const items = map({
         onChainConfigurations: [
           onChain({ configurations: config, readyAt: now - 60 }),
         ],
         transactions: [transaction],
       });
 
-      expect(item.createdAt).toBe(unixSeconds(transaction.submissionDate));
+      expect(items).toStrictEqual([
+        expect.objectContaining({
+          createdAt: unixSeconds(transaction.submissionDate),
+        }),
+      ]);
     });
 
     it('should not report a stored root as a draft while an apply is queued', () => {
@@ -559,33 +600,15 @@ describe('DelayedGuardPoliciesMapper', () => {
 
     it('should find an apply inside a MultiSend batch', () => {
       const config = configurations();
-      const data = multiSendEncoder()
-        .with(
-          'transactions',
-          multiSendTransactionsEncoder([
-            {
-              operation: Operation.CALL,
-              to: guard,
-              value: BigInt(0),
-              data: applyConfigurationEncoder()
-                .with('configurations', config)
-                .encode(),
-            },
-          ]),
-        )
-        .encode();
 
       const [item] = map({
         onChainConfigurations: [
           onChain({ configurations: config, readyAt: now - 60 }),
         ],
         transactions: [
-          queued({
-            to: randomSepoliaMultiSendAddress(),
-            operation: Operation.DELEGATE,
-            data,
-            confirmations: 1,
-          }),
+          batched([
+            applyConfigurationEncoder().with('configurations', config).encode(),
+          ]),
         ],
       });
 
@@ -608,6 +631,413 @@ describe('DelayedGuardPoliciesMapper', () => {
           ],
         }),
       ).toStrictEqual([]);
+    });
+  });
+
+  describe('cancellation', () => {
+    function invalidateData(root: Hex): Hex {
+      return invalidateRootEncoder().with('configureRoot', root).encode();
+    }
+
+    function requestData(root: Hex): Hex {
+      return requestConfigurationEncoder().with('configureRoot', root).encode();
+    }
+
+    /** The one cancel item among `items`. */
+    function cancelOf(
+      items: ReturnType<typeof map>,
+    ): PendingGuardPoliciesCancellation {
+      const cancels = items.filter(
+        (item) => item.kind === 'guard-policies-cancellation',
+      );
+      expect(cancels).toHaveLength(1);
+      return cancels[0];
+    }
+
+    it('should report a queued invalidateRoot of a pending root next to the change', () => {
+      const config = configurations();
+      const root = onChain({ configurations: config });
+      const cancel = invalidate(config, 1);
+
+      expect(
+        map({ onChainConfigurations: [root], transactions: [cancel] }),
+      ).toStrictEqual([
+        {
+          kind: 'delayed-guard-policies',
+          status: 'pending-application',
+          safe,
+          guard,
+          root: root.root,
+          configurations: null,
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+          transaction: null,
+          createdAt: null,
+        },
+        {
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
+          safe,
+          guard,
+          root: root.root,
+          transaction: {
+            safeTxHash: cancel.safeTxHash,
+            nonce: cancel.nonce,
+            confirmations: 1,
+            confirmationsRequired: 2,
+            proposedAt: unixSeconds(cancel.submissionDate),
+            proposer: cancel.proposer,
+          },
+        },
+      ]);
+    });
+
+    it('should report a fully signed invalidateRoot as ready, even before readyAt', () => {
+      const config = configurations();
+
+      const items = map({
+        onChainConfigurations: [
+          onChain({ configurations: config, readyAt: now + 3_600 }),
+        ],
+        transactions: [invalidate(config, 2)],
+      });
+
+      expect(cancelOf(items).status).toBe('ready');
+    });
+
+    it.each([
+      ['a lower', -1],
+      ['the same', 0],
+      ['a higher', 1],
+    ])(
+      'should report both a cancel and an apply queued at %s nonce',
+      (_, offset) => {
+        const config = configurations();
+        const nonce = faker.number.int({ min: 1, max: 1_000 });
+        const cancel = { ...invalidate(config, 1), nonce };
+        const queuedApply = { ...apply(config, 2), nonce: nonce + offset };
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt: now - 60 }),
+            ],
+            transactions: [queuedApply, cancel].sort(
+              (a, b) => a.nonce - b.nonce,
+            ),
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            status: 'application-ready',
+            transaction: expect.objectContaining({
+              safeTxHash: queuedApply.safeTxHash,
+              nonce: queuedApply.nonce,
+            }),
+          }),
+          expect.objectContaining({
+            kind: 'guard-policies-cancellation',
+            status: 'in-signing',
+            transaction: expect.objectContaining({
+              safeTxHash: cancel.safeTxHash,
+              nonce: cancel.nonce,
+            }),
+          }),
+        ]);
+      },
+    );
+
+    it('should report the first of two queued cancels of a root', () => {
+      const config = configurations();
+      const first = invalidate(config, 1);
+
+      const items = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [first, invalidate(config, 2)],
+      });
+
+      expect(cancelOf(items)).toStrictEqual(
+        expect.objectContaining({
+          status: 'in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: first.safeTxHash,
+          }),
+        }),
+      );
+    });
+
+    it('should find an invalidateRoot inside a MultiSend batch', () => {
+      const root = onChain({ configurations: configurations() });
+
+      const items = map({
+        onChainConfigurations: [root],
+        transactions: [batched([invalidateData(root.root)])],
+      });
+
+      expect(cancelOf(items).status).toBe('in-signing');
+    });
+
+    it("should report both roots of a removal's cancel with the same transaction", () => {
+      const rootA = onChain({ configurations: configurations() });
+      const rootB = onChain({ configurations: configurations() });
+      const cancel = batched([
+        invalidateData(rootA.root),
+        invalidateData(rootB.root),
+      ]);
+      const transaction = expect.objectContaining({
+        safeTxHash: cancel.safeTxHash,
+      });
+
+      expect(
+        map({ onChainConfigurations: [rootA, rootB], transactions: [cancel] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: rootA.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          kind: 'guard-policies-cancellation',
+          root: rootA.root,
+          status: 'in-signing',
+          transaction,
+        }),
+        expect.objectContaining({
+          root: rootB.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          kind: 'guard-policies-cancellation',
+          root: rootB.root,
+          status: 'in-signing',
+          transaction,
+        }),
+      ]);
+    });
+
+    it('should report a cancel of an expired root next to the expired change', () => {
+      const config = configurations();
+      const root = onChain({
+        configurations: config,
+        readyAt: now - expiry - 60,
+      });
+      const cancel = invalidate(config);
+
+      expect(
+        map({ onChainConfigurations: [root], transactions: [cancel] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'expired',
+          readyAt: root.readyAt,
+          expiresAt: root.expiresAt,
+          transaction: null,
+        }),
+        expect.objectContaining({
+          kind: 'guard-policies-cancellation',
+          status: 'in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: cancel.safeTxHash,
+          }),
+        }),
+      ]);
+    });
+
+    it('should report a cancel with no confirmations as being signed', () => {
+      const config = configurations();
+
+      const items = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [invalidate(config, 0)],
+      });
+
+      expect(cancelOf(items)).toStrictEqual(
+        expect.objectContaining({
+          status: 'in-signing',
+          transaction: expect.objectContaining({ confirmations: 0 }),
+        }),
+      );
+    });
+
+    it('should not treat a re-request of an open root as a cancel', () => {
+      const root = onChain({ configurations: configurations() });
+
+      expect(
+        map({
+          onChainConfigurations: [root],
+          transactions: [
+            batched([invalidateData(root.root), requestData(root.root)]),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'pending-application',
+          transaction: null,
+        }),
+      ]);
+    });
+
+    it('should report a re-request of an expired root as being signed', () => {
+      const root = onChain({
+        configurations: configurations(),
+        readyAt: now - expiry - 60,
+      });
+      const reRequest = batched([
+        invalidateData(root.root),
+        requestData(root.root),
+      ]);
+
+      expect(
+        map({ onChainConfigurations: [root], transactions: [reRequest] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          status: 'configuration-in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: reRequest.safeTxHash,
+          }),
+        }),
+      ]);
+    });
+
+    it("should not treat the wallet's re-request of a removal as a cancel", () => {
+      const rootA = onChain({ configurations: configurations() });
+      const rootB = onChain({ configurations: configurations() });
+
+      expect(
+        map({
+          onChainConfigurations: [rootA, rootB],
+          transactions: [
+            batched([
+              invalidateData(rootA.root),
+              invalidateData(rootB.root),
+              requestData(rootA.root),
+              requestData(rootB.root),
+            ]),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: rootA.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          root: rootB.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+      ]);
+    });
+
+    it('should not treat the re-request of an earlier clean-up root as a cancel', () => {
+      const cleanUp = onChain({ configurations: configurations() });
+      const removal = configurationRoot(configurations());
+      const reRequest = batched([
+        invalidateData(cleanUp.root),
+        requestData(removal),
+        requestData(cleanUp.root),
+      ]);
+
+      expect(
+        map({ onChainConfigurations: [cleanUp], transactions: [reRequest] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: cleanUp.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          root: removal,
+          status: 'configuration-in-signing',
+          transaction: expect.objectContaining({
+            safeTxHash: reRequest.safeTxHash,
+          }),
+        }),
+      ]);
+    });
+
+    it('should still report a cancel batched with a request of another root', () => {
+      const cancelled = onChain({ configurations: configurations() });
+      const requested = configurationRoot(configurations());
+      const batch = batched([
+        invalidateData(cancelled.root),
+        requestData(requested),
+      ]);
+      const transaction = expect.objectContaining({
+        safeTxHash: batch.safeTxHash,
+      });
+
+      expect(
+        map({ onChainConfigurations: [cancelled], transactions: [batch] }),
+      ).toStrictEqual([
+        expect.objectContaining({
+          root: cancelled.root,
+          status: 'pending-application',
+          transaction: null,
+        }),
+        expect.objectContaining({
+          kind: 'guard-policies-cancellation',
+          root: cancelled.root,
+          status: 'in-signing',
+          transaction,
+        }),
+        expect.objectContaining({
+          root: requested,
+          status: 'configuration-in-signing',
+          transaction,
+        }),
+      ]);
+    });
+
+    it.each(['APPLIED' as const, 'INVALIDATED' as const])(
+      'should ignore a queued invalidateRoot of a %s root',
+      (status) => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, status }),
+            ],
+            storedConfigurations: [stored(config)],
+            transactions: [invalidate(config)],
+          }),
+        ).toStrictEqual([]);
+      },
+    );
+
+    it('should ignore a queued invalidateRoot of a root never requested', () => {
+      const config = configurations();
+      const draft = stored(config);
+      const cancel = invalidate(config);
+
+      expect(
+        map({ storedConfigurations: [draft], transactions: [cancel] }),
+      ).toStrictEqual(map({ storedConfigurations: [draft] }));
+      expect(map({ transactions: [cancel] })).toStrictEqual([]);
+    });
+
+    it('should ignore an invalidateRoot sent to an unknown contract', () => {
+      const config = configurations();
+
+      const items = map({
+        onChainConfigurations: [onChain({ configurations: config })],
+        transactions: [
+          queued({
+            to: getAddress(faker.finance.ethereumAddress()),
+            data: invalidateRootEncoder()
+              .with('configureRoot', configurationRoot(config))
+              .encode(),
+            confirmations: 1,
+          }),
+        ],
+      });
+
+      expect(items).toStrictEqual([
+        expect.objectContaining({
+          status: 'pending-application',
+          transaction: null,
+        }),
+      ]);
     });
   });
 
@@ -754,6 +1184,31 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
+    it('should not report a draft for a cancel queued on a guard the Safe no longer uses', () => {
+      const config = configurations();
+
+      expect(
+        map({
+          onChainConfigurations: [
+            onChain({ configurations: config }),
+            onChain({ configurations: config, guard: previousGuard }),
+          ],
+          storedConfigurations: [stored(config)],
+          transactions: [
+            queued({
+              to: previousGuard,
+              data: invalidateRootEncoder()
+                .with('configureRoot', configurationRoot(config))
+                .encode(),
+              confirmations: 1,
+            }),
+          ],
+        }),
+      ).toStrictEqual([
+        expect.objectContaining({ status: 'pending-application', guard }),
+      ]);
+    });
+
     it('should report stored configurations as a draft when only a guard the Safe no longer uses has their root', () => {
       const config = configurations();
 
@@ -789,6 +1244,18 @@ describe('DelayedGuardPoliciesMapper', () => {
       });
 
       expect(items.map((item) => item.root)).toStrictEqual([cosigner.root]);
+    });
+
+    it('should filter a cancel by type together with its change', () => {
+      const config = configurationOf(COSIGNER_POLICY);
+      const args = {
+        onChainConfigurations: [onChain({ configurations: config })],
+        storedConfigurations: [stored(config)],
+        transactions: [invalidate(config)],
+      };
+
+      expect(map({ ...args, types: [PolicyType.Cosigner] })).toHaveLength(2);
+      expect(map({ ...args, types: [PolicyType.Allow] })).toStrictEqual([]);
     });
 
     it('should keep a root of mixed types if any of them is requested', () => {

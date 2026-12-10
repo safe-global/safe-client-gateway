@@ -10,7 +10,8 @@ export type PendingPolicy =
   | PendingQueuedPolicy
   | PendingGuardInstallation
   | PendingImmediateGuardPolicies
-  | PendingDelayedGuardPolicies;
+  | PendingDelayedGuardPolicies
+  | PendingGuardPoliciesCancellation;
 
 /**
  * The queued Safe transaction a pending policy change was found in.
@@ -97,9 +98,9 @@ export const PendingDelayedGuardPoliciesStatus = {
   /** Stored in CGW; `requestConfiguration` is not queued or executed. */
   Draft: 'draft',
   /**
-   * A queued transaction calls `requestConfiguration(root)`, with any number of
-   * confirmations, and the root has no open window on the guard: a request
-   * while one is open would revert, so the window is reported instead.
+   * A queued `requestConfiguration(root)`, with any number of confirmations,
+   * while the root has no open window. A re-request batch (`invalidateRoot` +
+   * `requestConfiguration`) counts as a request.
    */
   ConfigurationInSigning: 'configuration-in-signing',
   /**
@@ -143,6 +144,29 @@ export type PendingDelayedGuardPolicies = {
    * root requested outside the wallet, which CGW has no record of.
    */
   createdAt: number | null;
+};
+
+export const PendingGuardPoliciesCancellationStatus = {
+  /** Fewer confirmations than the threshold. */
+  InSigning: 'in-signing',
+  /** Every confirmation is in. No delay applies to a cancel. */
+  Ready: 'ready',
+};
+
+export type PendingGuardPoliciesCancellationStatus =
+  (typeof PendingGuardPoliciesCancellationStatus)[keyof typeof PendingGuardPoliciesCancellationStatus];
+
+/**
+ * A queued `invalidateRoot(root)` of a pending root, expired or not: the
+ * cancel of the `delayed-guard-policies` item with the same guard and root.
+ */
+export type PendingGuardPoliciesCancellation = {
+  kind: 'guard-policies-cancellation';
+  status: PendingGuardPoliciesCancellationStatus;
+  safe: SafeRef;
+  guard: Address;
+  root: Hex;
+  transaction: PendingTransaction;
 };
 
 /**

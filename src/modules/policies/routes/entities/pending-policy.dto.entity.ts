@@ -8,6 +8,8 @@ import {
   type PendingGuardInstallationChange,
   PendingGuardInstallationChangeKind,
   PendingGuardInstallationStatus,
+  type PendingGuardPoliciesCancellation,
+  PendingGuardPoliciesCancellationStatus,
   type PendingImmediateGuardPolicies,
   PendingImmediateGuardPoliciesStatus,
   type PendingQueuedPolicy,
@@ -391,8 +393,43 @@ export class PendingDelayedGuardPoliciesDto
   public readonly createdAt!: number | null;
 }
 
+@ApiExtraModels(PendingTransactionDto)
+export class PendingGuardPoliciesCancellationDto
+  implements PendingGuardPoliciesCancellation
+{
+  @ApiProperty({ enum: ['guard-policies-cancellation'] })
+  public readonly kind!: 'guard-policies-cancellation';
+  @ApiProperty({
+    enum: Object.values(PendingGuardPoliciesCancellationStatus),
+    description:
+      'in-signing: invalidateRoot is queued and collecting signatures. ready: invalidateRoot is signed and can execute; no delay applies.',
+  })
+  public readonly status!: PendingGuardPoliciesCancellation['status'];
+  @ApiProperty({
+    type: SafeRefDto,
+    description: 'The Safe the transaction is queued on',
+  })
+  public readonly safe!: SafeRefResponse;
+  @ApiProperty({
+    type: String,
+    description: 'The SafePolicyGuard of the root',
+  })
+  public readonly guard!: Address;
+  @ApiProperty({
+    description:
+      'The root being cancelled. The change it stops is the delayed-guard-policies item with the same guard and root; compare the nonces of both transactions to tell which can execute.',
+  })
+  public readonly root!: Hex;
+  @ApiProperty({
+    type: PendingTransactionDto,
+    description:
+      'The queued cancel transaction. One cancel can cover several roots, so items can share it.',
+  })
+  public readonly transaction!: PendingTransactionDto;
+}
+
 /**
- * A pending item is one of four kinds, told apart by `kind`.
+ * A pending item is one of five kinds, told apart by `kind`.
  */
 export const PendingPolicySchema = {
   oneOf: [
@@ -400,6 +437,7 @@ export const PendingPolicySchema = {
     { $ref: getSchemaPath(PendingGuardInstallationDto) },
     { $ref: getSchemaPath(PendingImmediateGuardPoliciesDto) },
     { $ref: getSchemaPath(PendingDelayedGuardPoliciesDto) },
+    { $ref: getSchemaPath(PendingGuardPoliciesCancellationDto) },
   ],
   discriminator: {
     propertyName: 'kind',
@@ -410,6 +448,9 @@ export const PendingPolicySchema = {
         PendingImmediateGuardPoliciesDto,
       ),
       'delayed-guard-policies': getSchemaPath(PendingDelayedGuardPoliciesDto),
+      'guard-policies-cancellation': getSchemaPath(
+        PendingGuardPoliciesCancellationDto,
+      ),
     },
   },
 };
