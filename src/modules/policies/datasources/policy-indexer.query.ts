@@ -104,7 +104,8 @@ export function toPolicyIndexerVariables(
   const guardPolicyGroups = guardPolicyKinds.length > 0 ? groups : [];
   const rootRequestGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
 
-  // The same groups for each, since the pairs are the same set.
+  // The same groups for each, since the pairs are the same set; event rows
+  // have no chainId, so root requests filter by Safe only.
   return {
     allowances: groups,
     delegates: groups,

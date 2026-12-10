@@ -38,8 +38,9 @@ import { type Raw, rawify } from '#/validation/entities/raw.entity';
  * Reads current policy state from the Policy Indexer.
  *
  * The indexer aggregates the `AllowanceModule` logs into
- * current-state rows, so this client fetches state and never events: no log
- * replay, no payload decoding, no contract call.
+ * current-state rows, so this client fetches state, plus the guard's decoded
+ * `RootConfigured` events for when a root was requested: no log replay, no
+ * payload decoding, no contract call.
  *
  * Reads are cached **per Safe** but fetched **in one request**.
  */

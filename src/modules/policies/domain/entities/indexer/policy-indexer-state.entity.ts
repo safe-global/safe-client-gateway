@@ -224,6 +224,14 @@ export type PolicyIndexerRootStatus = z.infer<
 >;
 
 /**
+ * A configuration root, lower-cased as CGW computes and stores roots. Rebuilt
+ * from `0x` so the result is a `Hex` without a cast.
+ */
+const PolicyIndexerRootSchema = HexSchema.transform(
+  (root): Hex => `0x${root.slice(2).toLowerCase()}`,
+);
+
+/**
  * A delayed configuration root of a `SafePolicyGuard`, one per
  * `(guard, safe, root)`.
  */
@@ -231,11 +239,7 @@ export const PolicyIndexerConfigurationRootSchema = z.object({
   chainId: PolicyIndexerChainIdSchema,
   safe: AddressSchema,
   guard: AddressSchema,
-  /**
-   * Lower-cased, as CGW computes and stores roots. Rebuilt from `0x` so the
-   * result is a `Hex` without a cast.
-   */
-  root: HexSchema.transform((root): Hex => `0x${root.slice(2).toLowerCase()}`),
+  root: PolicyIndexerRootSchema,
   /**
    * Unix seconds `applyConfiguration` is valid from. It is the `timestamp` of
    * `RootConfigured`, which is already `block.timestamp + DELAY`.
@@ -278,9 +282,7 @@ export const PolicyIndexerRootRequestSchema = z
       .pipe(ChainIdSchema),
     safe: AddressSchema,
     guard: AddressSchema,
-    root: HexSchema.transform(
-      (root): Hex => `0x${root.slice(2).toLowerCase()}`,
-    ),
+    root: PolicyIndexerRootSchema,
     /** The event's `timestamp`: `block.timestamp + DELAY`, the root's `readyAt`. */
     timestamp: PolicyIndexerIntegerSchema,
     /** Unix seconds of the block `requestConfiguration` executed in. */

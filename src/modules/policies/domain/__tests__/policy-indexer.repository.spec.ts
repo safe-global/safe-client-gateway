@@ -236,6 +236,33 @@ describe('PolicyIndexerRepository', () => {
       expect(result.roots[0].requestedAt).toBeNull();
     });
 
+    it.each(['safe', 'guard'] as const)(
+      'should ignore a request of the same root by another %s',
+      async (field) => {
+        const root = rawIndexerConfigurationRootBuilder()
+          .with('safe', safe)
+          .build();
+        const request = rawIndexerRootRequestBuilder(root)
+          .with(field, getAddress(faker.finance.ethereumAddress()))
+          .build();
+        mockPolicyIndexerApi.getState.mockResolvedValue(
+          rawify(
+            rawPolicyIndexerResponse({
+              ConfigurationRoot: [root],
+              RootRequest: [request],
+            }),
+          ),
+        );
+
+        const result = await target.getState({
+          safes: [{ chainId: SEPOLIA, address: safe }],
+          guardPolicyKinds,
+        });
+
+        expect(result.roots[0].requestedAt).toBeNull();
+      },
+    );
+
     it('should lower-case the root, as CGW stores it', async () => {
       const root = rawIndexerConfigurationRootBuilder()
         .with('safe', safe)
