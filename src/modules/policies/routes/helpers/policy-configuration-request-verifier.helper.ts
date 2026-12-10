@@ -12,9 +12,17 @@ import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
-import { SafePolicyGuardAbi } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import {
+  SafePolicyGuardAbi,
+  SafePolicyGuardDecoder,
+} from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
@@ -23,7 +31,11 @@ import {
   guardPolicyKindsOf,
   isRootApplicable,
 } from '#/modules/policies/domain/utils/policy.utils';
-import { queuedCalls } from '#/modules/policies/domain/utils/queued-calls.utils';
+import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
+import {
+  decodeConfigurations,
+  queuedCalls,
+} from '#/modules/policies/domain/utils/queued-calls.utils';
 import { PolicyConfigurationRequestErrorMessage as ErrorMessage } from '#/modules/policies/routes/entities/policy-configuration-request-error-message.entity';
 import {
   assertQueuedOrExecuted,
@@ -34,12 +46,23 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
+/** The call of a Safe transaction that backs a configuration root. */
+type RootCall = {
+  /** `requestConfiguration(root)`, or `configureImmediately` of configurations hashing to the root. */
+  kind: 'request' | 'immediate';
+  guard: Address;
+};
+
 /**
- * Proves a policy configuration request is backed by a Safe transaction
- * calling `requestConfiguration(root)` on the Safe's policy guard, directly or
- * inside a MultiSend batch. It is either queued, and confirmed by a current
- * owner or proposed by a proposer of one, or executed with the root still
- * pending on the policy guard and confirmed by a current owner.
+ * Proves a policy configuration request is backed by a Safe transaction,
+ * directly or inside a MultiSend batch, calling either
+ * `requestConfiguration(root)` on the Safe's policy guard, or
+ * `configureImmediately(configurations)` on a known policy guard with
+ * configurations hashing to the root - a setup, where the guard is usually
+ * enabled in the same batch. It is either queued, and confirmed by a current
+ * owner or proposed by a proposer of one, or executed and confirmed by a
+ * current owner: a request with the root still pending on the policy guard, a
+ * setup successfully.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
@@ -55,8 +78,12 @@ export class PolicyConfigurationRequestVerifier {
     private readonly delegatesV3Repository: IDelegatesV3Repository,
     @Inject(MultiSendDecoder)
     private readonly multiSendDecoder: MultiSendDecoder,
+    @Inject(SafePolicyGuardDecoder)
+    private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
+    @Inject(LoggingService)
+    private readonly loggingService: ILoggingService,
   ) {
     this.isEthSignEnabled =
       this.configurationService.getOrThrow('features.ethSign');
@@ -78,7 +105,7 @@ export class PolicyConfigurationRequestVerifier {
 
     assertQueuedOrExecuted({ safe, transaction });
     assertSafeTxHash({ chainId: args.safe.chainId, safe, transaction });
-    const guard = this.assertRequestsRoot({
+    const call = this.assertBacksRoot({
       chainId: args.safe.chainId,
       safe,
       root: args.root,
@@ -89,14 +116,22 @@ export class PolicyConfigurationRequestVerifier {
       safe,
       transaction,
     });
-    if (transaction.isExecuted) {
-      await this.assertRootPending({
-        safe: args.safe,
-        guard,
-        root: args.root,
-        executionDate: transaction.executionDate,
-      });
+    if (!transaction.isExecuted) {
+      return;
     }
+    // An executed setup leaves no root pending on-chain: it applied at once.
+    if (call.kind === 'immediate') {
+      if (transaction.isSuccessful !== true) {
+        throw rejectConfigurationRequest(ErrorMessage.ExecutionFailed);
+      }
+      return;
+    }
+    await this.assertRootPending({
+      safe: args.safe,
+      guard: call.guard,
+      root: args.root,
+      executionDate: transaction.executionDate,
+    });
   }
 
   private async getTransaction(args: {
@@ -122,39 +157,87 @@ export class PolicyConfigurationRequestVerifier {
     }
   }
 
-  /** @returns the policy guard the root is requested on */
-  private assertRequestsRoot(args: {
+  /**
+   * A `configureImmediately` setup only needs a known policy guard: it runs
+   * before the guard is enabled, typically in the batch that enables it. A
+   * request must target the policy guard the Safe has enabled.
+   */
+  private assertBacksRoot(args: {
     chainId: string;
     safe: Safe;
     root: Hex;
     transaction: MultisigTransaction;
-  }): Address {
-    const expected = encodeFunctionData({
+  }): RootCall {
+    const request = encodeFunctionData({
       abi: SafePolicyGuardAbi,
       functionName: 'requestConfiguration',
       args: [args.root],
     }).toLowerCase();
-    const requests = queuedCalls({
+    const calls = queuedCalls({
       chainId: args.chainId,
       transaction: args.transaction,
       multiSendDecoder: this.multiSendDecoder,
-    }).filter(({ data }) => data.toLowerCase() === expected);
-    if (requests.length === 0) {
+    });
+    const requests = calls.filter(({ data }) => data.toLowerCase() === request);
+    const setups = calls.filter(({ data }) =>
+      this.configuresRoot({ ...args, data }),
+    );
+    if (requests.length === 0 && setups.length === 0) {
       throw rejectConfigurationRequest(ErrorMessage.NotRequestConfiguration);
     }
 
     const guards = getSafePolicyGuardDeployments(args.chainId);
-    const request = requests.find(
+    const isKnownGuard = (to: Address): boolean =>
+      guards.some((guard) => isAddressEqual(guard, to));
+
+    const setup = setups.find(({ to }) => isKnownGuard(to));
+    if (setup) {
+      return { kind: 'immediate', guard: setup.to };
+    }
+    const enabled = requests.find(
       ({ to }) =>
-        guards.some((guard) => isAddressEqual(guard, to)) &&
+        isKnownGuard(to) &&
         [args.safe.guard, args.safe.moduleGuard].some(
           (guard) => guard && isAddressEqual(guard, to),
         ),
     );
-    if (!request) {
-      throw rejectConfigurationRequest(ErrorMessage.NotSafeGuard);
+    if (enabled) {
+      return { kind: 'request', guard: enabled.to };
     }
-    return request.to;
+    throw rejectConfigurationRequest(ErrorMessage.NotSafeGuard);
+  }
+
+  /** Whether {@link args.data} is a `configureImmediately` of configurations hashing to {@link args.root}. */
+  private configuresRoot(args: {
+    chainId: string;
+    root: Hex;
+    transaction: MultisigTransaction;
+    data: Hex;
+  }): boolean {
+    if (
+      !this.safePolicyGuardDecoder.helpers.isConfigureImmediately(args.data)
+    ) {
+      return false;
+    }
+    try {
+      const configurations = decodeConfigurations({
+        decoder: this.safePolicyGuardDecoder,
+        data: args.data,
+        functionName: 'configureImmediately',
+      });
+      return (
+        configurations !== null &&
+        configurationRoot(configurations) === args.root
+      );
+    } catch (error) {
+      this.loggingService.debug({
+        message: 'Could not decode a configureImmediately call',
+        chainId: args.chainId,
+        safeTxHash: args.transaction.safeTxHash,
+        error: asError(error).message,
+      });
+      return false;
+    }
   }
 
   /**

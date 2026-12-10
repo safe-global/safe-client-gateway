@@ -56,7 +56,7 @@ export class CreatePolicyConfigurationRequestDto
     minItems: 1,
     maxItems: MAX_POLICY_CONFIGURATIONS_PER_REQUEST,
     description:
-      'The configurations whose root, keccak256(abi.encode(Configuration[])), the Safe transaction requests',
+      'The configurations whose root, keccak256(abi.encode(Configuration[])), the Safe transaction requests, or that it passes to configureImmediately',
   })
   public readonly configurations!: [
     PolicyConfiguration,
@@ -64,7 +64,7 @@ export class CreatePolicyConfigurationRequestDto
   ];
   @ApiProperty({
     description:
-      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, directly or in a MultiSend batch. Queued, and confirmed by a current owner or proposed by a proposer of one, or executed and confirmed by a current owner.",
+      "Hash of the Safe transaction calling requestConfiguration(root) on the Safe's policy guard, or configureImmediately(configurations) on a known policy guard, directly or in a MultiSend batch. Queued, and confirmed by a current owner or proposed by a proposer of one, or executed and confirmed by a current owner.",
   })
   public readonly safeTxHash!: Hex;
 }
