@@ -8,6 +8,10 @@ import { type Address, isAddressEqual, zeroAddress } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { SAFE_QUEUE_SERVICE_MAX_LIMIT } from '#/domain/common/constants';
 import { batched } from '#/domain/common/utils/batch';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
   type ILoggingService,
@@ -36,10 +40,6 @@ import {
   GUARD_POLICY_TYPES,
   guardPolicyKindsOf,
 } from '#/modules/policies/domain/utils/policy.utils';
-import {
-  type TokenMetadataKey,
-  tokenMetadataKey,
-} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import type { Enforcers } from '#/modules/policies/routes/entities/enforcers.entity';
 import type {
   PendingRead,
@@ -244,7 +244,7 @@ export class PoliciesService {
     const tokenMetadata =
       tokenReferences.length > 0
         ? await this.getTokenMetadata(tokenReferences)
-        : new Map<TokenMetadataKey, Token>();
+        : new Map<ChainAddressKey, Token>();
     const delegatesPerSafe = proposersRequested
       ? await this.delegatesPerSafe(safes)
       : null;
@@ -297,7 +297,7 @@ export class PoliciesService {
 
   private async getTokenMetadata(
     references: ReadonlyArray<TokenReference>,
-  ): Promise<Map<TokenMetadataKey, Token>> {
+  ): Promise<Map<ChainAddressKey, Token>> {
     const nativeTokens = await this.fetchNativeTokens(
       this.nativeCurrencyChainIds(references),
     );
@@ -336,7 +336,7 @@ export class PoliciesService {
     // under, so a reference repeating a token - another spender, another
     // Safe, same chain - collapses to the one pair fetched here.
     const byKey = new Map<
-      TokenMetadataKey,
+      ChainAddressKey,
       { chainId: string; address: Address }
     >();
     for (const reference of references) {
@@ -344,15 +344,15 @@ export class PoliciesService {
         continue;
       }
       const pair = { chainId: reference.chainId, address: reference.token };
-      byKey.set(tokenMetadataKey(pair), pair);
+      byKey.set(getChainAddressKey(pair), pair);
     }
     return [...byKey.values()];
   }
 
   private async fetchNativeTokens(
     chainIds: ReadonlyArray<string>,
-  ): Promise<Map<TokenMetadataKey, Token>> {
-    const tokens = new Map<TokenMetadataKey, Token>();
+  ): Promise<Map<ChainAddressKey, Token>> {
+    const tokens = new Map<ChainAddressKey, Token>();
 
     const results = await batched(chainIds, this.batchSize, (chainId) =>
       this.chainsRepository.getChain(chainId),
@@ -374,7 +374,7 @@ export class PoliciesService {
         trusted: true,
       };
       tokens.set(
-        tokenMetadataKey({ chainId, address: zeroAddress }),
+        getChainAddressKey({ chainId, address: zeroAddress }),
         nativeToken,
       );
     });
@@ -384,8 +384,8 @@ export class PoliciesService {
 
   private async fetchErc20Tokens(
     pairs: ReadonlyArray<{ chainId: string; address: Address }>,
-  ): Promise<Map<TokenMetadataKey, Token>> {
-    const tokens = new Map<TokenMetadataKey, Token>();
+  ): Promise<Map<ChainAddressKey, Token>> {
+    const tokens = new Map<ChainAddressKey, Token>();
 
     const results = await batched(pairs, this.batchSize, (pair) =>
       this.tokenRepository.getToken(pair),
@@ -410,7 +410,7 @@ export class PoliciesService {
         });
         return;
       }
-      tokens.set(tokenMetadataKey(pair), result.value);
+      tokens.set(getChainAddressKey(pair), result.value);
     });
 
     return tokens;

@@ -9,6 +9,7 @@ import {
   SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
 } from '#/domain/common/constants';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { getChainAddressKey } from '#/domain/common/utils/chain-address-key';
 import { Page } from '#/domain/entities/page.entity';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { ITransactionApiManager } from '#/domain/interfaces/transaction-api.manager.interface';
@@ -47,7 +48,6 @@ import {
   TransferPageSchema,
   TransferSchema,
 } from '#/modules/safe/domain/entities/transfer.entity';
-import { getChainSafeKey } from '#/modules/safe/domain/helpers/chain-safe-key.helper';
 import { getLastModified } from '#/modules/safe/domain/helpers/last-modified.helper';
 import { getQueueFallbackError } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
@@ -347,7 +347,7 @@ export class SafeRepository implements ISafeRepository {
   }): Promise<Page<ChainMultisigTransaction>> {
     const safesByKey = new Map(
       args.safes.map(({ chainId, safe }) => [
-        getChainSafeKey(chainId, safe.address),
+        getChainAddressKey({ chainId, address: safe.address }),
         safe,
       ]),
     );
@@ -366,7 +366,9 @@ export class SafeRepository implements ISafeRepository {
       next: parsed.next,
       previous: parsed.previous,
       results: parsed.results.flatMap((tx) => {
-        const safe = safesByKey.get(getChainSafeKey(tx.chainId, tx.safe));
+        const safe = safesByKey.get(
+          getChainAddressKey({ chainId: tx.chainId, address: tx.safe }),
+        );
         return safe
           ? [
               {

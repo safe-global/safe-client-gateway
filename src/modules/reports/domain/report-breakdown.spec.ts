@@ -364,9 +364,9 @@ describe('buildReportBreakdown', () => {
     });
 
     expect(breakdown.byAsset.map(({ assetId }) => assetId)).toEqual([
-      `${chainId}:${tokenAddress}`,
+      `${chainId}:${tokenAddress.toLowerCase()}`,
       `${chainId}:native`,
-      `${otherChainId}:${tokenAddress}`,
+      `${otherChainId}:${tokenAddress.toLowerCase()}`,
     ]);
   });
 
