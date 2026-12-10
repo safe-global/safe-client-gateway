@@ -16,7 +16,9 @@ const Bytes32Schema = HexBytesSchema.refine((value) => size(value) === 32, {
 
 export const CreatePolicyConfigurationRequestSchema = z.object({
   configurations: PolicyConfigurationsSchema,
-  safeTxHash: Bytes32Schema,
+  safeTxHash: Bytes32Schema.transform(
+    (hash): Hex => `0x${hash.slice(2).toLowerCase()}`,
+  ),
 });
 
 export type CreatePolicyConfigurationRequestPayload = z.infer<

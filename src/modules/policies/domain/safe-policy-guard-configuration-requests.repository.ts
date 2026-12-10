@@ -97,7 +97,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
   }
 
   /**
-   * The configurations stored for {@link args.safes} in one Space, the latest
+   * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first, in one query matched like {@link create}
    * matches a Safe.
    */
@@ -123,33 +123,32 @@ export class SafePolicyGuardConfigurationRequestsRepository
       order: { createdAt: 'ASC', id: 'ASC' },
     });
 
-    // Several transactions can request one root: the latest stands for it.
-    const latestPerRoot = new Map(
-      rows.map((row) => [
-        `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}:${row.root}`,
-        row,
-      ]),
-    );
+    // Several transactions can request one root: the first seen stands for it.
+    const firstPerRoot = new Map<string, PolicyConfigurationRequest>();
+    for (const row of rows) {
+      const key = `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}:${row.root}`;
+      if (!firstPerRoot.has(key)) {
+        firstPerRoot.set(key, row);
+      }
+    }
 
     // The stored address may be ciphertext; report the one the caller asked for.
-    return [...latestPerRoot.values()]
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .flatMap((row) => {
-        const match = safesByKey.get(
-          `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
-        );
-        return match
-          ? [
-              SafePolicyGuardConfigurationSchema.parse({
-                chainId: row.chainId,
-                safeAddress: match.safe.address,
-                root: row.root,
-                configurations: row.configurations,
-                createdAt: row.createdAt,
-              }),
-            ]
-          : [];
-      });
+    return [...firstPerRoot.values()].flatMap((row) => {
+      const match = safesByKey.get(
+        `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
+      );
+      return match
+        ? [
+            SafePolicyGuardConfigurationSchema.parse({
+              chainId: row.chainId,
+              safeAddress: match.safe.address,
+              root: row.root,
+              configurations: row.configurations,
+              createdAt: row.createdAt,
+            }),
+          ]
+        : [];
+    });
   }
 
   public async findTransactionsBySafes(args: {

@@ -444,29 +444,60 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       );
     });
 
-    it('should return a root requested by several transactions once, as its latest request', async () => {
+    it('should return a root requested by several transactions once, as its first request', async () => {
       const first = storableRequest();
-      const latest = { ...first, safeTxHash: randomHash() };
       await repository.create(first);
-      await repository.create(latest);
       const other = storableRequest({ safeAddress: first.safeAddress });
       await repository.create(other);
+      await repository.create({ ...first, safeTxHash: randomHash() });
 
       const stored = await repository.findBySafes({
         spaceId,
         safes: [{ chainId: first.chainId, address: first.safeAddress }],
       });
 
-      const [, latestRow] = await dbRepository.find({
+      const [firstRow] = await dbRepository.find({
         where: { root: first.root },
         order: { createdAt: 'ASC', id: 'ASC' },
       });
-      expect(stored.map(({ root }) => root)).toStrictEqual(
-        expect.arrayContaining([first.root, other.root]),
-      );
-      expect(stored).toHaveLength(2);
-      expect(stored.find(({ root }) => root === first.root)?.createdAt).toEqual(
-        latestRow.createdAt,
+      expect(stored.map(({ root }) => root)).toStrictEqual([
+        first.root,
+        other.root,
+      ]);
+      expect(stored[0].createdAt).toEqual(firstRow.createdAt);
+    });
+
+    it('should return a root stored for two Safes and two chains once per Safe and chain', async () => {
+      const request = storableRequest();
+      const otherSafe = {
+        ...request,
+        safeAddress: getAddress(faker.finance.ethereumAddress()),
+      };
+      const otherChain = { ...request, chainId: '1' };
+      for (const stored of [request, otherSafe, otherChain]) {
+        await repository.create(stored);
+      }
+
+      const stored = await repository.findBySafes({
+        spaceId,
+        safes: [request, otherSafe, otherChain].map((stored) => ({
+          chainId: stored.chainId,
+          address: stored.safeAddress,
+        })),
+      });
+
+      expect(
+        stored.map(({ chainId, safeAddress, root }) => ({
+          chainId,
+          safeAddress,
+          root,
+        })),
+      ).toStrictEqual(
+        [request, otherSafe, otherChain].map((stored) => ({
+          chainId: stored.chainId,
+          safeAddress: stored.safeAddress,
+          root: request.root,
+        })),
       );
     });
 
