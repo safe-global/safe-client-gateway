@@ -51,10 +51,11 @@ const GUARD = faker.helpers.arrayElement(
 
 const configurationRequestsRepository = {
   findTransactionsBySafes: vi.fn(),
+  deleteByTransaction: vi.fn(),
 } as MockedObject<
   Pick<
     ISafePolicyGuardConfigurationRequestsRepository,
-    'findTransactionsBySafes'
+    'findTransactionsBySafes' | 'deleteByTransaction'
   >
 >;
 const policyIndexerRepository = {
@@ -65,6 +66,7 @@ const safeRepository = {
   getTransactionQueue: vi.fn(),
   getMultiSigTransaction: vi.fn(),
   getMultisigTransactions: vi.fn(),
+  isMultisigTransactionDeleted: vi.fn(),
 } as MockedObject<
   Pick<
     ISafeRepository,
@@ -72,6 +74,7 @@ const safeRepository = {
     | 'getTransactionQueue'
     | 'getMultiSigTransaction'
     | 'getMultisigTransactions'
+    | 'isMultisigTransactionDeleted'
   >
 >;
 const safePolicyGuardRepository = {
@@ -254,18 +257,72 @@ describe('ConfigurationRequestsReader', () => {
     ]);
   });
 
-  it('should leave out a request whose transaction neither service holds', async () => {
-    const safe = safeRef();
-    const kept = storedRequest(safe);
-    const gone = storedRequest(safe);
-    arrange({
-      requests: [kept, gone],
-      transactions: [transactionOf(safe, kept.safeTxHash)],
+  describe('a transaction the Transaction Service does not hold', () => {
+    it('should leave it out and delete its rows once neither service holds it', async () => {
+      const safe = safeRef();
+      const kept = storedRequest(safe);
+      const gone = storedRequest(safe);
+      arrange({
+        requests: [kept, gone],
+        transactions: [transactionOf(safe, kept.safeTxHash)],
+      });
+      safeRepository.isMultisigTransactionDeleted.mockResolvedValue(true);
+
+      const items = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(items.map((item) => item.safeTxHash)).toEqual([kept.safeTxHash]);
+      expect(safeRepository.isMultisigTransactionDeleted).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(safeRepository.isMultisigTransactionDeleted).toHaveBeenCalledWith({
+        chainId: safe.chainId,
+        safeTxHash: gone.safeTxHash,
+      });
+      expect(
+        configurationRequestsRepository.deleteByTransaction,
+      ).toHaveBeenCalledExactlyOnceWith({
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+        safeTxHash: gone.safeTxHash,
+      });
     });
 
-    const items = await reader.read({ spaceId, safes: [safe], now });
+    it('should keep its rows while a service still holds it', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({ requests: [request], transactions: [] });
+      safeRepository.isMultisigTransactionDeleted.mockResolvedValue(false);
 
-    expect(items.map((item) => item.safeTxHash)).toEqual([kept.safeTxHash]);
+      await expect(
+        reader.read({ spaceId, safes: [safe], now }),
+      ).resolves.toEqual([]);
+      expect(
+        configurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should keep its rows, and still answer, when the deletion cannot be confirmed', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({ requests: [request], transactions: [] });
+      safeRepository.isMultisigTransactionDeleted.mockRejectedValue(
+        new DataSourceError('Unavailable', HttpStatus.SERVICE_UNAVAILABLE),
+      );
+
+      await expect(
+        reader.read({ spaceId, safes: [safe], now }),
+      ).resolves.toEqual([]);
+      expect(
+        configurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+      expect(loggingService.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            'Could not delete the configuration requests of a deleted Safe transaction',
+          safeTxHash: request.safeTxHash,
+        }),
+      );
+    });
   });
 
   it('should leave out the Safe whose transactions could not be read, and report the others', async () => {

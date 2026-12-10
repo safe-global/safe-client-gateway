@@ -10,6 +10,7 @@ import { DataDecoderModule } from '#/modules/data-decoder/data-decoder.module';
 import { DelegatesV3RepositoryModule } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { EarnModule } from '#/modules/earn/earn.module';
 import { HumanDescriptionModule } from '#/modules/human-description/human-description.module';
+import { SafePolicyGuardConfigurationRequestsRepositoryModule } from '#/modules/policies/domain/safe-policy-guard-configuration-requests-repository.module';
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 import { SafeAppsModule } from '#/modules/safe-apps/safe-apps.module';
 import { StakingModule } from '#/modules/staking/staking.module';
@@ -80,6 +81,7 @@ import { AddressInfoModule } from '#/routes/common/address-info/address-info.mod
     LiFiHelperModule,
     LiFiDecoderModule,
     SafeAppsModule,
+    SafePolicyGuardConfigurationRequestsRepositoryModule,
     SafeRepositoryModule,
     StakingModule,
     SwapAppsHelperModule,
