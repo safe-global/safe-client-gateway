@@ -10,12 +10,18 @@ type PolicyIndexerPairFilter = {
   safe: { _in: Array<string> };
 };
 
+/** Event rows carry no `chainId`; the chain is checked on read, from the id. */
+type PolicyIndexerSafeFilter = {
+  safe: { _in: Array<string> };
+};
+
 export type PolicyIndexerVariables = {
   allowances: ReadonlyArray<PolicyIndexerPairFilter>;
   delegates: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyBindings: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
   roots: ReadonlyArray<PolicyIndexerPairFilter>;
+  rootRequests: ReadonlyArray<PolicyIndexerSafeFilter>;
 };
 
 /**
@@ -27,6 +33,9 @@ export type PolicyIndexerVariables = {
  * `ConfigurationRoot` is not filtered by status: an applied or invalidated root
  * is not pending, but knowing it was requested at all is what tells it apart
  * from configurations stored in CGW that nobody requested yet - a draft.
+ *
+ * `RootRequest` is the guard's `RootConfigured` events, for the block time each
+ * root was requested at.
  */
 export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $allowances: [SafeAllowance_bool_exp!]!
@@ -34,6 +43,7 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $guardPolicyBindings: [SafePolicy_bool_exp!]!
   $guardPolicyKinds: [policykind!]!
   $roots: [ConfigurationRoot_bool_exp!]!
+  $rootRequests: [SafePolicyGuard_RootConfigured_bool_exp!]!
 ) {
   _meta { chainId progressBlock sourceBlock isReady }
   SafeAllowance(
@@ -61,6 +71,12 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   ) {
     chainId safe guard root readyAt expiresAt status
   }
+  RootRequest: SafePolicyGuard_RootConfigured(
+    where: { _or: $rootRequests }
+    order_by: [{ blockNumber: asc }, { logIndex: asc }]
+  ) {
+    id safe guard root timestamp blockTimestamp
+  }
 }`;
 
 /**
@@ -86,6 +102,7 @@ export function toPolicyIndexerVariables(
   }));
 
   const guardPolicyGroups = guardPolicyKinds.length > 0 ? groups : [];
+  const rootRequestGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
 
   // The same groups for each, since the pairs are the same set.
   return {
@@ -94,5 +111,6 @@ export function toPolicyIndexerVariables(
     guardPolicyBindings: guardPolicyGroups,
     guardPolicyKinds,
     roots: guardPolicyGroups,
+    rootRequests: rootRequestGroups,
   };
 }

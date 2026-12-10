@@ -311,6 +311,7 @@ export class DelayedGuardPoliciesMapper {
       return {
         status: PendingDelayedGuardPoliciesStatus.ConfigurationInSigning,
         guard: queuedRequest.guard,
+        requestedAt: null,
         readyAt: null,
         expiresAt: null,
         transaction: queuedRequest.transaction,
@@ -331,6 +332,7 @@ export class DelayedGuardPoliciesMapper {
       return {
         status: PendingDelayedGuardPoliciesStatus.Draft,
         guard: null,
+        requestedAt: null,
         readyAt: null,
         expiresAt: null,
         transaction: null,

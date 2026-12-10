@@ -298,6 +298,7 @@ export class PolicyIndexerApi {
       SafeDelegate: [],
       GuardPolicyBinding: [],
       ConfigurationRoot: [],
+      RootRequest: [],
     };
     const chains = new Set<number>();
 
@@ -343,6 +344,7 @@ export class PolicyIndexerApi {
       SafeDelegate: [],
       GuardPolicyBinding: [],
       ConfigurationRoot: [],
+      RootRequest: [],
     };
 
     for (const field of ROW_FIELDS) {

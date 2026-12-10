@@ -66,6 +66,7 @@ describe('DelayedGuardPoliciesMapper', () => {
   };
   const [guard] = getSafePolicyGuardDeployments(SEPOLIA_CHAIN_ID);
   const expiry = faker.number.int({ min: 3_600, max: 86_400 });
+  const delay = faker.number.int({ min: 60, max: 604_800 });
   const now = Math.floor(faker.date.recent().getTime() / 1000);
 
   beforeEach(() => {
@@ -94,6 +95,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       .with('guard', args.guard ?? guard)
       .with('root', configurationRoot(args.configurations))
       .with('status', args.status ?? 'PENDING')
+      .with('requestedAt', readyAt - delay)
       .with('readyAt', readyAt)
       .with('expiresAt', readyAt + expiry)
       .build();
@@ -199,6 +201,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard: null,
           root: draft.root,
           configurations: draft.configurations,
+          requestedAt: null,
           readyAt: null,
           expiresAt: null,
           transaction: null,
@@ -222,6 +225,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard,
           root: draft.root,
           configurations: draft.configurations,
+          requestedAt: null,
           readyAt: null,
           expiresAt: null,
           transaction: {
@@ -251,6 +255,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard,
           root: root.root,
           configurations: null,
+          requestedAt: root.readyAt - delay,
           readyAt: root.readyAt,
           expiresAt: root.readyAt + expiry,
           transaction: null,
@@ -505,6 +510,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       expect(map({ onChainConfigurations: [root] })).toStrictEqual([
         expect.objectContaining({
           status: 'expired',
+          requestedAt: root.readyAt - delay,
           readyAt: root.readyAt,
           expiresAt: root.readyAt + expiry,
           transaction: null,
