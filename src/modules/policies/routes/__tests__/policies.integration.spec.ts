@@ -1850,6 +1850,7 @@ describe('Space Policies Controller', () => {
         {
           safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
           safeTxHash: stored.transaction.safeTxHash.toLowerCase(),
+          kind: 'request',
           guard: null,
           root: stored.root,
           configurations: stored.body.configurations,
