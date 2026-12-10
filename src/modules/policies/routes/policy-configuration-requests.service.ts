@@ -56,10 +56,10 @@ export class PolicyConfigurationRequestsService {
   /**
    * Stores the configurations of a request once an owner backs their root: a
    * Safe transaction requesting it on the Safe's policy guard, or setting the
-   * configurations up with `configureImmediately`, signed by a current owner. One row per transaction and root: re-submitting the same
-   * transaction is a no-op, another transaction for a stored root is stored
-   * too. Only a workspace whose plan grants `policies` may store one (402
-   * otherwise).
+   * configurations up with `configureImmediately`, signed by a current owner.
+   * One row per transaction and root: re-submitting the same transaction is a
+   * no-op, another transaction for a stored root is stored too. Only a
+   * workspace whose plan grants `policies` may store one (402 otherwise).
    */
   public async create(args: {
     spaceId: Space['id'];
