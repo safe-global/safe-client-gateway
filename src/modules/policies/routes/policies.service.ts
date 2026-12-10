@@ -52,10 +52,7 @@ import type {
   SpacePolicyRequest,
 } from '#/modules/policies/routes/entities/space-policy-request.entity';
 import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
-import {
-  MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN,
-  readTransactionQueue,
-} from '#/modules/policies/routes/helpers/transaction-queue.helper';
+import { readTransactionQueue } from '#/modules/policies/routes/helpers/transaction-queue.helper';
 import { DelayedGuardPoliciesMapper } from '#/modules/policies/routes/mappers/delayed-guard-policies.mapper';
 import { GuardInstallationMapper } from '#/modules/policies/routes/mappers/guard-installation.mapper';
 import { GuardPolicyMapper } from '#/modules/policies/routes/mappers/guard-policy.mapper';
@@ -74,13 +71,6 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
 
 @Injectable()
 export class PoliciesService {
-  /**
-   * Safety cap on the number of pages read from a single Safe's transaction
-   * queue to guard against an unbounded loop.
-   */
-  static readonly MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN =
-    MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN;
-
   private readonly batchSize: number;
   private readonly guardPoliciesEnabled: boolean;
 
@@ -575,9 +565,8 @@ export class PoliciesService {
   /**
    * The pending policy changes of one Safe.
    *
-   * Reads the whole queue per Safe, capped at
-   * {@link PoliciesService.MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN} pages as a safety valve
-   * against a runaway queue.
+   * Reads the whole queue per Safe through {@link readTransactionQueue},
+   * which caps the pages read as a safety valve against a runaway queue.
    */
   private async pendingPoliciesForSafe(
     safe: SafeRef,

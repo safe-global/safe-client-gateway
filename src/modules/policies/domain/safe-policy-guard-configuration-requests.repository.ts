@@ -147,7 +147,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
     // Several transactions can request one root: the first seen stands for it.
     const firstPerRoot = new Map<string, PolicyConfigurationRequest>();
     for (const row of rows) {
-      const key = `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}:${row.root}`;
+      const key = `${this.rowKey(row)}:${row.root}`;
       if (!firstPerRoot.has(key)) {
         firstPerRoot.set(key, row);
       }
@@ -155,9 +155,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
 
     // The stored address may be ciphertext; report the one the caller asked for.
     return [...firstPerRoot.values()].flatMap((row) => {
-      const match = safesByKey.get(
-        `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
-      );
+      const match = safesByKey.get(this.rowKey(row));
       return match
         ? [
             SafePolicyGuardConfigurationSchema.parse({
@@ -197,9 +195,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
 
     const requests = await Promise.all(
       rows.map(async (row) => {
-        const match = safesByKey.get(
-          `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
-        );
+        const match = safesByKey.get(this.rowKey(row));
         if (!match || row.safeTxHash === null) {
           return null;
         }
@@ -279,6 +275,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
         return [`${safe.chainId}:${index ?? safe.address}`, { safe, index }];
       }),
     );
+  }
+
+  /** The {@link safesByKey} key of the Safe a stored row belongs to. */
+  private rowKey(row: PolicyConfigurationRequest): string {
+    return `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`;
   }
 
   private normalizeHash(safeTxHash: Hex): Hex {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { type Address, type Hex, isAddressEqual } from 'viem';
+import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
   ACTIVE_CONFIGURATION_REQUEST_STATUSES,
@@ -47,6 +48,9 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * @param args.rejectedNonces The nonces at which a rejection was executed.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
+ * @param args.indexingGracePeriodMs How long after its last change a fully
+ * confirmed transaction the Safe nonce has passed may still be awaiting its
+ * execution in the Transaction Service.
  * @param args.now Unix seconds.
  */
 export function resolveConfigurationRequests(args: {
@@ -58,6 +62,7 @@ export function resolveConfigurationRequests(args: {
   rejectedNonces: ReadonlySet<number>;
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<QueuedRootCall>;
+  indexingGracePeriodMs: number;
   now: number;
 }): Array<ConfigurationRequest> {
   const configured = [...args.events.configured].sort(byPosition);
@@ -179,14 +184,42 @@ export function resolveConfigurationRequests(args: {
 
 function unexecutedStatus(
   transaction: MultisigTransaction,
-  args: { safeNonce: number; rejectedNonces: ReadonlySet<number> },
+  args: {
+    safeNonce: number;
+    rejectedNonces: ReadonlySet<number>;
+    indexingGracePeriodMs: number;
+    now: number;
+  },
 ): ConfigurationRequestStatus {
-  if (transaction.nonce >= args.safeNonce) {
+  if (isQueuedTransaction({ safe: { nonce: args.safeNonce }, transaction })) {
     return ConfigurationRequestStatus.Queued;
+  }
+  if (isLikelyPendingIndexing(transaction, args)) {
+    return ConfigurationRequestStatus.Processing;
   }
   return args.rejectedNonces.has(transaction.nonce)
     ? ConfigurationRequestStatus.Rejected
     : ConfigurationRequestStatus.Replaced;
+}
+
+/**
+ * Whether the Safe nonce passed {@link transaction} because it just executed,
+ * before the Transaction Service marked it executed: it was fully confirmed
+ * and changed within the grace period.
+ */
+function isLikelyPendingIndexing(
+  transaction: MultisigTransaction,
+  args: { indexingGracePeriodMs: number; now: number },
+): boolean {
+  const isConfirmed =
+    (transaction.confirmations?.length ?? 0) >=
+    transaction.confirmationsRequired;
+  return (
+    isConfirmed &&
+    transaction.modified !== null &&
+    args.now * 1_000 - transaction.modified.getTime() <
+      args.indexingGracePeriodMs
+  );
 }
 
 /** The `RootConfigured` of {@link root} that {@link transaction} emitted. */
