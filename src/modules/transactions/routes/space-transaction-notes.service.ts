@@ -95,10 +95,9 @@ export class SpaceTransactionNotesService {
   }
 
   /**
-   * Proposes a transaction and saves its Workspace note. Every check runs
-   * before the proposal; once it is proposed, a note that fails to save is
-   * returned as a null `workspaceNote`, not as an error, and a saved note
-   * whose author cannot be read comes back with a null `author`.
+   * Proposes a transaction and saves its Workspace note on direct proposals.
+   * A note that cannot be saved is returned as a null `workspaceNote`.
+   * A saved note whose author cannot be read comes back with a null `author`.
    */
   public async propose(args: {
     spaceId: Space['id'];
@@ -136,14 +135,17 @@ export class SpaceTransactionNotesService {
       proposeTransactionDto,
     });
 
-    const savedNote = workspaceNote
-      ? await this.saveNote({
-          spaceId: args.spaceId,
-          userId,
-          note: workspaceNote,
-          target,
-        })
-      : null;
+    // Safe Queue confirms creation of the submitted transaction only. For a
+    // nested proposal, the child may have been created by another request.
+    const savedNote =
+      workspaceNote && !proposeTransactionDto.nestedTransaction
+        ? await this.saveNote({
+            spaceId: args.spaceId,
+            userId,
+            note: workspaceNote,
+            target,
+          })
+        : null;
     const details =
       await this.transactionsService.getProposedTransactionDetails({
         chainId: args.chainId,

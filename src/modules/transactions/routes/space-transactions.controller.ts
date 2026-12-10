@@ -203,7 +203,7 @@ export class SpaceTransactionsController {
   @ApiOperation({
     summary: 'Propose a transaction with a Workspace note',
     description:
-      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, and saves `workspaceNote` on it: a note only the members of the Space can read. For a nested proposal the note goes on the child transaction only, the one the parent approves with `approveHash`. Every check runs before the proposal. Once the transaction is proposed, a note that cannot be saved is returned as a null `workspaceNote`, not as an error.',
+      'Proposes a transaction of a Safe in the Space, as `POST /v1/chains/:chainId/transactions/:safeAddress/propose` does, with an optional note visible to Workspace members. Nested proposals return a null `workspaceNote` because Safe Queue only confirms that it created the parent transaction. A successful direct proposal also returns a null `workspaceNote` if its note could not be saved.',
   })
   @ApiParam({ name: 'spaceId', type: 'string', description: 'Space UUID' })
   @ApiParam({ name: 'chainId', type: 'string' })
