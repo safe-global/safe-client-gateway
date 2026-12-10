@@ -24,6 +24,7 @@ import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/enti
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
   safeTxHashBuilder,
@@ -40,6 +41,7 @@ import {
 import { transferTransactionInfoBuilder } from '#/modules/transactions/routes/entities/__tests__/transfer-transaction-info.builder';
 import { ConflictType } from '#/modules/transactions/routes/entities/conflict-type.entity';
 import { MultisigExecutionInfo } from '#/modules/transactions/routes/entities/multisig-execution-info.entity';
+import type { NestedTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import { ConflictHeaderQueuedItem } from '#/modules/transactions/routes/entities/queued-items/conflict-header-queued-item.entity';
 import {
   LabelItem,
@@ -109,6 +111,8 @@ describe('SpaceTransactionNotesService', () => {
   function nestedProposal(args: { chainId: string; approvedHash?: Hex }): {
     dto: SpaceProposeTransactionDto;
     childHash: Hex;
+    childSafe: Safe;
+    nestedTransaction: NestedTransactionDto;
   } {
     const childSafe = safeBuilder().with('version', '1.3.0').build();
     const nestedTo = getAddress(faker.finance.ethereumAddress());
@@ -129,6 +133,8 @@ describe('SpaceTransactionNotesService', () => {
     safeRepository.getSafe.mockResolvedValue(childSafe);
     return {
       childHash,
+      childSafe,
+      nestedTransaction,
       dto: {
         ...proposeTransactionDtoBuilder()
           .with('to', childSafe.address)
@@ -442,6 +448,59 @@ describe('SpaceTransactionNotesService', () => {
       );
       expect(transactionsService.submitProposal).not.toHaveBeenCalled();
       expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a nested proposal on a Safe with no version, and logs why', async () => {
+      const { dto } = nestedProposal({ chainId });
+      safeRepository.getSafe.mockResolvedValue(
+        safeBuilder().with('address', dto.to).with('version', null).build(),
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        message: 'Nested transaction not hashed',
+        chainId,
+        safeVersion: null,
+        errorName: 'Error',
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('logs no client input when a nested transaction value cannot be hashed', async () => {
+      const { dto, childSafe, nestedTransaction } = nestedProposal({
+        chainId,
+      });
+      const value = `${faker.number.int({ min: 1, max: 9 })}.5`;
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: { ...dto, nestedTransaction: { ...nestedTransaction, value } },
+          authPayload,
+        }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        message: 'Nested transaction not hashed',
+        chainId,
+        safeVersion: childSafe.version,
+        errorName: 'SyntaxError',
+      });
+      expect(loggingService.debug).toHaveBeenCalledTimes(1);
     });
 
     it('does not check the nested transaction when there is no note', async () => {

@@ -465,8 +465,14 @@ export class SpaceTransactionNotesService {
             baseGas: Number(nested.baseGas),
           },
         });
-      } catch {
-        // A transaction that cannot be hashed matches no hash.
+      } catch (error) {
+        // The error's name only: a BigInt conversion message echoes client input.
+        this.loggingService.debug({
+          message: 'Nested transaction not hashed',
+          chainId: args.target.chainId,
+          safeVersion: safe.version,
+          errorName: asError(error).name,
+        });
       }
     }
     if (safeTxHash?.toLowerCase() !== args.target.safeTxHash.toLowerCase()) {
