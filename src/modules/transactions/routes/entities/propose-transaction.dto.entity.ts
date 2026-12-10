@@ -42,7 +42,7 @@ export class NestedTransactionDto implements DomainNestedTransactionDto {
     maxLength: 200,
     deprecated: true,
     description:
-      'Must be null or blank: public notes are read-only, and a note with text is rejected.',
+      'A public note. Rejected with text on a chain with Workspace notes, where public notes are read-only.',
   })
   notes!: string | null;
 }
@@ -82,7 +82,7 @@ export class ProposeTransactionDto implements DomainProposeTransactionDto {
     type: String,
     nullable: true,
     description:
-      'JSON origin metadata, such as `name` and `url`. A `note` with text is rejected: public notes are read-only.',
+      'JSON origin metadata, such as `name`, `url` and a public `note`. A `note` with text is rejected on a chain with Workspace notes, where public notes are read-only.',
   })
   origin!: string | null;
   @ApiPropertyOptional({

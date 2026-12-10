@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { slice } from 'viem';
 import {
   addOwnerWithThresholdEncoder,
+  approveHashEncoder,
   changeThresholdEncoder,
   execTransactionEncoder,
   removeOwnerEncoder,
@@ -124,6 +126,33 @@ describe('SafeDecoder', () => {
       const data = '0x';
 
       expect(target.isCall(data)).toBe(false);
+    });
+  });
+
+  describe('decodeApprovedHash', () => {
+    it('returns the hash an approveHash call approves', () => {
+      const approveHash = approveHashEncoder();
+      const args = approveHash.build();
+      const data = approveHash.encode();
+
+      expect(target.decodeApprovedHash(data)).toBe(args.hashToApprove);
+    });
+
+    it('returns null for another Safe call', () => {
+      const data = changeThresholdEncoder().encode();
+
+      expect(target.decodeApprovedHash(data)).toBeNull();
+    });
+
+    it('returns null for data with the approveHash selector that does not decode', () => {
+      const data = slice(approveHashEncoder().encode(), 0, 20);
+
+      expect(target.helpers.isApproveHash(data)).toBe(true);
+      expect(target.decodeApprovedHash(data)).toBeNull();
+    });
+
+    it('returns null for empty data', () => {
+      expect(target.decodeApprovedHash('0x')).toBeNull();
     });
   });
 });

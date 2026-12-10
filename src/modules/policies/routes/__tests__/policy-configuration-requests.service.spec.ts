@@ -8,6 +8,8 @@ import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log
 import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
+import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
+import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
@@ -24,6 +26,8 @@ import {
   guardPolicyKindsOf,
 } from '#/modules/policies/domain/utils/policy.utils';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
+import type { CreatePolicyConfigurationRequestPayload } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import type { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
@@ -58,6 +62,12 @@ describe('PolicyConfigurationRequestsService', () => {
   const loggingService: MockedObject<Pick<ILoggingService, 'warn'>> = {
     warn: vi.fn(),
   };
+  const verifier: MockedObject<
+    Pick<PolicyConfigurationRequestVerifier, 'verify'>
+  > = { verify: vi.fn() };
+  const entitlements: MockedObject<
+    Pick<IEntitlementEnforcement, 'assertFeatureGranted'>
+  > = { assertFeatureGranted: vi.fn() };
   const maxPerSpaceSafe = faker.number.int({ min: 2, max: 5 });
   const configurationService = new FakeConfigurationService();
   configurationService.set(
@@ -72,6 +82,8 @@ describe('PolicyConfigurationRequestsService', () => {
     policyIndexerRepository as MockedObject<IPolicyIndexerRepository>,
     configurationService,
     loggingService as MockedObject<ILoggingService>,
+    verifier as MockedObject<PolicyConfigurationRequestVerifier>,
+    entitlements as MockedObject<IEntitlementEnforcement>,
   );
 
   const spaceId = faker.number.int({ min: 1, max: 100 });
@@ -88,14 +100,23 @@ describe('PolicyConfigurationRequestsService', () => {
     ),
   };
 
-  /** A payload whose root is the hash of its configurations. */
-  function validPayload(policy: Address = KNOWN_POLICY): {
-    root: Hex;
-    configurations: [PolicyConfiguration, ...Array<PolicyConfiguration>];
-  } {
-    const configurations: [PolicyConfiguration, ...Array<PolicyConfiguration>] =
-      [policyConfigurationBuilder().with('policy', policy).build()];
-    return { root: configurationRoot(configurations), configurations };
+  /** A payload binding one policy, its transaction verified by default. */
+  function validPayload(
+    policy: Address = KNOWN_POLICY,
+  ): CreatePolicyConfigurationRequestPayload {
+    return {
+      configurations: [
+        policyConfigurationBuilder().with('policy', policy).build(),
+      ],
+      safeTxHash: faker.string.hexadecimal({
+        length: 64,
+        casing: 'lower',
+      }) as Hex,
+    };
+  }
+
+  function rootOf(payload: CreatePolicyConfigurationRequestPayload): Hex {
+    return configurationRoot(payload.configurations);
   }
 
   beforeEach(() => {
@@ -107,14 +128,21 @@ describe('PolicyConfigurationRequestsService', () => {
     policyIndexerRepository.getState.mockResolvedValue(
       policyIndexerResponseBuilder().build(),
     );
+    verifier.verify.mockResolvedValue();
+    entitlements.assertFeatureGranted.mockResolvedValue();
   });
 
   it('should store the configurations of a root', async () => {
     const payload = validPayload();
 
     await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
-      { root: payload.root },
+      { root: rootOf(payload) },
     );
+    expect(verifier.verify).toHaveBeenCalledWith({
+      safe,
+      root: rootOf(payload),
+      safeTxHash: payload.safeTxHash,
+    });
     expect(spaceSafesRepository.existsInSpace).toHaveBeenCalledWith({
       spaceId,
       chainId: safe.chainId,
@@ -124,26 +152,41 @@ describe('PolicyConfigurationRequestsService', () => {
       spaceId,
       chainId: safe.chainId,
       safeAddress: safe.address,
-      root: payload.root,
+      root: rootOf(payload),
       configurations: payload.configurations,
       createdBy: userId,
     });
   });
 
-  it('should reject configurations that do not hash to the root without logging', async () => {
-    const payload = validPayload();
+  it('should not store configurations the verifier rejects', async () => {
+    const error = new HttpExceptionNoLog(
+      'The Safe transaction is not signed by an owner or proposed by a proposer of one',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+    );
+    verifier.verify.mockRejectedValue(error);
 
     await expect(
-      target.create({
-        ...request,
-        payload: { ...payload, root: `0x${'11'.repeat(32)}` },
-      }),
-    ).rejects.toThrow(
+      target.create({ ...request, payload: validPayload() }),
+    ).rejects.toBe(error);
+    expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('should accept a stored root again without verifying it', async () => {
+    const payload = validPayload();
+    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
+      rootOf(payload),
+    ]);
+    verifier.verify.mockRejectedValue(
       new HttpExceptionNoLog(
-        'The configurations do not hash to the given root',
+        'The Safe transaction can no longer be executed',
         HttpStatus.UNPROCESSABLE_ENTITY,
       ),
     );
+
+    await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
+      { root: rootOf(payload) },
+    );
+    expect(verifier.verify).not.toHaveBeenCalled();
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
   });
 
@@ -151,7 +194,7 @@ describe('PolicyConfigurationRequestsService', () => {
     const payload = validPayload(zeroAddress);
 
     await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
-      { root: payload.root },
+      { root: rootOf(payload) },
     );
     expect(configurationRequestsRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ configurations: payload.configurations }),
@@ -174,6 +217,7 @@ describe('PolicyConfigurationRequestsService', () => {
       ),
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
   });
 
   it('should reject an unknown policy contract without logging', async () => {
@@ -188,6 +232,7 @@ describe('PolicyConfigurationRequestsService', () => {
       ),
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
   });
 
   it('should reject an unknown policy contract after a known one', async () => {
@@ -201,7 +246,7 @@ describe('PolicyConfigurationRequestsService', () => {
     await expect(
       target.create({
         ...request,
-        payload: { root: configurationRoot(configurations), configurations },
+        payload: { ...validPayload(), configurations },
       }),
     ).rejects.toThrow(
       new HttpExceptionNoLog(
@@ -210,6 +255,7 @@ describe('PolicyConfigurationRequestsService', () => {
       ),
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
   });
 
   it('should reject a known policy contract on a chain without a policy engine', async () => {
@@ -228,18 +274,7 @@ describe('PolicyConfigurationRequestsService', () => {
       ),
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
-  });
-
-  it('should store an upper-cased root under its canonical casing', async () => {
-    const payload = validPayload();
-    const upperCased: Hex = `0x${payload.root.slice(2).toUpperCase()}`;
-
-    await expect(
-      target.create({ ...request, payload: { ...payload, root: upperCased } }),
-    ).resolves.toStrictEqual({ root: payload.root });
-    expect(configurationRequestsRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ root: payload.root }),
-    );
+    expect(verifier.verify).not.toHaveBeenCalled();
   });
 
   it('should reject a caller who is not a member of the space', async () => {
@@ -249,6 +284,7 @@ describe('PolicyConfigurationRequestsService', () => {
       target.create({ ...request, payload: validPayload() }),
     ).rejects.toThrow('User is not a member of this workspace');
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
   });
 
   it('should reject a Safe that is not in the space', async () => {
@@ -263,6 +299,69 @@ describe('PolicyConfigurationRequestsService', () => {
       ),
     );
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
+    expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
+  });
+
+  it('should check the policies feature of the space', async () => {
+    await target.create({ ...request, payload: validPayload() });
+
+    expect(entitlements.assertFeatureGranted).toHaveBeenCalledWith({
+      spaceId,
+      featureKey: 'policies',
+    });
+  });
+
+  it('should reject a space whose plan does not grant policies, before any upstream call', async () => {
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(
+      target.create({ ...request, payload: validPayload() }),
+    ).rejects.toThrow(new FeatureNotGrantedError('policies'));
+    expect(
+      configurationRequestsRepository.findRootsBySafe,
+    ).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
+    expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+    expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('should reject a space whose plan does not grant policies for a root it already stores', async () => {
+    const payload = validPayload();
+    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
+      rootOf(payload),
+    ]);
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(target.create({ ...request, payload })).rejects.toThrow(
+      new FeatureNotGrantedError('policies'),
+    );
+  });
+
+  it('should reject a space whose plan does not grant policies before validating its policies', async () => {
+    entitlements.assertFeatureGranted.mockRejectedValue(
+      new FeatureNotGrantedError('policies'),
+    );
+
+    await expect(
+      target.create({
+        ...request,
+        payload: validPayload(getAddress(faker.finance.ethereumAddress())),
+      }),
+    ).rejects.toThrow(new FeatureNotGrantedError('policies'));
+  });
+
+  it('should not check the plan of a caller who is not a member of the space', async () => {
+    membersRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      target.create({ ...request, payload: validPayload() }),
+    ).rejects.toThrow('User is not a member of this workspace');
+    expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
   });
 
   describe('cap', () => {
@@ -284,9 +383,8 @@ describe('PolicyConfigurationRequestsService', () => {
 
     /** Stores {@link maxPerSpaceSafe} roots for the Safe. */
     function fillCap(): Array<Hex> {
-      const stored = Array.from(
-        { length: maxPerSpaceSafe },
-        () => validPayload().root,
+      const stored = Array.from({ length: maxPerSpaceSafe }, () =>
+        rootOf(validPayload()),
       );
       configurationRequestsRepository.findRootsBySafe.mockResolvedValue(stored);
       return stored;
@@ -320,13 +418,13 @@ describe('PolicyConfigurationRequestsService', () => {
     it('should accept a stored root again at the maximum', async () => {
       const payload = validPayload();
       configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        payload.root,
+        rootOf(payload),
         ...fillCap().slice(1),
       ]);
 
       await expect(
         target.create({ ...request, payload }),
-      ).resolves.toStrictEqual({ root: payload.root });
+      ).resolves.toStrictEqual({ root: rootOf(payload) });
       expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
     });
 
@@ -348,9 +446,9 @@ describe('PolicyConfigurationRequestsService', () => {
 
         await expect(
           target.create({ ...request, payload }),
-        ).resolves.toStrictEqual({ root: payload.root });
+        ).resolves.toStrictEqual({ root: rootOf(payload) });
         expect(configurationRequestsRepository.create).toHaveBeenCalledWith(
-          expect.objectContaining({ root: payload.root }),
+          expect.objectContaining({ root: rootOf(payload) }),
         );
         expect(policyIndexerRepository.getState).toHaveBeenCalledWith({
           safes: [safe],

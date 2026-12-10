@@ -9,12 +9,14 @@ import { AllowanceModuleDecoder } from '#/modules/contracts/domain/decoders/allo
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { DelegatesV3RepositoryModule } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
+import { EntitlementsModule } from '#/modules/entitlements/entitlements.module';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
 import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-indexer-repository.module';
 import { SafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
+import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import { DelayedGuardPoliciesMapper } from '#/modules/policies/routes/mappers/delayed-guard-policies.mapper';
 import { GuardInstallationMapper } from '#/modules/policies/routes/mappers/guard-installation.mapper';
 import { GuardPolicyMapper } from '#/modules/policies/routes/mappers/guard-policy.mapper';
@@ -50,11 +52,14 @@ import { UsersModule } from '#/modules/users/users.module';
     forwardRef(() => SpacesModule),
     forwardRef(() => UsersModule),
     forwardRef(() => AuthModule),
+    // The plan check on storing a configuration, through `IEntitlementEnforcement`
+    EntitlementsModule,
   ],
   controllers: [PoliciesController, SpacePoliciesController],
   providers: [
     PoliciesService,
     PolicyConfigurationRequestsService,
+    PolicyConfigurationRequestVerifier,
     SpaceEncryptionService,
     SpendingLimitMapper,
     ProposerMapper,

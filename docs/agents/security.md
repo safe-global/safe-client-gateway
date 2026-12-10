@@ -197,10 +197,10 @@ Outside production, the same allowlist also accepts `localhost`/`127.0.0.1`/`[::
 
 **Why:** PR #2408 — a stale-nonce/already-executed transaction could be replayed through verification.
 
-**Canonical example:** `src/modules/transactions/routes/helpers/transaction-verifier.helper.ts` — `verifyConfirmation` throws `HttpExceptionNoLog(ErrorMessage.InvalidNonce, ...)` when `transaction.isExecuted || transaction.nonce < safe.nonce`:
+**Canonical example:** `src/modules/transactions/routes/helpers/transaction-verifier.helper.ts` — `verifyConfirmation` throws `HttpExceptionNoLog(ErrorMessage.InvalidNonce, ...)` when `isQueuedTransaction` from `src/domain/common/utils/safe.ts` is false, i.e. the transaction is executed or its nonce is below the Safe's:
 
 ```ts
-if (args.transaction.isExecuted || args.transaction.nonce < args.safe.nonce) {
+if (!isQueuedTransaction(args)) {
   throw new HttpExceptionNoLog(ErrorMessage.InvalidNonce, code);
 }
 ```

@@ -4,6 +4,7 @@ import { TransactionApiManagerModule } from '#/domain/interfaces/transaction-api
 import { BridgeModule } from '#/modules/bridge/bridge.module';
 import { LiFiDecoderModule } from '#/modules/bridge/domain/contracts/decoders/lifi-decoder.helper';
 import { ChainsModule } from '#/modules/chains/chains.module';
+import { FeatureFlagsModule } from '#/modules/chains/feature-flags/feature-flags.module';
 import { ContractsModule } from '#/modules/contracts/contracts.module';
 import { DataDecoderModule } from '#/modules/data-decoder/data-decoder.module';
 import { DelegatesV3RepositoryModule } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
@@ -71,6 +72,7 @@ import { AddressInfoModule } from '#/routes/common/address-info/address-info.mod
     DataDecoderModule,
     DelegatesV3RepositoryModule,
     EarnModule,
+    FeatureFlagsModule,
     GPv2DecoderModule,
     HumanDescriptionModule,
     KilnNativeStakingHelperModule,

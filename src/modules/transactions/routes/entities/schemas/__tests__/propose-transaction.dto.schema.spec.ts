@@ -8,10 +8,7 @@ import {
   proposeTransactionDtoBuilder,
 } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import type { NestedTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
-import {
-  ProposeTransactionDtoSchema,
-  PUBLIC_NOTES_READ_ONLY_MESSAGE,
-} from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
+import { ProposeTransactionDtoSchema } from '#/modules/transactions/routes/entities/schemas/propose-transaction.dto.schema';
 
 describe('ProposeTransactionDtoSchema', () => {
   it('should validate a valid ProposeTransactionDto', () => {
@@ -232,29 +229,21 @@ describe('ProposeTransactionDtoSchema', () => {
       ]);
     });
 
-    it('should reject an origin whose note has text', () => {
+    it('should accept an origin whose note has text', () => {
+      const origin = JSON.stringify({
+        name: faker.company.name(),
+        url: faker.internet.url({ appendSlash: false }),
+        note: faker.lorem.sentence(),
+      });
       const proposeTransactionDto = proposeTransactionDtoBuilder()
-        .with(
-          'origin',
-          JSON.stringify({
-            name: faker.company.name(),
-            url: faker.internet.url({ appendSlash: false }),
-            note: faker.lorem.sentence(),
-          }),
-        )
+        .with('origin', origin)
         .build();
 
       const result = ProposeTransactionDtoSchema.safeParse(
         proposeTransactionDto,
       );
 
-      expect(!result.success && result.error.issues).toEqual([
-        expect.objectContaining({
-          code: 'custom',
-          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
-          path: ['origin'],
-        }),
-      ]);
+      expect(result.success && result.data.origin).toBe(origin);
     });
 
     it.each([
@@ -407,9 +396,10 @@ describe('ProposeTransactionDtoSchema', () => {
       ]);
     });
 
-    it('should reject notes with text', () => {
+    it('should accept notes with text', () => {
+      const notes = faker.lorem.words(3);
       const nestedTransaction = nestedTransactionDtoBuilder()
-        .with('notes', faker.lorem.words(3))
+        .with('notes', notes)
         .build();
       const proposeTransactionDto = proposeTransactionDtoBuilder()
         .with('nestedTransaction', nestedTransaction)
@@ -419,13 +409,9 @@ describe('ProposeTransactionDtoSchema', () => {
         proposeTransactionDto,
       );
 
-      expect(!result.success && result.error.issues).toEqual([
-        expect.objectContaining({
-          code: 'custom',
-          message: PUBLIC_NOTES_READ_ONLY_MESSAGE,
-          path: ['nestedTransaction', 'notes'],
-        }),
-      ]);
+      expect(result.success && result.data.nestedTransaction?.notes).toBe(
+        notes,
+      );
     });
 
     it('should not allow a non-numeric nested nonce', () => {

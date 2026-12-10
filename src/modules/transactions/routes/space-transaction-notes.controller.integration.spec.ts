@@ -41,6 +41,7 @@ import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
+import { materializedSubscriptionBuilder } from '#/modules/entitlements/domain/entities/__tests__/materialized-subscription.builder';
 import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
@@ -445,10 +446,15 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
     expect(response.status).toBe(HttpStatus.CREATED);
   }
 
+  function subscriptionIdOf(workspace: Workspace): string {
+    return `sub_${workspace.spaceUuid}`;
+  }
+
   async function grantNotes(workspace: Workspace): Promise<void> {
     await grantEntitlements({
       entitlementsService,
       spaceId: workspace.spaceId,
+      upstreamSubscriptionId: subscriptionIdOf(workspace),
       entitlements: [
         { featureKey: 'workspace_notes', quota: null },
         { featureKey: 'safe_seats', quota: 10 },
@@ -457,10 +463,14 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
   }
 
   async function dropPlan(workspace: Workspace): Promise<void> {
-    await grantEntitlements({
-      entitlementsService,
+    await entitlementsService.materializeFromEvent({
       spaceId: workspace.spaceId,
-      entitlements: [],
+      subscription: materializedSubscriptionBuilder()
+        .with('upstreamSubscriptionId', subscriptionIdOf(workspace))
+        .with('status', 'canceled')
+        .with('entitlements', null)
+        .build(),
+      eventAt: new Date(),
     });
   }
 
