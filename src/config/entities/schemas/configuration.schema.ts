@@ -388,6 +388,7 @@ export const RootConfigurationSchema = z
     RELAY_NO_FEE_CAMPAIGN_MAINNET_RELAY_RULES: relayRulesValidator,
     STAKING_API_KEY: z.string(),
     STAKING_TESTNET_API_KEY: z.string(),
+    SWAPS_API_KEY: z.string(),
     TARGETED_MESSAGING_FILE_STORAGE_TYPE: z.enum(['local', 'aws']).optional(),
     CSV_EXPORT_FILE_STORAGE_TYPE: z.enum(['local', 'aws']).optional(),
     SPACES_INVITE_TTL_MS: z.coerce.number().int().min(1).optional(),

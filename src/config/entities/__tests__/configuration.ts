@@ -633,6 +633,7 @@ export default (): ReturnType<typeof configuration> => ({
       57073: faker.internet.url({ appendSlash: false }),
       4663: faker.internet.url({ appendSlash: false }),
     },
+    apiKey: faker.string.hexadecimal({ length: 32 }),
     explorerBaseUri: faker.internet.url({ appendSlash: true }),
     restrictApps: false,
     allowedApps: [],
