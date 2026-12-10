@@ -236,6 +236,9 @@ export interface ISafeRepository {
     proposeTransactionDto: ProposeTransactionDto;
   }): Promise<unknown>;
 
+  /** Whether the queue service holds this transaction, read uncached. */
+  hasMultisigTransaction(args: { safeTxHash: string }): Promise<boolean>;
+
   /**
    * Returns the nonce information for a Safe which includes its current nonce
    * and the recommended nonce for transaction execution.

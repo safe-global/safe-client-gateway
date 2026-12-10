@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { In } from 'typeorm';
-import { type Address, getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -124,7 +124,9 @@ export class SpaceTransactionNotesService {
     if (workspaceNote) {
       await this.assertNotesEnabledForChain(args.chainId);
       await this.assertNoteWritable({ spaceId: args.spaceId, target });
+      await this.assertTargetNotProposed(target);
       await this.assertNestedTargetProposed({
+        parentSafeAddress: args.safeAddress,
         target,
         proposal: proposeTransactionDto,
       });
@@ -436,10 +438,11 @@ export class SpaceTransactionNotesService {
   /**
    * A nested proposal's note goes on the hash its `approveHash` call names.
    * That hash must be the nested transaction the proposal carries, hashed on
-   * the child Safe; otherwise the note could go on any hash of any Workspace
-   * Safe.
+   * the child Safe, and the parent must own the child; otherwise the note
+   * could go on any hash of any Workspace Safe.
    */
   private async assertNestedTargetProposed(args: {
+    parentSafeAddress: Address;
     target: SpaceTransactionNoteTarget;
     proposal: ProposeTransactionDto;
   }): Promise<void> {
@@ -451,6 +454,15 @@ export class SpaceTransactionNotesService {
       chainId: args.target.chainId,
       address: args.target.safeAddress,
     });
+    const isParentOwner = safe.owners.some((owner) =>
+      isAddressEqual(owner, args.parentSafeAddress),
+    );
+    if (!isParentOwner) {
+      throw new HttpExceptionNoLog(
+        'The proposing Safe is not an owner of the nested Safe',
+        HttpStatus.FORBIDDEN,
+      );
+    }
     let safeTxHash: Hex | null = null;
     if (nested.to) {
       try {
@@ -465,14 +477,40 @@ export class SpaceTransactionNotesService {
             baseGas: Number(nested.baseGas),
           },
         });
-      } catch {
-        // A transaction that cannot be hashed matches no hash.
+      } catch (error) {
+        // The error's name only: a BigInt conversion message echoes client input.
+        this.loggingService.debug({
+          message: 'Nested transaction not hashed',
+          chainId: args.target.chainId,
+          safeVersion: safe.version,
+          errorName: asError(error).name,
+        });
       }
     }
     if (safeTxHash?.toLowerCase() !== args.target.safeTxHash.toLowerCase()) {
       throw new HttpExceptionNoLog(
         'Nested transaction does not match the hash it approves',
         HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    }
+  }
+
+  /**
+   * A note is written only with the proposal that creates its transaction:
+   * otherwise a nested proposal from any parent could note a transaction its
+   * author never proposed nor can sign. Read uncached, as a cached miss can
+   * outlive the transaction's creation.
+   */
+  private async assertTargetNotProposed(
+    target: SpaceTransactionNoteTarget,
+  ): Promise<void> {
+    const isProposed = await this.safeRepository.hasMultisigTransaction({
+      safeTxHash: target.safeTxHash,
+    });
+    if (isProposed) {
+      throw new HttpExceptionNoLog(
+        'A Workspace note can only be written when its transaction is proposed',
+        HttpStatus.CONFLICT,
       );
     }
   }

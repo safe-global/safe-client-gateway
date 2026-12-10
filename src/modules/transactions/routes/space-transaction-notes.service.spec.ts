@@ -24,6 +24,7 @@ import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/enti
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
   safeTxHashBuilder,
@@ -40,6 +41,7 @@ import {
 import { transferTransactionInfoBuilder } from '#/modules/transactions/routes/entities/__tests__/transfer-transaction-info.builder';
 import { ConflictType } from '#/modules/transactions/routes/entities/conflict-type.entity';
 import { MultisigExecutionInfo } from '#/modules/transactions/routes/entities/multisig-execution-info.entity';
+import type { NestedTransactionDto } from '#/modules/transactions/routes/entities/propose-transaction.dto.entity';
 import { ConflictHeaderQueuedItem } from '#/modules/transactions/routes/entities/queued-items/conflict-header-queued-item.entity';
 import {
   LabelItem,
@@ -104,13 +106,23 @@ describe('SpaceTransactionNotesService', () => {
   /**
    * A proposal on the route Safe whose parent call approves its nested
    * transaction, hashed on the child Safe (the parent call's `to`), which
-   * `getSafe` returns. `approvedHash` makes the call approve another hash.
+   * `getSafe` returns, owned by `parent`. `approvedHash` makes the call
+   * approve another hash.
    */
-  function nestedProposal(args: { chainId: string; approvedHash?: Hex }): {
+  function nestedProposal(args: {
+    chainId: string;
+    parent: Address;
+    approvedHash?: Hex;
+  }): {
     dto: SpaceProposeTransactionDto;
     childHash: Hex;
+    childSafe: Safe;
+    nestedTransaction: NestedTransactionDto;
   } {
-    const childSafe = safeBuilder().with('version', '1.3.0').build();
+    const childSafe = safeBuilder()
+      .with('version', '1.3.0')
+      .with('owners', [args.parent])
+      .build();
     const nestedTo = getAddress(faker.finance.ethereumAddress());
     const nestedTransaction = nestedTransactionDtoBuilder()
       .with('to', nestedTo)
@@ -129,6 +141,8 @@ describe('SpaceTransactionNotesService', () => {
     safeRepository.getSafe.mockResolvedValue(childSafe);
     return {
       childHash,
+      childSafe,
+      nestedTransaction,
       dto: {
         ...proposeTransactionDtoBuilder()
           .with('to', childSafe.address)
@@ -190,6 +204,7 @@ describe('SpaceTransactionNotesService', () => {
     } as MockedObject<TransactionsService>;
     safeRepository = {
       getSafe: vi.fn(),
+      hasMultisigTransaction: vi.fn().mockResolvedValue(false),
       getMultiSigTransaction: vi
         .fn()
         .mockResolvedValue(
@@ -288,7 +303,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('checks the child Safe for a nested proposal', async () => {
-      const { dto } = nestedProposal({ chainId });
+      const { dto } = nestedProposal({ chainId, parent: safeAddress });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
@@ -303,7 +318,7 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('rejects a nested proposal whose child Safe is not in the Workspace, before proposing', async () => {
-      const { dto } = nestedProposal({ chainId });
+      const { dto } = nestedProposal({ chainId, parent: safeAddress });
       spaceSafesRepository.existsInSpace.mockResolvedValue(false);
 
       await expect(
@@ -398,7 +413,10 @@ describe('SpaceTransactionNotesService', () => {
     });
 
     it('saves the note on the child transaction only for a nested proposal', async () => {
-      const { dto, childHash } = nestedProposal({ chainId });
+      const { dto, childHash } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
         transactionDetails(safeAddress),
       );
@@ -429,6 +447,7 @@ describe('SpaceTransactionNotesService', () => {
     it('rejects a nested proposal whose approveHash call names a hash other than its nested transaction, before proposing', async () => {
       const { dto } = nestedProposal({
         chainId,
+        parent: safeAddress,
         approvedHash: safeTxHashBuilder(),
       });
 
@@ -444,9 +463,143 @@ describe('SpaceTransactionNotesService', () => {
       expect(notesRepository.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a nested proposal on a Safe with no version, and logs why', async () => {
+      const { dto, childSafe } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
+      safeRepository.getSafe.mockResolvedValue({ ...childSafe, version: null });
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        message: 'Nested transaction not hashed',
+        chainId,
+        safeVersion: null,
+        errorName: 'Error',
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('logs no client input when a nested transaction value cannot be hashed', async () => {
+      const { dto, childSafe, nestedTransaction } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
+      const value = `${faker.number.int({ min: 1, max: 9 })}.5`;
+
+      await expect(
+        target.propose({
+          spaceId,
+          chainId,
+          safeAddress,
+          dto: { ...dto, nestedTransaction: { ...nestedTransaction, value } },
+          authPayload,
+        }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Nested transaction does not match the hash it approves',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        message: 'Nested transaction not hashed',
+        chainId,
+        safeVersion: childSafe.version,
+        errorName: 'SyntaxError',
+      });
+      expect(loggingService.debug).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects with 409 a note on a transaction that already exists, before proposing', async () => {
+      const dto = proposal();
+      safeRepository.hasMultisigTransaction.mockResolvedValue(true);
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'A Workspace note can only be written when its transaction is proposed',
+          HttpStatus.CONFLICT,
+        ),
+      );
+      expect(safeRepository.hasMultisigTransaction).toHaveBeenCalledWith({
+        safeTxHash: dto.safeTxHash,
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 409 a note on a nested proposal whose child transaction already exists, before proposing', async () => {
+      const { dto, childHash } = nestedProposal({
+        chainId,
+        parent: safeAddress,
+      });
+      safeRepository.hasMultisigTransaction.mockImplementation(
+        ({ safeTxHash }) => Promise.resolve(safeTxHash === childHash),
+      );
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'A Workspace note can only be written when its transaction is proposed',
+          HttpStatus.CONFLICT,
+        ),
+      );
+      expect(safeRepository.hasMultisigTransaction).toHaveBeenCalledWith({
+        safeTxHash: childHash,
+      });
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('does not look the transaction up without a note', async () => {
+      transactionsService.getProposedTransactionDetails.mockResolvedValue(
+        transactionDetails(safeAddress),
+      );
+
+      await target.propose({
+        spaceId,
+        chainId,
+        safeAddress,
+        dto: proposal(null),
+        authPayload,
+      });
+
+      expect(safeRepository.hasMultisigTransaction).not.toHaveBeenCalled();
+      expect(transactionsService.submitProposal).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects with 403 a nested proposal whose parent Safe does not own the child, before proposing', async () => {
+      const { dto } = nestedProposal({
+        chainId,
+        parent: getAddress(faker.finance.ethereumAddress()),
+      });
+
+      await expect(
+        target.propose({ spaceId, chainId, safeAddress, dto, authPayload }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'The proposing Safe is not an owner of the nested Safe',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(transactionsService.submitProposal).not.toHaveBeenCalled();
+      expect(notesRepository.create).not.toHaveBeenCalled();
+    });
+
     it('does not check the nested transaction when there is no note', async () => {
       const { dto } = nestedProposal({
         chainId,
+        parent: safeAddress,
         approvedHash: safeTxHashBuilder(),
       });
       transactionsService.getProposedTransactionDetails.mockResolvedValue(
