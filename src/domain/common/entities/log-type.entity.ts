@@ -27,6 +27,7 @@ export enum LogType {
   MemoryMiss = 'MEMORY_MISS',
   MessagePropose = 'MESSAGE_PROPOSE',
   MonthEndCaptureError = 'MONTH_END_CAPTURE_ERROR',
+  MonthEndChainNotFound = 'MONTH_END_CHAIN_NOT_FOUND',
   MonthEndCaptureRun = 'MONTH_END_CAPTURE_RUN',
   MessageValidity = 'MESSAGE_VALIDITY',
   NotificationError = 'NOTIFICATION_ERROR',
