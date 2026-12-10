@@ -3,7 +3,7 @@
 import { faker } from '@faker-js/faker';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource, type Repository } from 'typeorm';
-import { type Address, getAddress } from 'viem';
+import { type Address, getAddress, type Hex } from 'viem';
 import type { MockedObject } from 'vitest';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
@@ -31,7 +31,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
   let repository: SafePolicyGuardConfigurationRequestsRepository;
   let dbRepository: Repository<PolicyConfigurationRequest>;
 
-  const retentionDays = 60;
   /** A real Space per test: `space_id` is a foreign key to `spaces`. */
   let spaceId: number;
   const testDatabaseName = faker.string.alpha({ length: 10, casing: 'lower' });
@@ -56,6 +55,7 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     spaceId?: number;
     chainId?: string;
     safeAddress?: Address;
+    safeTxHash?: Hex;
     configurations?: StorableRequest['configurations'];
   }): StorableRequest {
     const configurations = args?.configurations ?? [
@@ -67,10 +67,32 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       chainId: args?.chainId ?? '11155111',
       safeAddress:
         args?.safeAddress ?? getAddress(faker.finance.ethereumAddress()),
+      safeTxHash: args?.safeTxHash ?? randomHash(),
       root: configurationRoot(configurations),
       configurations,
       createdBy: faker.number.int({ min: 1, max: 1000 }),
     };
+  }
+
+  function randomHash(): Hex {
+    return faker.string.hexadecimal({ length: 64, casing: 'lower' }) as Hex;
+  }
+
+  /** Inserts a row as stored before the transaction hash was kept. */
+  async function insertRowWithoutHash(request: StorableRequest): Promise<void> {
+    await postgresDatabaseService
+      .getDataSource()
+      .query(
+        `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "root", "configurations", "created_by") VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          request.spaceId,
+          request.chainId,
+          request.safeAddress,
+          request.root,
+          JSON.stringify(request.configurations),
+          request.createdBy,
+        ],
+      );
   }
 
   /** Inserts an active Space and returns its id. */
@@ -116,9 +138,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         if (key === 'db.migrator.retryAfterMs') {
           return testConfiguration.db.migrator.retryAfterMs;
         }
-        if (key === 'policies.configurationRequestRetentionDays') {
-          return retentionDays;
-        }
       }),
     } as MockedObject<ConfigService>;
 
@@ -137,7 +156,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     encryptionService = createMockSpaceEncryptionService();
     repository = new SafePolicyGuardConfigurationRequestsRepository(
       postgresDatabaseService,
-      mockConfigService,
       encryptionService,
     );
     spaceId = await insertSpace();
@@ -190,6 +208,8 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         chainId: request.chainId,
         safeAddress: request.safeAddress,
         safeAddressIndex: null,
+        safeTxHash: request.safeTxHash,
+        safeTxHashIndex: null,
         root: request.root,
         createdBy: request.createdBy,
       });
@@ -216,7 +236,41 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       );
     });
 
-    it('should not store a re-submission again', async () => {
+    it('should store the transaction hash ciphertext and blind index when encryption is enabled', async () => {
+      const request = storableRequest();
+      const ciphertext = `kms:v1:${faker.string.alphanumeric(32)}`;
+      const hashIndex = faker.string.hexadecimal({ length: 64 });
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptPolicyRequestSafeTxHash.mockResolvedValue(
+        ciphertext,
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockReturnValue(hashIndex);
+
+      await repository.create(request);
+
+      const [stored] = await dbRepository.find();
+      expect(stored.safeTxHash).toBe(ciphertext);
+      expect(stored.safeTxHashIndex).toBe(hashIndex);
+      expect(
+        encryptionService.encryptPolicyRequestSafeTxHash,
+      ).toHaveBeenCalledWith(request.spaceId, request.safeTxHash);
+    });
+
+    it('should store the transaction hash in lowercase', async () => {
+      const hash = randomHash();
+      const request = storableRequest({
+        safeTxHash: `0x${hash.slice(2).toUpperCase()}`,
+      });
+
+      await repository.create(request);
+
+      const [stored] = await dbRepository.find();
+      expect(stored.safeTxHash).toBe(hash);
+    });
+
+    it('should not store a re-submission of the same transaction again', async () => {
       const request = storableRequest();
 
       await repository.create(request);
@@ -226,6 +280,43 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       expect(stored).toHaveLength(1);
       // the first write wins; a retry does not rewrite the row
       expect(stored[0].createdBy).toBe(request.createdBy);
+    });
+
+    it('should not store a re-submission of the same transaction again when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      // the ciphertext differs per encryption; only the index can match
+      encryptionService.encryptPolicyRequestSafeTxHash.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+
+      await repository.create(request);
+      await repository.create(request);
+
+      await expect(dbRepository.count()).resolves.toBe(1);
+    });
+
+    it('should store a row for each transaction of the same root', async () => {
+      const request = storableRequest();
+
+      await repository.create(request);
+      await repository.create({ ...request, safeTxHash: randomHash() });
+
+      await expect(dbRepository.count()).resolves.toBe(2);
+    });
+
+    it('should store a transaction of a root stored without a transaction hash', async () => {
+      const request = storableRequest();
+      await insertRowWithoutHash(request);
+
+      await repository.create(request);
+
+      await expect(dbRepository.count()).resolves.toBe(2);
     });
 
     it('should store the same root of a Safe for each Space', async () => {
@@ -260,35 +351,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
-  describe('prune', () => {
-    it('should delete only the requests older than the retention', async () => {
-      const expired = storableRequest();
-      // `created_at` is not insertable through the entity.
-      await postgresDatabaseService
-        .getDataSource()
-        .query(
-          `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "root", "configurations", "created_by", "created_at") VALUES ($1, $2, $3, $4, $5, $6, NOW() - make_interval(days => $7))`,
-          [
-            expired.spaceId,
-            expired.chainId,
-            expired.safeAddress,
-            expired.root,
-            JSON.stringify(expired.configurations),
-            expired.createdBy,
-            retentionDays + 1,
-          ],
-        );
-      const recent = storableRequest();
-      await repository.create(recent);
-
-      await repository.prune();
-
-      await expect(dbRepository.find()).resolves.toEqual([
-        expect.objectContaining({ root: recent.root }),
-      ]);
-    });
-  });
-
   describe('table constraints', () => {
     it('should delete the stored requests of a deleted space', async () => {
       const request = storableRequest();
@@ -305,6 +367,39 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         dbRepository.countBy({ spaceId: otherSpaceId }),
       ).resolves.toBe(1);
     });
+
+    it.each([
+      ['plaintext', null],
+      ['encrypted', faker.string.hexadecimal({ length: 64 })],
+    ])(
+      'should reject a second %s row for the same transaction and root',
+      async (_, safeAddressIndex) => {
+        const request = storableRequest();
+        const hashIndex = safeAddressIndex && randomHash();
+        const insert = (): Promise<unknown> =>
+          postgresDatabaseService
+            .getDataSource()
+            .query(
+              `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "safe_address_index", "safe_tx_hash", "safe_tx_hash_index", "root", "configurations", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+              [
+                request.spaceId,
+                request.chainId,
+                request.safeAddress,
+                safeAddressIndex,
+                request.safeTxHash,
+                hashIndex,
+                request.root,
+                JSON.stringify(request.configurations),
+                request.createdBy,
+              ],
+            );
+        await insert();
+
+        await expect(insert()).rejects.toThrow(
+          'duplicate key value violates unique constraint',
+        );
+      },
+    );
 
     it('should reject an update of a stored request', async () => {
       const request = storableRequest();
@@ -347,6 +442,52 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
           createdAt: expect.any(Date),
         })),
       );
+    });
+
+    it('should return a root requested by several transactions once, as its latest request', async () => {
+      const first = storableRequest();
+      const latest = { ...first, safeTxHash: randomHash() };
+      await repository.create(first);
+      await repository.create(latest);
+      const other = storableRequest({ safeAddress: first.safeAddress });
+      await repository.create(other);
+
+      const stored = await repository.findBySafes({
+        spaceId,
+        safes: [{ chainId: first.chainId, address: first.safeAddress }],
+      });
+
+      const [, latestRow] = await dbRepository.find({
+        where: { root: first.root },
+        order: { createdAt: 'ASC', id: 'ASC' },
+      });
+      expect(stored.map(({ root }) => root)).toStrictEqual(
+        expect.arrayContaining([first.root, other.root]),
+      );
+      expect(stored).toHaveLength(2);
+      expect(stored.find(({ root }) => root === first.root)?.createdAt).toEqual(
+        latestRow.createdAt,
+      );
+    });
+
+    it('should return a request stored without a transaction hash', async () => {
+      const request = storableRequest();
+      await insertRowWithoutHash(request);
+
+      await expect(
+        repository.findBySafes({
+          spaceId,
+          safes: [{ chainId: request.chainId, address: request.safeAddress }],
+        }),
+      ).resolves.toStrictEqual([
+        {
+          chainId: request.chainId,
+          safeAddress: request.safeAddress,
+          root: request.root,
+          configurations: request.configurations,
+          createdAt: expect.any(Date),
+        },
+      ]);
     });
 
     it('should not return the requests of another Space', async () => {
@@ -418,6 +559,19 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       );
     });
 
+    it('should return a root requested by several transactions once', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.create({ ...request, safeTxHash: randomHash() });
+
+      await expect(
+        repository.findRootsBySafe({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+        }),
+      ).resolves.toStrictEqual([request.root]);
+    });
+
     it('should not return the roots of another Space', async () => {
       const request = storableRequest({ spaceId: await insertSpace() });
       await repository.create(request);
@@ -461,7 +615,106 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
+  describe('exists', () => {
+    it('should find a stored transaction and root, whatever the hash case', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.exists({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          safeTxHash: `0x${request.safeTxHash.slice(2).toUpperCase()}`,
+          root: request.root,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it('should not find another transaction of a stored root', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.exists({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          safeTxHash: randomHash(),
+          root: request.root,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it('should not find a stored transaction under another root', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.exists({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          safeTxHash: request.safeTxHash,
+          root: storableRequest().root,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it('should not find the transaction of the Safe in another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await expect(
+        repository.exists({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          safeTxHash: request.safeTxHash,
+          root: request.root,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it('should match the transaction by its blind index when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      encryptionService.encryptPolicyRequestSafeTxHash.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      await repository.create(request);
+
+      await expect(
+        repository.exists({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          safeTxHash: request.safeTxHash,
+          root: request.root,
+        }),
+      ).resolves.toBe(true);
+    });
+  });
+
   describe('delete', () => {
+    it('should delete every transaction of the given root', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.create({ ...request, safeTxHash: randomHash() });
+      await insertRowWithoutHash(request);
+
+      await repository.delete({
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      });
+
+      await expect(dbRepository.count()).resolves.toBe(0);
+    });
+
     it('should delete only the given root of the Safe', async () => {
       const deleted = storableRequest();
       const kept = storableRequest({ safeAddress: deleted.safeAddress });

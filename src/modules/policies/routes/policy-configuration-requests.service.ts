@@ -68,8 +68,10 @@ export class PolicyConfigurationRequestsService {
   /**
    * Stores the configurations of a request once an owner backs their root: a
    * Safe transaction requesting it on the Safe's policy guard, signed by a
-   * current owner. Re-submitting a stored root is a no-op. Only a workspace
-   * whose plan grants `policies` may store one (402 otherwise).
+   * current owner. One row per transaction and root: re-submitting the same
+   * transaction is a no-op, another transaction for a stored root is stored
+   * too. Only a workspace whose plan grants `policies` may store one (402
+   * otherwise).
    */
   public async create(args: {
     spaceId: Space['id'];
@@ -96,11 +98,13 @@ export class PolicyConfigurationRequestsService {
       chainId: args.safe.chainId,
       configurations: args.payload.configurations,
     });
-    const stored = await this.configurationRequestsRepository.findRootsBySafe({
+    const isStored = await this.configurationRequestsRepository.exists({
       spaceId: args.spaceId,
       safe: args.safe,
+      safeTxHash: args.payload.safeTxHash,
+      root,
     });
-    if (stored.includes(root)) {
+    if (isStored) {
       return { root };
     }
 
@@ -109,12 +113,20 @@ export class PolicyConfigurationRequestsService {
       root,
       safeTxHash: args.payload.safeTxHash,
     });
-    await this.assertBelowCap({ safe: args.safe, stored });
+    const stored = await this.configurationRequestsRepository.findRootsBySafe({
+      spaceId: args.spaceId,
+      safe: args.safe,
+    });
+    // Another request of a stored root adds no root to the cap.
+    if (!stored.includes(root)) {
+      await this.assertBelowCap({ safe: args.safe, stored });
+    }
 
     await this.configurationRequestsRepository.create({
       spaceId: args.spaceId,
       chainId: args.safe.chainId,
       safeAddress: args.safe.address,
+      safeTxHash: args.payload.safeTxHash,
       root,
       configurations: args.payload.configurations,
       createdBy: userId,

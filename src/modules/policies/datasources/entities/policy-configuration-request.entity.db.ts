@@ -8,26 +8,28 @@ import type { PolicyConfigurationRequest as DomainPolicyConfigurationRequest } f
 import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
 
 /**
- * A stored `Configuration[]`, one row per Space, Safe and root.
+ * A stored `Configuration[]`, one row per Space, Safe, Safe transaction and
+ * root.
  *
  * Uniqueness is split by encryption mode, as in `space_safes`. Rows are
  * immutable; a database trigger rejects every `UPDATE`.
  */
 @Entity('policy_configuration_requests')
 @Index(
-  'UQ_PCR_space_chain_safe_root_plain',
-  ['spaceId', 'chainId', 'safeAddress', 'root'],
+  'UQ_PCR_space_chain_safe_tx_root_plain',
+  ['spaceId', 'chainId', 'safeAddress', 'safeTxHash', 'root'],
   { unique: true, where: 'safe_address_index IS NULL' },
 )
 @Index(
-  'UQ_PCR_space_chain_safeIndex_root',
-  ['spaceId', 'chainId', 'safeAddressIndex', 'root'],
+  'UQ_PCR_space_chain_safeIndex_txIndex_root',
+  ['spaceId', 'chainId', 'safeAddressIndex', 'safeTxHashIndex', 'root'],
   { unique: true, where: 'safe_address_index IS NOT NULL' },
 )
 @Index('IDX_PCR_space_id', ['spaceId'])
 @Index('IDX_PCR_created_at', ['createdAt'])
+@Index('IDX_PCR_root', ['root'])
 export class PolicyConfigurationRequest
-  implements DomainPolicyConfigurationRequest
+  implements Omit<DomainPolicyConfigurationRequest, 'safeTxHash'>
 {
   @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'PK_PCR_id' })
   public readonly id!: UUID;
@@ -61,6 +63,28 @@ export class PolicyConfigurationRequest
     update: false,
   })
   public readonly safeAddressIndex!: string | null;
+
+  /**
+   * The `requestConfiguration` Safe transaction the row was verified against:
+   * KMS ciphertext when encryption is enabled, else the lower-cased hash.
+   * NULL for rows stored before it was kept.
+   */
+  @Column({
+    name: 'safe_tx_hash',
+    type: 'text',
+    nullable: true,
+    update: false,
+  })
+  public readonly safeTxHash!: string | null;
+
+  /** Blind index of the hash; NULL when encryption is disabled. */
+  @Column({
+    name: 'safe_tx_hash_index',
+    type: 'text',
+    nullable: true,
+    update: false,
+  })
+  public readonly safeTxHashIndex!: string | null;
 
   /** `keccak256(abi.encode(configurations))`. */
   @Column({ type: 'varchar', length: 66, update: false })

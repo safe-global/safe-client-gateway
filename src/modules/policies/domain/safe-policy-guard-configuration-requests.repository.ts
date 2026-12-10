@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { type FindOptionsWhere, IsNull, LessThan } from 'typeorm';
+import { type FindOptionsWhere, IsNull } from 'typeorm';
 import type { Address, Hex } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
-import type { PolicyConfigurationRequest as DomainPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { NewPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import {
   type SafePolicyGuardConfiguration,
   SafePolicyGuardConfigurationSchema,
@@ -20,31 +18,28 @@ import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 export class SafePolicyGuardConfigurationRequestsRepository
   implements ISafePolicyGuardConfigurationRequestsRepository
 {
-  private readonly retentionDays: number;
-
   public constructor(
     @Inject(PostgresDatabaseService)
     private readonly db: PostgresDatabaseService,
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     @Inject(SpaceEncryptionService)
     private readonly spaceEncryptionService: SpaceEncryptionService,
-  ) {
-    this.retentionDays = this.configurationService.getOrThrow<number>(
-      'policies.configurationRequestRetentionDays',
-    );
-  }
+  ) {}
 
-  public async create(
-    args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
-  ): Promise<void> {
+  public async create(args: NewPolicyConfigurationRequest): Promise<void> {
+    const safeTxHash = this.normalizeHash(args.safeTxHash);
     const safeAddressIndex = this.spaceEncryptionService.safeAddressIndex(
       args.safeAddress,
     );
-    const safeAddress = await this.spaceEncryptionService.encryptSafeAddress(
-      args.spaceId,
-      args.safeAddress,
-    );
+    const [safeAddress, encryptedSafeTxHash] = await Promise.all([
+      this.spaceEncryptionService.encryptSafeAddress(
+        args.spaceId,
+        args.safeAddress,
+      ),
+      this.spaceEncryptionService.encryptPolicyRequestSafeTxHash(
+        args.spaceId,
+        safeTxHash,
+      ),
+    ]);
 
     await this.db.transaction(async (manager) => {
       // Serialises writes per Space and Safe, so a concurrent re-submission
@@ -53,33 +48,52 @@ export class SafePolicyGuardConfigurationRequestsRepository
         `${args.spaceId}:${args.chainId}:${args.safeAddress}`,
       ]);
       const repository = manager.getRepository(PolicyConfigurationRequest);
-      const safe = this.safeMatch({ ...args, safeAddressIndex });
+      const match = this.transactionMatch({
+        spaceId: args.spaceId,
+        chainId: args.chainId,
+        safeAddress: args.safeAddress,
+        safeAddressIndex,
+        safeTxHash,
+        root: args.root,
+      });
 
-      // Re-submitting a stored root is a no-op.
-      if (await repository.existsBy({ ...safe, root: args.root })) {
+      // Re-submitting a stored transaction and root is a no-op.
+      if (await repository.existsBy(match)) {
         return;
       }
       await repository.insert({
         ...args,
         safeAddress: safeAddress as Address,
         safeAddressIndex,
+        safeTxHash: encryptedSafeTxHash,
+        safeTxHashIndex:
+          this.spaceEncryptionService.policyRequestSafeTxHashIndex(safeTxHash),
       });
     });
   }
 
-  /** Deletes the requests stored longer than the retention period. */
-  @Cron(CronExpression.EVERY_DAY_AT_3AM, {
-    disabled: process.env.NODE_ENV === 'test',
-  })
-  public async prune(): Promise<void> {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - this.retentionDays);
-
+  public async exists(args: {
+    spaceId: number;
+    safe: SafeRef;
+    safeTxHash: Hex;
+    root: Hex;
+  }): Promise<boolean> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    await repository.delete({ createdAt: LessThan(cutoff) });
+    return await repository.existsBy(
+      this.transactionMatch({
+        spaceId: args.spaceId,
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
+          args.safe.address,
+        ),
+        safeTxHash: this.normalizeHash(args.safeTxHash),
+        root: args.root,
+      }),
+    );
   }
 
-  /** The roots stored for {@link args.safe} in one Space, without configurations. */
+  /** The distinct roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
@@ -96,12 +110,13 @@ export class SafePolicyGuardConfigurationRequestsRepository
         ),
       }),
     });
-    return rows.map(({ root }) => HexSchema.parse(root));
+    return [...new Set(rows.map(({ root }) => HexSchema.parse(root)))];
   }
 
   /**
-   * The configurations stored for {@link args.safes} in one Space, oldest
-   * first, in one query matched like {@link create} matches a Safe.
+   * The configurations stored for {@link args.safes} in one Space, the latest
+   * request per root, oldest first, in one query matched like {@link create}
+   * matches a Safe.
    */
   public async findBySafes(args: {
     spaceId: number;
@@ -130,26 +145,36 @@ export class SafePolicyGuardConfigurationRequestsRepository
           safeAddressIndex: index,
         }),
       ),
-      order: { createdAt: 'ASC' },
+      order: { createdAt: 'ASC', id: 'ASC' },
     });
 
+    // Several transactions can request one root: the latest stands for it.
+    const latestPerRoot = new Map(
+      rows.map((row) => [
+        `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}:${row.root}`,
+        row,
+      ]),
+    );
+
     // The stored address may be ciphertext; report the one the caller asked for.
-    return rows.flatMap((row) => {
-      const match = safesByKey.get(
-        `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
-      );
-      return match
-        ? [
-            SafePolicyGuardConfigurationSchema.parse({
-              chainId: row.chainId,
-              safeAddress: match.safe.address,
-              root: row.root,
-              configurations: row.configurations,
-              createdAt: row.createdAt,
-            }),
-          ]
-        : [];
-    });
+    return [...latestPerRoot.values()]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .flatMap((row) => {
+        const match = safesByKey.get(
+          `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
+        );
+        return match
+          ? [
+              SafePolicyGuardConfigurationSchema.parse({
+                chainId: row.chainId,
+                safeAddress: match.safe.address,
+                root: row.root,
+                configurations: row.configurations,
+                createdAt: row.createdAt,
+              }),
+            ]
+          : [];
+      });
   }
 
   /** Deletes the request stored under {@link args.root}, matched like {@link create}. */
@@ -170,6 +195,33 @@ export class SafePolicyGuardConfigurationRequestsRepository
       }),
       root: args.root,
     });
+  }
+
+  /**
+   * Matches the row of one transaction and root of a Safe, as stored by
+   * {@link create}: the hash in plaintext without encryption, else its index.
+   */
+  private transactionMatch(args: {
+    spaceId: number;
+    chainId: string;
+    safeAddress: Address;
+    safeAddressIndex: string | null;
+    safeTxHash: Hex;
+    root: Hex;
+  }): FindOptionsWhere<PolicyConfigurationRequest> {
+    const safeTxHashIndex =
+      this.spaceEncryptionService.policyRequestSafeTxHashIndex(args.safeTxHash);
+    return {
+      ...this.safeMatch(args),
+      ...(safeTxHashIndex === null
+        ? { safeTxHash: args.safeTxHash }
+        : { safeTxHashIndex }),
+      root: args.root,
+    };
+  }
+
+  private normalizeHash(safeTxHash: Hex): Hex {
+    return `0x${safeTxHash.slice(2).toLowerCase()}`;
   }
 
   /**

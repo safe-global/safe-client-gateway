@@ -180,6 +180,22 @@ export class SpaceEncryptionService {
   }
 
   /**
+   * Encrypts the safeTxHash of a policy configuration request under the space
+   * scope. The caller lowercases the hash first, so its index matches any
+   * casing.
+   */
+  async encryptPolicyRequestSafeTxHash(
+    spaceId: number,
+    safeTxHash: string,
+  ): Promise<string> {
+    return await this.kmsEncryption.encrypt(safeTxHash, this.context(spaceId));
+  }
+
+  policyRequestSafeTxHashIndex(safeTxHash: string): string | null {
+    return this.kmsEncryption.blindIndex(safeTxHash);
+  }
+
+  /**
    * Encrypts a Workspace transaction note's Safe address, safeTxHash and
    * text under the space scope, with a blind index for the hash. The caller
    * lowercases the hash first, so its index matches any casing.
