@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import type { Address, Hex } from 'viem';
 import {
   type ConfigurationRequest,
+  ConfigurationRequestKind,
   ConfigurationRequestStatus,
   type LinkedTransaction,
 } from '#/modules/policies/domain/entities/configuration-request.entity';
@@ -76,6 +77,12 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
     description: 'The Safe transaction the request was stored for: its id',
   })
   public readonly safeTxHash!: Hex;
+  @ApiProperty({
+    enum: Object.values(ConfigurationRequestKind),
+    description:
+      '`request`: `requestConfiguration`, then `applyConfiguration` after the delay. `setup`: `configureImmediately`, applied as it executes.',
+  })
+  public readonly kind!: ConfigurationRequestKind;
   @ApiProperty({
     type: String,
     nullable: true,

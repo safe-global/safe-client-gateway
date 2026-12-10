@@ -4,6 +4,7 @@ import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
   ACTIVE_CONFIGURATION_REQUEST_STATUSES,
   type ConfigurationRequest,
+  ConfigurationRequestKind,
   ConfigurationRequestStatus,
   type LinkedTransaction,
 } from '#/modules/policies/domain/entities/configuration-request.entity';
@@ -89,6 +90,7 @@ export function resolveConfigurationRequests(args: {
     const item: ConfigurationRequest = {
       safe: args.safe,
       safeTxHash: request.safeTxHash,
+      kind: ConfigurationRequestKind.Request,
       guard: null,
       root: request.root,
       configurations: request.configurations,
