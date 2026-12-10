@@ -26,6 +26,7 @@ import {
   toPolicyIndexerVariables,
 } from '#/modules/policies/datasources/policy-indexer.query';
 import {
+  MetaProgressSchema,
   policyIndexerResponseSchema,
   ROOT_EVENT_ROW_FIELDS,
   ROW_FIELDS,
@@ -251,7 +252,7 @@ export class PolicyIndexerApi {
       throw new Error('Policy indexer answered without data');
     }
 
-    return response.data as T;
+    return response.data;
   }
 
   private async cachedSlice<T extends IndexerRows>(
@@ -270,7 +271,7 @@ export class PolicyIndexerApi {
       // A shape written by an older release. Treat it as a miss rather than
       // failing the read; the fresh answer overwrites it.
       this.loggingService.debug({
-        message: 'Discarded an unreadable cached policy state',
+        message: 'Discarded an unreadable cached policy indexer slice',
         chainId: safe.chainId,
         safeAddress: safe.address,
       });
@@ -301,7 +302,7 @@ export class PolicyIndexerApi {
 
     if (invalidationTimeMs !== null && invalidationTimeMs >= fetchStartTimeMs) {
       this.loggingService.debug({
-        message: 'Skipped caching Safe policy state',
+        message: 'Skipped caching a policy indexer slice',
         chainId: safe.chainId,
         safeAddress: safe.address,
       });
@@ -333,27 +334,36 @@ export class PolicyIndexerApi {
   /**
    * Reassembles slices into one response.
    *
-   * `_meta` is deduplicated by chain, since every slice of a chain carries it.
+   * `_meta` is deduplicated by chain. Slices are cached at different times, so
+   * the least progress of a chain is kept: a later one would claim blocks that
+   * an older slice's rows were not read up to.
    */
   private merge<T extends IndexerRows>(
     spec: IndexerRead<T>,
     slices: ReadonlyArray<T>,
   ): T {
     const merged = this.emptyRows(spec);
-    const chains = new Set<number>();
+    const metaByChain = new Map<number, { row: unknown; progress: number }>();
 
     for (const slice of slices) {
       for (const meta of slice._meta) {
-        const location = RowLocationSchema.safeParse(meta);
-        if (location.success && !chains.has(location.data.chainId)) {
-          chains.add(location.data.chainId);
-          merged._meta.push(meta);
+        const progress = MetaProgressSchema.safeParse(meta);
+        if (!progress.success) {
+          continue;
+        }
+        const kept = metaByChain.get(progress.data.chainId);
+        if (!kept || progress.data.progressBlock < kept.progress) {
+          metaByChain.set(progress.data.chainId, {
+            row: meta,
+            progress: progress.data.progressBlock,
+          });
         }
       }
       for (const field of spec.fields) {
         merged[field].push(...slice[field]);
       }
     }
+    merged._meta.push(...[...metaByChain.values()].map(({ row }) => row));
 
     return merged;
   }
@@ -389,8 +399,8 @@ export class PolicyIndexerApi {
   }
 
   private emptyRows<T extends IndexerRows>(spec: IndexerRead<T>): T {
-    return Object.fromEntries(
-      ['_meta', ...spec.fields].map((field) => [field, []]),
-    ) as unknown as T;
+    return spec.schema.parse(
+      Object.fromEntries(['_meta', ...spec.fields].map((field) => [field, []])),
+    );
   }
 }

@@ -3,6 +3,7 @@ import { faker } from '@faker-js/faker';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
@@ -865,6 +866,41 @@ describe('PolicyIndexerApi', () => {
       );
     });
 
+    it('should keep the lowest progress of a chain read from several slices', async () => {
+      const ahead = safeRef(SEPOLIA);
+      const behind = safeRef(SEPOLIA);
+      const progressBlock = faker.number.int({ min: 1_000, max: 1_000_000 });
+      const aheadMeta = rawIndexerMetaBuilder()
+        .with('chainId', Number(SEPOLIA))
+        .with('progressBlock', progressBlock + 1)
+        .build();
+      const behindMeta = rawIndexerMetaBuilder()
+        .with('chainId', Number(SEPOLIA))
+        .with('progressBlock', progressBlock)
+        .build();
+      const sliceByKey = new Map([
+        [cacheKey(ahead), aheadMeta],
+        [cacheKey(behind), behindMeta],
+      ]);
+      mockCacheService.hGet.mockImplementation((cacheDir: CacheDir) => {
+        const sliceMeta = sliceByKey.get(cacheDir.key);
+        return Promise.resolve(
+          sliceMeta
+            ? JSON.stringify(
+                rawPolicyIndexerRootEventsResponse({ _meta: [sliceMeta] }),
+              )
+            : null,
+        );
+      });
+
+      const result = await target.getRootEvents({ safes: [ahead, behind] });
+
+      expect(mockNetworkService.post).not.toHaveBeenCalled();
+      expect(result).toStrictEqual(
+        rawPolicyIndexerRootEventsResponse({ _meta: [behindMeta] }),
+      );
+    });
+
     it('should cache a safe without root events as an empty slice', async () => {
       const safe = safeRef(SEPOLIA);
       const sepoliaMeta = meta(SEPOLIA);
@@ -906,7 +942,6 @@ describe('PolicyIndexerApi', () => {
       // (hooks.repository.spec.ts), so this is what drops the root events then.
       const safe = safeRef(SEPOLIA);
       await target.getRootEvents({ safes: [safe] });
-      const [[rootEventsCacheDir]] = mockCacheService.hGet.mock.calls;
 
       await target.clearState({
         chainId: safe.chainId,
@@ -914,7 +949,10 @@ describe('PolicyIndexerApi', () => {
       });
 
       expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
-        rootEventsCacheDir.key,
+        CacheRouter.getPolicyIndexerRootEventsCacheDir({
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        }).key,
       );
     });
   });

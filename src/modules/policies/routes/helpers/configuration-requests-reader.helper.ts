@@ -29,7 +29,7 @@ import {
 import { readTransactionQueue } from '#/modules/policies/routes/helpers/transaction-queue.helper';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
-import { isNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
+import { isTransactionNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 
@@ -41,6 +41,7 @@ import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 @Injectable()
 export class ConfigurationRequestsReader {
   private readonly batchSize: number;
+  private readonly indexingGracePeriodMs: number;
 
   public constructor(
     @Inject(ISafePolicyGuardConfigurationRequestsRepository)
@@ -58,11 +59,17 @@ export class ConfigurationRequestsReader {
   ) {
     this.batchSize =
       configurationService.getOrThrow<number>('policies.batchSize');
+    this.indexingGracePeriodMs = configurationService.getOrThrow<number>(
+      'transactions.statusIndexingGracePeriodMs',
+    );
   }
 
   /**
    * One item per stored request of {@link safes} that has a Safe transaction.
    * A Safe whose transactions could not be read is left out and logged.
+   *
+   * The Safes are read one after another, so that the upstream calls of each,
+   * batched by `policies.batchSize`, stay within that cap.
    *
    * @param args.now Unix seconds.
    */
@@ -83,8 +90,11 @@ export class ConfigurationRequestsReader {
       return [];
     }
 
-    const events = await this.rootEventsOrNone(safes);
-    const results = await batched(safes, this.batchSize, (safe) =>
+    const events = await this.rootEventsOrNone({
+      spaceId: args.spaceId,
+      safes,
+    });
+    const results = await batched(safes, 1, (safe) =>
       this.readSafe({
         safe,
         requests: requests.filter((request) => isOfSafe(request, safe)),
@@ -111,15 +121,20 @@ export class ConfigurationRequestsReader {
    * The root events of {@link safes}, or none when the indexer cannot be
    * read: an executed request then reads as processing, never as failed.
    */
-  private async rootEventsOrNone(
-    safes: ReadonlyArray<SafeRef>,
-  ): Promise<PolicyIndexerRootEvents> {
+  private async rootEventsOrNone(args: {
+    spaceId: Space['id'];
+    safes: ReadonlyArray<SafeRef>;
+  }): Promise<PolicyIndexerRootEvents> {
     try {
-      return await this.policyIndexerRepository.getRootEvents({ safes });
+      return await this.policyIndexerRepository.getRootEvents({
+        safes: args.safes,
+      });
     } catch (error) {
       this.loggingService.warn({
         message:
           'Could not read the root events, reporting executed configuration requests as processing',
+        spaceId: args.spaceId,
+        safeCount: args.safes.length,
         error: asError(error).message,
       });
       return {
@@ -170,6 +185,7 @@ export class ConfigurationRequestsReader {
         queue,
         events: args.events,
       }),
+      indexingGracePeriodMs: this.indexingGracePeriodMs,
       now: args.now,
     });
   }
@@ -190,7 +206,7 @@ export class ConfigurationRequestsReader {
           safeTransactionHash: hash,
         });
       } catch (error) {
-        if (isNotFound(error)) {
+        if (isTransactionNotFound(error)) {
           return null;
         }
         throw error;
@@ -269,13 +285,22 @@ export class ConfigurationRequestsReader {
         if (!guards.some((guard) => isAddressEqual(guard, call.to))) {
           return [];
         }
-        const rootCall = this.rootCallOf(call.data);
+        const rootCall = this.rootCallOf({
+          chainId: args.chainId,
+          safeTxHash: transaction.safeTxHash,
+          data: call.data,
+        });
         return rootCall ? [{ ...rootCall, guard: call.to, transaction }] : [];
       }),
     );
   }
 
-  private rootCallOf(data: Hex): Pick<QueuedRootCall, 'kind' | 'root'> | null {
+  private rootCallOf(args: {
+    chainId: string;
+    safeTxHash: Hex;
+    data: Hex;
+  }): Pick<QueuedRootCall, 'kind' | 'root'> | null {
+    const { data } = args;
     try {
       const decoded = this.safePolicyGuardDecoder.decodeFunctionData({ data });
       if (decoded.functionName === 'invalidateRoot') {
@@ -289,7 +314,13 @@ export class ConfigurationRequestsReader {
       return configurations
         ? { kind: 'apply', root: configurationRoot(configurations) }
         : null;
-    } catch {
+    } catch (error) {
+      this.loggingService.debug({
+        message: 'Could not decode a queued call to a SafePolicyGuard',
+        chainId: args.chainId,
+        safeTxHash: args.safeTxHash,
+        error: asError(error).message,
+      });
       return null;
     }
   }
