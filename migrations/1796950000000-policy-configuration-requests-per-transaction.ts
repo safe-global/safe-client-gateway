@@ -10,7 +10,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  *   when encryption is enabled, otherwise the plaintext hash and NULL.
  * - Rows stored before keep a NULL hash. NULLs are distinct in a unique
  *   index, so they stay one per root as they were written.
- * - `root` is indexed: requests are now looked up by root across transactions.
+ * - `IDX_PCR_created_at` served the removed retention prune and nothing else.
  */
 export class PolicyConfigurationRequestsPerTransaction1796950000000
   implements MigrationInterface
@@ -29,9 +29,7 @@ export class PolicyConfigurationRequestsPerTransaction1796950000000
     await queryRunner.query(
       `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safeIndex_txIndex_root" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address_index", "safe_tx_hash_index", "root") WHERE "safe_address_index" IS NOT NULL`,
     );
-    await queryRunner.query(
-      `CREATE INDEX "IDX_PCR_root" ON "policy_configuration_requests" ("root")`,
-    );
+    await queryRunner.query(`DROP INDEX "IDX_PCR_created_at"`);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
@@ -45,7 +43,9 @@ export class PolicyConfigurationRequestsPerTransaction1796950000000
         AND "older"."root" = "newer"."root"
         AND ("older"."created_at", "older"."id") < ("newer"."created_at", "newer"."id")
     `);
-    await queryRunner.query(`DROP INDEX "IDX_PCR_root"`);
+    await queryRunner.query(
+      `CREATE INDEX "IDX_PCR_created_at" ON "policy_configuration_requests" ("created_at")`,
+    );
     await queryRunner.query(
       `DROP INDEX "UQ_PCR_space_chain_safeIndex_txIndex_root"`,
     );
