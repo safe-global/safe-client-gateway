@@ -23,6 +23,7 @@ import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.en
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import type { PendingPolicy } from '#/modules/policies/domain/entities/pending-policy.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
+import { ConfigurationRequestDto } from '#/modules/policies/routes/entities/configuration-request.dto.entity';
 import {
   PendingDelayedGuardPoliciesDto,
   PendingGuardInstallationDto,
@@ -195,6 +196,48 @@ export class SpacePoliciesController {
       safes,
       types,
       includeGuardInstallation,
+      authPayload,
+    });
+  }
+
+  @ApiOperation({
+    summary: 'Get the configuration requests of Safes in a Space',
+    description:
+      'Returns one item per stored configuration request of every Safe in the Space, with its status and its linked Safe transactions: its own, and the `applyConfiguration` and `invalidateRoot` calls of its root. A request whose Safe transaction neither the Queue Service nor the Transaction Service holds is omitted, as is every request of a Safe whose transactions could not be read. Requests stored before they were tied to a Safe transaction are not reported. Queued apply and cancel calls are detected only when made directly or one level inside a MultiSend batch, against a known SafePolicyGuard. An executed apply or cancel shows only once indexed. Empty while guard policies are disabled.',
+  })
+  @ApiParam({
+    name: 'spaceId',
+    type: 'string',
+    description: 'Space UUID',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @ApiQuery({
+    name: 'safes',
+    type: String,
+    required: false,
+    description:
+      "Narrow the read to a subset of the Space's Safes, comma-separated as `{chainId}:{safeAddress}`",
+    example: '11155111:0x0000000000000000000000000000000000000000',
+  })
+  @ApiOkResponse({ type: ConfigurationRequestDto, isArray: true })
+  @ApiBadRequestResponse({ description: 'Invalid space identifier' })
+  @ApiUnprocessableEntityResponse({
+    description: 'Invalid CAIP-10 address, or a Safe outside this space',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Access forbidden - authentication missing or invalid, or user is not a member of this space',
+  })
+  @Get('requests')
+  public async getConfigurationRequests(
+    @Param('spaceId', SpaceIdPipe) spaceId: number,
+    @Auth() authPayload: AuthPayload,
+    @Query('safes', new ValidationPipe(Caip10AddressesSchema.optional()))
+    safes?: Caip10Addresses,
+  ): Promise<Array<ConfigurationRequestDto>> {
+    return await this.policiesService.getSpaceConfigurationRequests({
+      spaceId,
+      safes,
       authPayload,
     });
   }

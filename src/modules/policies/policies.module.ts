@@ -16,6 +16,7 @@ import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/deco
 import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-indexer-repository.module';
 import { SafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
+import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import { DelayedGuardPoliciesMapper } from '#/modules/policies/routes/mappers/delayed-guard-policies.mapper';
 import { GuardInstallationMapper } from '#/modules/policies/routes/mappers/guard-installation.mapper';
@@ -60,6 +61,7 @@ import { UsersModule } from '#/modules/users/users.module';
     PoliciesService,
     PolicyConfigurationRequestsService,
     PolicyConfigurationRequestVerifier,
+    ConfigurationRequestsReader,
     SpaceEncryptionService,
     SpendingLimitMapper,
     ProposerMapper,

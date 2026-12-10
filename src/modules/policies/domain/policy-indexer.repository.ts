@@ -14,6 +14,10 @@ import {
   PolicyIndexerGuardEnforcedPolicySchema,
   type PolicyIndexerGuardPolicyKind,
   PolicyIndexerMetaSchema,
+  PolicyIndexerRootConfiguredSchema,
+  PolicyIndexerRootEventRowsSchema,
+  PolicyIndexerRootEventSchema,
+  type PolicyIndexerRootEvents,
   type PolicyIndexerRootRequest,
   PolicyIndexerRootRequestSchema,
   PolicyIndexerRowsSchema,
@@ -88,6 +92,50 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         response.ConfigurationRoot,
         'ConfigurationRoot',
       ).map((root) => this.withRequestedAt(root, rootRequests)),
+    };
+  }
+
+  public async getRootEvents(args: {
+    safes: ReadonlyArray<SafeRef>;
+  }): Promise<PolicyIndexerRootEvents> {
+    const safes = this.checksum(args.safes);
+
+    if (safes.length === 0) {
+      return {
+        meta: [],
+        roots: [],
+        configured: [],
+        applied: [],
+        invalidated: [],
+      };
+    }
+
+    const response = PolicyIndexerRootEventRowsSchema.parse(
+      await this.policyIndexerApi.getRootEvents({ safes }),
+    );
+
+    return {
+      meta: this.parseRows(PolicyIndexerMetaSchema, response._meta, '_meta'),
+      roots: this.parseRows(
+        PolicyIndexerConfigurationRootSchema,
+        response.ConfigurationRoot,
+        'ConfigurationRoot',
+      ),
+      configured: this.parseRows(
+        PolicyIndexerRootConfiguredSchema,
+        response.RootConfigured,
+        'RootConfigured',
+      ),
+      applied: this.parseRows(
+        PolicyIndexerRootEventSchema,
+        response.RootApplied,
+        'RootApplied',
+      ),
+      invalidated: this.parseRows(
+        PolicyIndexerRootEventSchema,
+        response.RootInvalidated,
+        'RootInvalidated',
+      ),
     };
   }
 

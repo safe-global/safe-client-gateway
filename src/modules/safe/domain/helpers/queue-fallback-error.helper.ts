@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { HttpStatus } from '@nestjs/common';
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 
 function isQueueUnavailable(error: unknown): error is DataSourceError {
@@ -11,9 +11,22 @@ function isQueueUnavailable(error: unknown): error is DataSourceError {
   );
 }
 
-function isNotFound(error: unknown): boolean {
+export function isNotFound(error: unknown): boolean {
   return (
     error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
+  );
+}
+
+/**
+ * Whether reading a Safe transaction failed because no service holds it. The
+ * Safe Queue Service path also reports a transaction of another chain as an
+ * HTTP 404.
+ */
+export function isTransactionNotFound(error: unknown): boolean {
+  return (
+    isNotFound(error) ||
+    (error instanceof HttpException &&
+      error.getStatus() === HttpStatus.NOT_FOUND)
   );
 }
 

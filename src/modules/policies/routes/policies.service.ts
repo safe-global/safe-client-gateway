@@ -19,6 +19,7 @@ import { IChainsRepository } from '#/modules/chains/domain/chains.repository.int
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { ActivePolicy } from '#/modules/policies/domain/entities/active-policy.entity';
+import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
 import type {
   PendingDelayedGuardPolicies,
   PendingPolicy,
@@ -46,9 +47,12 @@ import type {
   SafePolicyGuardConfigurationContext,
 } from '#/modules/policies/routes/entities/pending-read.entity';
 import type {
+  SpaceConfigurationRequestsRequest,
   SpacePendingPolicyRequest,
   SpacePolicyRequest,
 } from '#/modules/policies/routes/entities/space-policy-request.entity';
+import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
+import { readTransactionQueue } from '#/modules/policies/routes/helpers/transaction-queue.helper';
 import { DelayedGuardPoliciesMapper } from '#/modules/policies/routes/mappers/delayed-guard-policies.mapper';
 import { GuardInstallationMapper } from '#/modules/policies/routes/mappers/guard-installation.mapper';
 import { GuardPolicyMapper } from '#/modules/policies/routes/mappers/guard-policy.mapper';
@@ -67,12 +71,6 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
 
 @Injectable()
 export class PoliciesService {
-  /**
-   * Safety cap on the number of pages read from a single Safe's transaction
-   * queue to guard against an unbounded loop.
-   */
-  static readonly MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN = 10;
-
   private readonly batchSize: number;
   private readonly guardPoliciesEnabled: boolean;
 
@@ -104,6 +102,7 @@ export class PoliciesService {
     private readonly guardInstallationMapper: GuardInstallationMapper,
     private readonly immediateGuardPoliciesMapper: ImmediateGuardPoliciesMapper,
     private readonly delayedGuardPoliciesMapper: DelayedGuardPoliciesMapper,
+    private readonly configurationRequestsReader: ConfigurationRequestsReader,
   ) {
     this.batchSize =
       this.configurationService.getOrThrow<number>('policies.batchSize');
@@ -141,6 +140,26 @@ export class PoliciesService {
   }
 
   /**
+   * One item per stored configuration request of the Space's Safes, or the
+   * requested subset of them, with its status and linked transactions. None
+   * while guard policies are off.
+   */
+  public async getSpaceConfigurationRequests(
+    request: SpaceConfigurationRequestsRequest,
+  ): Promise<Array<ConfigurationRequest>> {
+    const spaceSafes = await this.spaceSafes(request);
+    if (!this.guardPoliciesEnabled) {
+      return [];
+    }
+
+    return await this.configurationRequestsReader.read({
+      spaceId: request.spaceId,
+      safes: spaceSafes,
+      now: toSecondsTimestamp(new Date()),
+    });
+  }
+
+  /**
    * The Safes of the Space, or the requested subset of them.
    *
    * @throws {UnprocessableEntityException} when a requested Safe is not in the
@@ -148,7 +167,7 @@ export class PoliciesService {
    * hold no policies.
    */
   private async spaceSafes(
-    request: SpacePolicyRequest,
+    request: SpaceConfigurationRequestsRequest,
   ): Promise<Array<SafeRef>> {
     const userId = getAuthenticatedUserIdOrFail(request.authPayload);
     await assertMember(this.membersRepository, request.spaceId, userId);
@@ -546,9 +565,8 @@ export class PoliciesService {
   /**
    * The pending policy changes of one Safe.
    *
-   * Reads the whole queue per Safe, capped at
-   * {@link PoliciesService.MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN} pages as a safety valve
-   * against a runaway queue.
+   * Reads the whole queue per Safe through {@link readTransactionQueue},
+   * which caps the pages read as a safety valve against a runaway queue.
    */
   private async pendingPoliciesForSafe(
     safe: SafeRef,
@@ -559,36 +577,13 @@ export class PoliciesService {
       address: safe.address,
     });
 
-    const transactions: Array<MultisigTransaction> = [];
-    let next: string | null = null;
-
-    for (
-      let page = 0;
-      page < PoliciesService.MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN;
-      page++
-    ) {
-      const queue = await this.safeRepository.getTransactionQueue({
-        chainId: safe.chainId,
-        safe: safeInfo,
-        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
-        offset: page * SAFE_QUEUE_SERVICE_MAX_LIMIT,
-      });
-      transactions.push(...queue.results);
-      next = queue.next;
-
-      if (!next) {
-        break;
-      }
-    }
-
-    if (next) {
-      this.loggingService.debug({
-        message: 'Truncated a Safe transaction queue at the page cap',
-        chainId: safe.chainId,
-        safeAddress: safe.address,
-        pages: PoliciesService.MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN,
-      });
-    }
+    const transactions = await readTransactionQueue({
+      safeRepository: this.safeRepository,
+      loggingService: this.loggingService,
+      chainId: safe.chainId,
+      safeAddress: safe.address,
+      safe: safeInfo,
+    });
 
     const policies: Array<PendingPolicy> = [];
 

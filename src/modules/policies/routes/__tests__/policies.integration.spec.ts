@@ -1762,6 +1762,90 @@ describe('Space Policies Controller', () => {
     });
   });
 
+  describe('GET /v1/spaces/:spaceId/policies/requests', () => {
+    function mockNoRootEvents(): void {
+      mockIndexer({
+        _meta: [rawIndexerMetaBuilder().build()],
+        ConfigurationRoot: [],
+        RootConfigured: [],
+        RootApplied: [],
+        RootInvalidated: [],
+      });
+    }
+
+    async function storeAndRead(): Promise<{
+      stored: Awaited<ReturnType<typeof payload>>;
+      body: Array<Record<string, unknown>>;
+    }> {
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      mockNoRootEvents();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      queuedTransactions.push(stored.transaction);
+      await request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(stored.body)
+        .expect(201);
+
+      const { body } = await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests`)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      return { stored, body };
+    }
+
+    it('should report a stored request with its queued transaction', async () => {
+      const { stored, body } = await storeAndRead();
+
+      expect(body).toEqual([
+        {
+          safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
+          safeTxHash: stored.transaction.safeTxHash.toLowerCase(),
+          kind: 'request',
+          guard: null,
+          root: stored.root,
+          configurations: stored.body.configurations,
+          status: 'queued',
+          requestedAt: null,
+          readyAt: null,
+          expiresAt: null,
+          createdAt: expect.any(Number),
+          transactions: {
+            request: {
+              safeTxHash: stored.transaction.safeTxHash,
+              transactionHash: null,
+              nonce: stored.transaction.nonce,
+              confirmations: 1,
+              confirmationsRequired: expect.any(Number),
+              isExecuted: false,
+              canRunNow: true,
+              executedAt: null,
+            },
+            apply: [],
+            cancel: [],
+          },
+        },
+      ]);
+    });
+
+    it('should reject a caller who is not signed in', async () => {
+      const { spaceId } = await createSpaceWithSafe({ withSafe: true });
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests`)
+        .expect(403);
+    });
+  });
+
   describe('GET /v1/spaces/:spaceId/policies/pending - guard policies', () => {
     const [guard] = getSafePolicyGuardDeployments(SEPOLIA_CHAIN_ID);
     const expiry = faker.number.int({ min: 3_600, max: 86_400 });
