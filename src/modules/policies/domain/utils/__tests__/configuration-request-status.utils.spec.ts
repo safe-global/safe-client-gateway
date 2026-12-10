@@ -186,6 +186,7 @@ describe('resolveConfigurationRequests', () => {
       expect(item).toEqual({
         safe,
         safeTxHash: request.safeTxHash,
+        kind: 'request',
         guard: null,
         root: request.root,
         configurations: request.configurations,

@@ -293,21 +293,45 @@ describe('ConfigurationRequestsReader', () => {
     );
   });
 
-  it('should fail when the indexer cannot be read', async () => {
+  it('should report executed requests as processing when the indexer cannot be read', async () => {
     const safe = safeRef();
-    const request = storedRequest(safe);
+    const [queued, executed] = [storedRequest(safe), storedRequest(safe)];
     arrange({
-      requests: [request],
-      transactions: [transactionOf(safe, request.safeTxHash)],
+      requests: [queued, executed],
+      transactions: [
+        transactionOf(safe, queued.safeTxHash),
+        transactionOf(safe, executed.safeTxHash, {
+          nonce: safeNonce - 1,
+          isExecuted: true,
+          isSuccessful: true,
+          blockNumber: faker.number.int({ min: 1 }),
+          transactionHash: hash(),
+        }),
+      ],
     });
-    const error = new DataSourceError(
-      'Unavailable',
-      HttpStatus.SERVICE_UNAVAILABLE,
+    policyIndexerRepository.getRootEvents.mockRejectedValue(
+      new DataSourceError('Unavailable', HttpStatus.SERVICE_UNAVAILABLE),
     );
-    policyIndexerRepository.getRootEvents.mockRejectedValue(error);
 
-    await expect(reader.read({ spaceId, safes: [safe], now })).rejects.toBe(
-      error,
+    const items = await reader.read({ spaceId, safes: [safe], now });
+
+    expect(
+      items.map(({ safeTxHash, status }) => ({ safeTxHash, status })),
+    ).toEqual([
+      {
+        safeTxHash: queued.safeTxHash,
+        status: ConfigurationRequestStatus.Queued,
+      },
+      {
+        safeTxHash: executed.safeTxHash,
+        status: ConfigurationRequestStatus.Processing,
+      },
+    ]);
+    expect(loggingService.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          'Could not read the root events, reporting executed configuration requests as processing',
+      }),
     );
   });
 

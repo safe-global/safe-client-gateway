@@ -83,7 +83,7 @@ export class ConfigurationRequestsReader {
       return [];
     }
 
-    const events = await this.policyIndexerRepository.getRootEvents({ safes });
+    const events = await this.rootEventsOrNone(safes);
     const results = await batched(safes, this.batchSize, (safe) =>
       this.readSafe({
         safe,
@@ -105,6 +105,31 @@ export class ConfigurationRequestsReader {
       });
       return [];
     });
+  }
+
+  /**
+   * The root events of {@link safes}, or none when the indexer cannot be
+   * read: an executed request then reads as processing, never as failed.
+   */
+  private async rootEventsOrNone(
+    safes: ReadonlyArray<SafeRef>,
+  ): Promise<PolicyIndexerRootEvents> {
+    try {
+      return await this.policyIndexerRepository.getRootEvents({ safes });
+    } catch (error) {
+      this.loggingService.warn({
+        message:
+          'Could not read the root events, reporting executed configuration requests as processing',
+        error: asError(error).message,
+      });
+      return {
+        meta: [],
+        roots: [],
+        configured: [],
+        applied: [],
+        invalidated: [],
+      };
+    }
   }
 
   private async readSafe(args: {
