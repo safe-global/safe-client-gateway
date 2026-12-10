@@ -174,7 +174,7 @@ export class ConfigurationRequestsReader {
         chainId: args.safe.chainId,
         address: args.safe.address,
       }),
-      this.requestTransactions(args.safe.chainId, args.requests),
+      this.requestTransactions(args.safe, args.requests),
     ]);
     const isActive = await Promise.all(
       args.requests.map(async (request) => {
@@ -356,7 +356,7 @@ export class ConfigurationRequestsReader {
         safeAddress: args.safe.address,
         safe: safeInfo,
       }),
-      this.requestTransactions(args.safe.chainId, args.requests),
+      this.requestTransactions(args.safe, args.requests),
     ]);
     const rejectedNonces = await this.rejectedNonces({
       safe: args.safe,
@@ -389,19 +389,24 @@ export class ConfigurationRequestsReader {
    * The Safe transaction of each request, by its safeTxHash. One that neither
    * service holds any more is absent.
    */
+  /**
+   * The Safe transaction of each request, by safeTxHash. A transaction
+   * neither service holds is left out, and its rows are deleted.
+   */
   private async requestTransactions(
-    chainId: string,
+    safe: SafeRef,
     requests: ReadonlyArray<StoredConfigurationRequest>,
   ): Promise<Map<Hex, MultisigTransaction>> {
     const hashes = [...new Set(requests.map((request) => request.safeTxHash))];
     const results = await batched(hashes, this.batchSize, async (hash) => {
       try {
         return await this.safeRepository.getMultiSigTransaction({
-          chainId,
+          chainId: safe.chainId,
           safeTransactionHash: hash,
         });
       } catch (error) {
         if (isNotFound(error)) {
+          await this.deleteIfTransactionDeleted({ safe, safeTxHash: hash });
           return null;
         }
         throw error;
@@ -418,6 +423,39 @@ export class ConfigurationRequestsReader {
       }
     }
     return transactions;
+  }
+
+  /**
+   * Deletes the rows of {@link args.safeTxHash} once neither the Queue
+   * Service nor the Transaction Service holds it, read uncached: a cached 404
+   * or a lagging service must not delete them. A failure keeps the rows.
+   */
+  private async deleteIfTransactionDeleted(args: {
+    safe: SafeRef;
+    safeTxHash: Hex;
+  }): Promise<void> {
+    try {
+      const isDeleted = await this.safeRepository.isMultisigTransactionDeleted({
+        chainId: args.safe.chainId,
+        safeTxHash: args.safeTxHash,
+      });
+      if (isDeleted) {
+        await this.configurationRequestsRepository.deleteByTransaction({
+          chainId: args.safe.chainId,
+          safeAddress: args.safe.address,
+          safeTxHash: args.safeTxHash,
+        });
+      }
+    } catch (error) {
+      this.loggingService.warn({
+        message:
+          'Could not delete the configuration requests of a deleted Safe transaction',
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        safeTxHash: args.safeTxHash,
+        error: asError(error).message,
+      });
+    }
   }
 
   /**
