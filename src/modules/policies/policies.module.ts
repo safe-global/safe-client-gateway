@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { PostgresDatabaseModuleV2 } from '#/datasources/db/v2/postgres-database.module';
 import { KmsEncryptionModule } from '#/datasources/kms/kms-encryption.module';
 import { AuthModule } from '#/modules/auth/auth.module';
+import { BlockchainModule } from '#/modules/blockchain/blockchain.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
 import { AllowanceModuleDecoder } from '#/modules/contracts/domain/decoders/allowance-module-decoder.helper';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -14,6 +15,8 @@ import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entit
 import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-indexer-repository.module';
+import { SafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository';
+import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { SafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
@@ -55,6 +58,8 @@ import { UsersModule } from '#/modules/users/users.module';
     forwardRef(() => AuthModule),
     // The plan check on storing a configuration, through `IEntitlementEnforcement`
     EntitlementsModule,
+    // DELAY and EXPIRY of a guard, when the indexer cannot be read
+    BlockchainModule,
   ],
   controllers: [PoliciesController, SpacePoliciesController],
   providers: [
@@ -75,6 +80,10 @@ import { UsersModule } from '#/modules/users/users.module';
     MultiSendDecoder,
     SafePolicyGuardDecoder,
     SafeGuardManagerDecoder,
+    {
+      provide: ISafePolicyGuardRepository,
+      useClass: SafePolicyGuardRepository,
+    },
     {
       provide: ISafePolicyGuardConfigurationRequestsRepository,
       useClass: SafePolicyGuardConfigurationRequestsRepository,

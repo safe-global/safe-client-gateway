@@ -1536,6 +1536,46 @@ describe('Space Policies Controller', () => {
       ).toContain(root);
     });
 
+    it('should refuse a request once the Safe holds the maximum of active ones', async () => {
+      const maximum = 20;
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      mockIndexer({
+        _meta: [rawIndexerMetaBuilder().build()],
+        ConfigurationRoot: [],
+        RootConfigured: [],
+        RootApplied: [],
+        RootInvalidated: [],
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      for (let stored = 0; stored < maximum; stored++) {
+        const { transaction, body } = await payload({ safe });
+        queuedTransactions.push(transaction);
+        await request(app.getHttpServer())
+          .post(requestsUrl(spaceId))
+          .set('Cookie', [`access_token=${accessToken}`])
+          .send(body)
+          .expect(201);
+      }
+      const { body } = await payload({ safe });
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.message).toBe(
+            `This Safe only allows a maximum of ${maximum} active policy configuration requests in this space.`,
+          ),
+        );
+    });
+
     it('should accept the same transaction and root twice', async () => {
       // Idempotent per Space, Safe, transaction and root, so a client retry is free.
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
