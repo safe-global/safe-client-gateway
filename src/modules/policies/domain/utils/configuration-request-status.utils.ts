@@ -90,7 +90,9 @@ export function resolveConfigurationRequests(args: {
     const item: ConfigurationRequest = {
       safe: args.safe,
       safeTxHash: request.safeTxHash,
-      kind: ConfigurationRequestKind.Request,
+      kind: args.setups.has(request.safeTxHash)
+        ? ConfigurationRequestKind.Setup
+        : ConfigurationRequestKind.Request,
       guard: null,
       root: request.root,
       configurations: request.configurations,

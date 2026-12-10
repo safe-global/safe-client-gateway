@@ -597,7 +597,12 @@ describe('resolveConfigurationRequests', () => {
         setups: [request],
       });
 
-      expect(item.status).toBe(ConfigurationRequestStatus.Queued);
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'setup',
+          status: ConfigurationRequestStatus.Queued,
+        }),
+      );
     });
 
     it('should report a setup the indexer has not reached as processing', () => {
@@ -629,6 +634,7 @@ describe('resolveConfigurationRequests', () => {
 
       expect(item).toEqual(
         expect.objectContaining({
+          kind: 'setup',
           status: ConfigurationRequestStatus.Applied,
           guard,
           requestedAt: null,

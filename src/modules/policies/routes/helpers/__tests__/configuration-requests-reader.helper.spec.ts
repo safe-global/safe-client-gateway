@@ -568,6 +568,7 @@ describe('ConfigurationRequestsReader', () => {
 
       expect(item).toEqual(
         expect.objectContaining({
+          kind: 'setup',
           status: ConfigurationRequestStatus.Applied,
           guard: GUARD,
         }),
