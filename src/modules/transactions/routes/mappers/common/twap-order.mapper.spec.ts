@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { faker } from '@faker-js/faker';
 import { NotFoundException } from '@nestjs/common';
-import { getAddress } from 'viem';
+import { getAddress, keccak256, stringToHex } from 'viem';
 import type { MockedObject } from 'vitest';
 import { fakeJson } from '#/__tests__/faker';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -75,6 +76,73 @@ describe('TwapOrderMapper', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('should map a TWAP preview without enumerating its parts', async () => {
+    const now = faker.date.recent();
+    vi.setSystemTime(now);
+
+    const maxNumberOfParts = 2;
+    configurationService.set('swaps.maxNumberOfParts', maxNumberOfParts);
+    const mapper = new TwapOrderMapper(
+      configurationService,
+      mockLoggingService,
+      swapOrderHelper,
+      mockSwapsRepository,
+      composableCowDecoder,
+      gpv2OrderHelper,
+      twapOrderHelper,
+      new SwapAppsHelper(configurationService, allowedApps),
+    );
+
+    const sellToken = tokenBuilder().build();
+    const buyToken = tokenBuilder().build();
+    const owner = getAddress(faker.finance.ethereumAddress());
+    const partCount = BigInt(maxNumberOfParts + 1);
+    const frequency = faker.number.int({ min: 60, max: 3_600 });
+    const span = faker.number.int({ min: 1, max: frequency });
+    const data = stringToHex(faker.string.alphanumeric());
+    vi.spyOn(composableCowDecoder, 'decodeTwapStruct').mockReturnValueOnce({
+      sellToken: sellToken.address,
+      buyToken: buyToken.address,
+      receiver: owner,
+      partSellAmount: faker.number.bigInt({ min: 1n, max: 1_000n }),
+      minPartLimit: faker.number.bigInt({ min: 1n, max: 1_000n }),
+      t0: BigInt(Math.ceil(now.getTime() / 1_000)),
+      n: partCount,
+      t: BigInt(frequency),
+      span: BigInt(span),
+      appData: keccak256(data),
+    });
+    const generateParts = vi.spyOn(twapOrderHelper, 'generateTwapOrderParts');
+    mockSwapsRepository.getFullAppData.mockResolvedValueOnce(
+      fullAppDataBuilder().build(),
+    );
+    mockTokenRepository.getToken
+      .mockResolvedValueOnce(sellToken)
+      .mockResolvedValueOnce(buyToken);
+
+    const result = await mapper.mapTwapOrder(faker.string.numeric(), owner, {
+      data,
+      executionDate: null,
+    });
+
+    expect(generateParts).not.toHaveBeenCalled();
+    expect(mockSwapsRepository.getOrder).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      activeOrderUid: null,
+      executedBuyAmount: null,
+      executedSellAmount: null,
+      executedFee: null,
+      numberOfParts: partCount.toString(),
+      status: 'presignaturePending',
+      validUntil:
+        Math.ceil(now.getTime() / 1_000) +
+        maxNumberOfParts * frequency +
+        span -
+        1,
+    });
   });
 
   it('should map a queued TWAP order', async () => {
@@ -1055,7 +1123,7 @@ describe('TwapOrderMapper', () => {
       );
     });
 
-    it("should map a cancelled status (3 parts for testing) if the first part exists and the second is active but it doesn't exist", async () => {
+    it("should map a cancelled status above the lookup limit if the second part is active but doesn't exist", async () => {
       /**
        * Third transaction in multiSend
        * @see https://sepolia.etherscan.io/tx/0x8b27d05e760d3a17b12934ffc5d678144fed649d46e3425c1dbec62c36267232
@@ -1108,9 +1176,9 @@ describe('TwapOrderMapper', () => {
       ] as unknown as Array<Order>;
 
       // Order #2 has been active for 1 second
-      vi.setSystemTime(new Date((orders[0].validTo + 1) * 1_000));
+      vi.setSystemTime(new Date(orders[0].validTo * 1_000));
 
-      configurationService.set('swaps.maxNumberOfParts', orders.length);
+      configurationService.set('swaps.maxNumberOfParts', orders.length - 1);
       // We instantiate in tests to be able to set maxNumberOfParts
       const mapper = new TwapOrderMapper(
         configurationService,

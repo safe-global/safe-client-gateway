@@ -37,7 +37,7 @@ import { SwapOrderMapperModule } from '#/modules/transactions/routes/mappers/com
 
 @Injectable()
 export class TwapOrderMapper {
-  private maxNumberOfParts: number;
+  private readonly maxNumberOfParts: number;
 
   constructor(
     @Inject(IConfigurationService)
@@ -73,15 +73,13 @@ export class TwapOrderMapper {
     const twapStruct = this.composableCowDecoder.decodeTwapStruct(
       transaction.data,
     );
+    if (twapStruct.n === 0n) {
+      throw new Error('TWAP order must have at least one part');
+    }
+
     const twapOrderData =
       this.twapOrderHelper.twapStructToPartialOrderInfo(twapStruct);
-
-    // Generate parts of the TWAP order
-    const twapParts = this.twapOrderHelper.generateTwapOrderParts({
-      twapStruct,
-      executionDate: transaction.executionDate ?? new Date(),
-      chainId,
-    });
+    const executionDate = transaction.executionDate ?? new Date();
 
     const fullAppData = await this.swapsRepository.getFullAppData(
       chainId,
@@ -92,29 +90,29 @@ export class TwapOrderMapper {
       throw new Error(`Unsupported App: ${fullAppData.fullAppData?.appCode}`);
     }
 
-    // There can be up to uint256 parts in a TWAP order so we limit this
-    // to avoid requesting too many orders
-    const hasAbundantParts = twapParts.length > this.maxNumberOfParts;
+    const canFetchAllParts = twapStruct.n <= this.maxNumberOfParts;
+    const finalPart = this.twapOrderHelper.generateTwapOrderPart({
+      twapStruct,
+      executionDate,
+      index: twapStruct.n - 1n,
+    });
 
-    let partsToFetch: Array<GPv2OrderParameters>;
-
-    // If the transaction is not executed, there are no parts to fetch
-    if (!transaction.executionDate) {
-      partsToFetch = [];
-    } else {
-      // Otherwise, fetch parts to get amounts/fees of order/token info
-      if (!hasAbundantParts) {
-        partsToFetch = twapParts;
-      } else {
-        // Can use the last part to get the amounts/fees for entire order
-        partsToFetch = twapParts.slice(-1);
-      }
+    let partsToFetch: Array<GPv2OrderParameters> = [];
+    if (transaction.executionDate) {
+      partsToFetch = canFetchAllParts
+        ? this.twapOrderHelper.generateTwapOrderParts({
+            twapStruct,
+            executionDate,
+          })
+        : [finalPart];
     }
 
-    const activePart = this.getActivePart({
-      twapParts,
-      executionDate: transaction.executionDate,
-    });
+    const activePart = transaction.executionDate
+      ? this.twapOrderHelper.findActiveTwapOrderPart({
+          twapStruct,
+          executionDate,
+        })
+      : null;
 
     const activeOrderUid = activePart
       ? this.gpv2OrderHelper.computeOrderUid({
@@ -133,26 +131,26 @@ export class TwapOrderMapper {
     const status = await this.getOrderStatus({
       chainId,
       safeAddress,
-      twapParts,
+      finalPart,
       partOrders,
       activeOrderUid,
       executionDate: transaction.executionDate,
     });
 
     const executedSellAmount: TwapOrderInfo['executedSellAmount'] =
-      hasAbundantParts || !partOrders
-        ? null
-        : this.getExecutedSellAmount(partOrders).toString();
+      canFetchAllParts && partOrders
+        ? this.getExecutedSellAmount(partOrders).toString()
+        : null;
 
     const executedBuyAmount: TwapOrderInfo['executedBuyAmount'] =
-      hasAbundantParts || !partOrders
-        ? null
-        : this.getExecutedBuyAmount(partOrders).toString();
+      canFetchAllParts && partOrders
+        ? this.getExecutedBuyAmount(partOrders).toString()
+        : null;
 
     const executedFee: TwapOrderInfo['executedFee'] =
-      hasAbundantParts || !partOrders
-        ? null
-        : this.getExecutedFee(partOrders).toString();
+      canFetchAllParts && partOrders
+        ? this.getExecutedFee(partOrders).toString()
+        : null;
 
     const [sellToken, buyToken] = await Promise.all([
       this.swapOrderHelper.getToken({
@@ -170,7 +168,7 @@ export class TwapOrderMapper {
       kind: twapOrderData.kind,
       class: twapOrderData.class,
       activeOrderUid,
-      validUntil: Math.max(...twapParts.map((order) => order.validTo)),
+      validUntil: finalPart.validTo,
       sellAmount: twapOrderData.sellAmount,
       buyAmount: twapOrderData.buyAmount,
       executedSellAmount,
@@ -212,22 +210,6 @@ export class TwapOrderMapper {
       durationOfPart: twapOrderData.durationOfPart,
       startTime: twapOrderData.startTime,
     });
-  }
-
-  private getActivePart(args: {
-    twapParts: Array<GPv2OrderParameters>;
-    executionDate: Date | null;
-  }): GPv2OrderParameters | null {
-    if (!args.executionDate) {
-      return null;
-    }
-
-    const now = new Date();
-    const activePart = args.twapParts.find((part) => {
-      return part.validTo > Math.floor(now.getTime() / 1_000);
-    });
-
-    return activePart ?? null;
   }
 
   private async getPartOrders(args: {
@@ -280,7 +262,7 @@ export class TwapOrderMapper {
   private async getOrderStatus(args: {
     chainId: string;
     safeAddress: Address;
-    twapParts: Array<GPv2OrderParameters>;
+    finalPart: GPv2OrderParameters;
     partOrders: Array<KnownOrder> | null;
     activeOrderUid: Address | null;
     executionDate: Date | null;
@@ -289,11 +271,10 @@ export class TwapOrderMapper {
       return OrderStatus.PreSignaturePending;
     }
 
-    const finalPart = args.twapParts.slice(-1)[0];
     const finalOrderUid = this.gpv2OrderHelper.computeOrderUid({
       chainId: args.chainId,
       owner: args.safeAddress,
-      order: finalPart,
+      order: args.finalPart,
     });
 
     // Check active or final order order
