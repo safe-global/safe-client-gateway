@@ -157,6 +157,19 @@ describe('UsersRepository concurrency', () => {
     return result.identifiers[0].id as User['id'];
   };
 
+  const createWalletSession = async (
+    userId: User['id'],
+  ): Promise<AuthPayload> => {
+    const payload = siweAuthPayloadDtoBuilder()
+      .with('sub', String(userId))
+      .build();
+    await dataSource.getRepository(Wallet).insert({
+      user: { id: userId },
+      address: payload.signer_address,
+    });
+    return new AuthPayload(payload);
+  };
+
   const insertSpace = async (): Promise<Space['id']> => {
     const result = await dataSource
       .getRepository(Space)
@@ -225,9 +238,7 @@ describe('UsersRepository concurrency', () => {
       userId: coAdminUserId,
       spaceId,
     });
-    const authPayload = new AuthPayload(
-      siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
-    );
+    const authPayload = await createWalletSession(userId);
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -266,6 +277,7 @@ describe('UsersRepository concurrency', () => {
     signal,
   }) => {
     const userId = await insertUser();
+    const authPayload = await createWalletSession(userId);
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -284,11 +296,7 @@ describe('UsersRepository concurrency', () => {
         invitedBy: null,
       });
 
-      deletion = usersRepository.delete(
-        new AuthPayload(
-          siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
-        ),
-      );
+      deletion = usersRepository.delete(authPayload);
       await waitUntilBlockedBy(queryRunner, deletion, signal);
 
       await queryRunner.commitTransaction();

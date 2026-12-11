@@ -11,7 +11,9 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -909,6 +911,7 @@ describe('AddressBooksController', () => {
     const walletToken = jwtService.sign(authPayloadDto);
     const userWithWalletResponse = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [`access_token=${walletToken}`])
       .expect(201);
     const userId: number = userWithWalletResponse.body.id;

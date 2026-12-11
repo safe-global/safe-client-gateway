@@ -11,7 +11,9 @@ import {
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -91,6 +93,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -123,6 +126,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -162,6 +166,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -204,6 +209,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -255,6 +261,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -306,10 +313,12 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${userAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -348,6 +357,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${activeAdminAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -398,6 +408,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -679,6 +690,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -739,6 +751,7 @@ describe('SpaceSafesController', () => {
       // Create the admin user and the wallet
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       // Create the space
@@ -751,6 +764,7 @@ describe('SpaceSafesController', () => {
       // Create the member user and the wallet
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${memberAccessToken}`])
         .expect(201)
         .expect(({ body }) =>
@@ -812,10 +826,12 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${userAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -843,10 +859,12 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${nonMemberAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -938,6 +956,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
       const createSpaceResponse = await request(app.getHttpServer())
         .post('/v1/spaces')
@@ -986,6 +1005,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -1032,6 +1052,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -1080,10 +1101,12 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${adminAccessToken}`]);
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${userAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -1126,6 +1149,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())
@@ -1193,6 +1217,7 @@ describe('SpaceSafesController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${activeAdminAccessToken}`]);
 
       const createSpaceResponse = await request(app.getHttpServer())

@@ -15,7 +15,9 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { grantEntitlements } from '#/__tests__/util/space-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import {
   paymentLinkBuilder,
   trialPaymentLinkBuilder,
@@ -206,6 +208,7 @@ describe('Workspace setup', () => {
   async function signIn(): Promise<string> {
     const response = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [
         `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
       ])
