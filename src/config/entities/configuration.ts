@@ -1167,23 +1167,26 @@ export default () => ({
     },
   },
   swaps: {
-    // CoW Swap API URLs for different chains
+    // CoW Partner API URLs for different chains. The Partner API has the same
+    // paths as the public api.cow.fi, with higher rate limits per API key.
     // See: https://github.com/cowprotocol/cow-sdk/blob/main/packages/order-book/src/api.ts
     api: {
-      1: 'https://api.cow.fi/mainnet',
-      56: 'https://api.cow.fi/bnb',
-      100: 'https://api.cow.fi/xdai',
-      137: 'https://api.cow.fi/polygon',
-      8453: 'https://api.cow.fi/base',
-      232: 'https://api.cow.fi/lens',
-      42161: 'https://api.cow.fi/arbitrum_one',
-      43114: 'https://api.cow.fi/avalanche',
-      11155111: 'https://api.cow.fi/sepolia',
-      59144: 'https://api.cow.fi/linea',
-      9745: 'https://api.cow.fi/plasma',
-      57073: 'https://api.cow.fi/ink',
-      4663: 'https://api.cow.fi/robinhood',
+      1: 'https://partners.cow.fi/mainnet',
+      56: 'https://partners.cow.fi/bnb',
+      100: 'https://partners.cow.fi/xdai',
+      137: 'https://partners.cow.fi/polygon',
+      8453: 'https://partners.cow.fi/base',
+      232: 'https://partners.cow.fi/lens',
+      42161: 'https://partners.cow.fi/arbitrum_one',
+      43114: 'https://partners.cow.fi/avalanche',
+      11155111: 'https://partners.cow.fi/sepolia',
+      59144: 'https://partners.cow.fi/linea',
+      9745: 'https://partners.cow.fi/plasma',
+      57073: 'https://partners.cow.fi/ink',
+      4663: 'https://partners.cow.fi/robinhood',
     },
+    // Sent as the X-API-Key header. One key is valid for all chains.
+    apiKey: process.env.SWAPS_API_KEY,
     explorerBaseUri:
       process.env.SWAPS_EXPLORER_URI || 'https://explorer.cow.fi/',
     // If set to true, it will restrict the Swap Feature to be used only

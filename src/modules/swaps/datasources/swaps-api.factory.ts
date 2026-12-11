@@ -16,6 +16,8 @@ export class SwapsApiFactory
   extends ChainApiManager<ISwapsApi>
   implements ISwapsApiFactory
 {
+  private readonly apiKey: string;
+
   constructor(
     @Inject(NetworkService) private readonly networkService: INetworkService,
     private readonly httpErrorFactory: HttpErrorFactory,
@@ -23,6 +25,7 @@ export class SwapsApiFactory
     private readonly configurationService: IConfigurationService,
   ) {
     super();
+    this.apiKey = this.configurationService.getOrThrow<string>('swaps.apiKey');
   }
 
   getApi(chainId: string): Promise<ISwapsApi> {
@@ -34,6 +37,11 @@ export class SwapsApiFactory
       `swaps.api.${chainId}`,
     );
 
-    return new CowSwapApi(baseUrl, this.networkService, this.httpErrorFactory);
+    return new CowSwapApi(
+      baseUrl,
+      this.apiKey,
+      this.networkService,
+      this.httpErrorFactory,
+    );
   }
 }
