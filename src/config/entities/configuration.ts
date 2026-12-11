@@ -542,6 +542,10 @@ export default () => ({
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
     auth: process.env.FF_AUTH?.toLowerCase() === 'true',
+    // Owner: Platform (PLA-2579). Gates the safe-auth-service integration
+    // while users move to it. Remove the flag once provisioning is on in
+    // every environment and its rollback margin has passed.
+    authService: process.env.FF_AUTH_SERVICE?.toLowerCase() === 'true',
     oidc_auth: process.env.FF_OIDC_AUTH?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
     users: process.env.FF_USERS?.toLowerCase() === 'true',
@@ -695,6 +699,34 @@ export default () => ({
     gracePeriodClaimEndsAt: parseGracePeriodClaimEndsAt(
       process.env.ENTITLEMENTS_GRACE_PERIOD_CLAIM_ENDS_AT,
     ),
+  },
+  authService: {
+    // A safe-auth-service run locally: the provision endpoint is not served
+    // outside the cluster, so no shared environment can be the default.
+    baseUri: process.env.SAFE_AUTH_SERVICE_BASE_URI || 'http://localhost:8000',
+    provision: {
+      kms: {
+        keyId: process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID,
+        webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE,
+        connectionTimeoutMs: Number.parseInt(
+          process.env
+            .SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_CONNECTION_TIMEOUT_MS ??
+            `${2_000}`,
+          10,
+        ),
+        requestTimeoutMs: Number.parseInt(
+          process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_REQUEST_TIMEOUT_MS ??
+            `${5_000}`,
+          10,
+        ),
+      },
+      // Local development only, where there is no KMS.
+      privateKey:
+        process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY?.replace(
+          /\\n/g,
+          '\n',
+        ),
+    },
   },
   billing: {
     baseUri:

@@ -269,6 +269,7 @@ export default (): ReturnType<typeof configuration> => ({
     debugLogs: false,
     configHooksDebugLogs: false,
     auth: false,
+    authService: false,
     oidc_auth: false,
     billingService: false,
     users: false,
@@ -329,6 +330,18 @@ export default (): ReturnType<typeof configuration> => ({
   jwt: {
     issuer: process.env.JWT_TEST_ISSUER || 'dummy-issuer',
     secret: process.env.JWT_TEST_SECRET || 'dummy-secret',
+  },
+  authService: {
+    baseUri: faker.internet.url({ appendSlash: false }),
+    provision: {
+      kms: {
+        keyId: faker.string.uuid(),
+        webIdentityTokenFile: undefined,
+        connectionTimeoutMs: faker.number.int({ min: 1, max: 2_000 }),
+        requestTimeoutMs: faker.number.int({ min: 1, max: 5_000 }),
+      },
+      privateKey: undefined,
+    },
   },
   billing: {
     baseUri: faker.internet.url({ appendSlash: false }),

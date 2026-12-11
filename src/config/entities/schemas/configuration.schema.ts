@@ -145,6 +145,7 @@ export const RootConfigurationSchema = z
     SES_AWS_ACCESS_KEY_ID: z.string().optional(),
     SES_AWS_SECRET_ACCESS_KEY: z.string().optional(),
     FF_SES_EMAIL: z.string().optional(),
+    FF_AUTH_SERVICE: z.string().optional(),
     FF_BILLING_SERVICE: z.string().optional(),
     FF_MFA_STEP_UP: z.string().optional(),
     FF_SAFE_SHIELD_CORE_DISABLED: z.string().optional(),
@@ -346,6 +347,25 @@ export const RootConfigurationSchema = z
       .min(0)
       .optional(),
     POLICY_BATCH_SIZE: z.coerce.number().int().min(1).optional(),
+    // safe-auth-service configuration
+    SAFE_AUTH_SERVICE_BASE_URI: z.url().optional(),
+    SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID: z
+      .string()
+      .trim()
+      .min(1)
+      .optional(),
+    SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_CONNECTION_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_REQUEST_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    // Local development only: signs the provision tokens where there is no KMS.
+    SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY: z.string().optional(),
     // Safe billing service configuration
     SAFE_BILLING_SERVICE_BASE_URI: z.url().optional(),
     SAFE_BILLING_SERVICE_API_TOKEN: z.string().optional(),
@@ -440,6 +460,17 @@ export const RootConfigurationSchema = z
       });
     }
 
+    // Provision tokens create users with no proof from them, so the key that
+    // signs them never lives outside KMS in deployed environments.
+    if (isDeployedEnv && config.SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'must not be set in production and staging environments; sign via KMS (SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID) instead',
+        path: ['SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY'],
+      });
+    }
+
     // Production binds SiWe messages to the origins it serves; staging and
     // other environments may leave the list unset, which skips the check.
     if (config.CGW_ENV === 'production' && !config.AUTH_ALLOWED_SIWE_DOMAINS) {
@@ -458,6 +489,8 @@ export const RootConfigurationSchema = z
       return;
     }
     const isSesEnabled = config.FF_SES_EMAIL?.toLowerCase() === 'true';
+    const isAuthServiceEnabled =
+      config.FF_AUTH_SERVICE?.toLowerCase() === 'true';
     const isBillingServiceEnabled =
       config.FF_BILLING_SERVICE?.toLowerCase() === 'true';
 
@@ -473,6 +506,18 @@ export const RootConfigurationSchema = z
       { field: 'CSV_AWS_ACCESS_KEY_ID' },
       { field: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { field: 'BLOCKAID_CLIENT_API_KEY' },
+      {
+        field: 'SAFE_AUTH_SERVICE_BASE_URI',
+        requiredWhen: isAuthServiceEnabled,
+        message:
+          'is required in production and staging environments when the auth service is enabled',
+      },
+      {
+        field: 'SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID',
+        requiredWhen: isAuthServiceEnabled,
+        message:
+          'is required in production and staging environments when the auth service is enabled',
+      },
       // SES permissions are set via IRSA in deployed environments, not static AWS keys.
       {
         field: 'AWS_WEB_IDENTITY_TOKEN_FILE',

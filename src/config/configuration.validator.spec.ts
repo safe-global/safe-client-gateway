@@ -313,6 +313,87 @@ describe('Configuration validator', () => {
     });
   });
 
+  describe('FF_AUTH_SERVICE', () => {
+    const authServiceConfiguration = (): Record<string, unknown> => ({
+      ...validConfiguration,
+      FF_AUTH_SERVICE: 'true',
+      SAFE_AUTH_SERVICE_BASE_URI: faker.internet.url({ appendSlash: false }),
+      SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID: faker.string.uuid(),
+    });
+
+    describe.each(['staging', 'production'])('%s environment', (env) => {
+      it.each([
+        { key: 'SAFE_AUTH_SERVICE_BASE_URI' },
+        { key: 'SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID' },
+      ])('should require $key when the auth service is enabled', ({ key }) => {
+        process.env.NODE_ENV = 'production';
+        const config = {
+          ...omit(authServiceConfiguration(), key),
+          CGW_ENV: env,
+        };
+
+        expect(() =>
+          configurationValidator(config, RootConfigurationSchema),
+        ).toThrow(
+          `Configuration is invalid: ${key} is required in production and staging environments when the auth service is enabled`,
+        );
+      });
+
+      it('should accept a configured auth service', () => {
+        process.env.NODE_ENV = 'production';
+        const config = { ...authServiceConfiguration(), CGW_ENV: env };
+
+        expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+          config,
+        );
+      });
+
+      it('should not require the auth service settings when it is disabled', () => {
+        process.env.NODE_ENV = 'production';
+        const config = { ...validConfiguration, CGW_ENV: env };
+
+        expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+          config,
+        );
+      });
+    });
+  });
+
+  describe('SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY', () => {
+    it.each(['production', 'staging'])(
+      'should reject SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY in %s environment',
+      (env) => {
+        process.env.NODE_ENV = 'production';
+        const config = {
+          ...validConfiguration,
+          CGW_ENV: env,
+          SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY:
+            faker.string.alphanumeric(),
+        };
+
+        expect(() =>
+          configurationValidator(config, RootConfigurationSchema),
+        ).toThrow(
+          'Configuration is invalid: SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY must not be set in production and staging environments; sign via KMS (SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID) instead',
+        );
+      },
+    );
+
+    it('should accept SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY outside staging and production', () => {
+      process.env.NODE_ENV = 'production';
+      const config = {
+        ...validConfiguration,
+        CGW_ENV: 'development',
+        SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY:
+          faker.string.alphanumeric(),
+      };
+
+      expect(configurationValidator(config, RootConfigurationSchema)).toBe(
+        config,
+      );
+    });
+  });
+
   describe('ENCRYPTION validation', () => {
     beforeEach(() => {
       process.env.NODE_ENV = 'production';

@@ -3,4 +3,5 @@
 export interface KmsSignerConfig {
   keyId: string;
   webIdentityTokenFile?: string;
+  timeouts?: { connectionMs: number; requestMs: number };
 }
