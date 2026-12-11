@@ -38,7 +38,6 @@ describe('GPv2OrderHelper', () => {
       const parts = twapOrderHelper.generateTwapOrderParts({
         twapStruct,
         executionDate,
-        chainId,
       });
 
       const orderUids = parts.map((order) =>
@@ -74,7 +73,6 @@ describe('GPv2OrderHelper', () => {
       const parts = twapOrderHelper.generateTwapOrderParts({
         twapStruct,
         executionDate,
-        chainId,
       });
 
       const orderUids = parts.map((order) => {
