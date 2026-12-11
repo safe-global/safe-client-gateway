@@ -224,7 +224,14 @@ describe('MonthEndCaptureService', () => {
     config.set('encryption.enabled', true);
     config.set('portfolio.cache.ttlSeconds', 60);
     config.set('portfolio.cache.afterTransactionTtlSeconds', 60);
-    config.set('portfolio.filters.dustThresholdUsd', 0.001);
+    config.set(
+      'portfolio.filters.dustThresholds',
+      Object.fromEntries(
+        [euro, swissFranc, pound, dollar, DEFAULT_SPACE_CURRENCY].map(
+          (code) => [code, 0.001],
+        ),
+      ),
+    );
     config.set('monthEndCapture.zerionRequestsPerSecond', 1_000);
     config.set('features.zerion', true);
 

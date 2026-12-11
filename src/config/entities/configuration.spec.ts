@@ -33,6 +33,50 @@ describe('configuration - httpServer.trustProxy', () => {
   });
 });
 
+describe('configuration - portfolio.filters.dustThresholds', () => {
+  const ENV_KEY = 'PORTFOLIO_DUST_THRESHOLD_USD';
+  const original = process.env[ENV_KEY];
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[ENV_KEY];
+    } else {
+      process.env[ENV_KEY] = original;
+    }
+  });
+
+  it('has a positive threshold for every supported currency', () => {
+    delete process.env[ENV_KEY];
+    const config = configuration();
+
+    expect(Object.keys(config.portfolio.filters.dustThresholds).sort()).toEqual(
+      [...config.balances.providers.zerion.currencies].sort(),
+    );
+    for (const threshold of Object.values(
+      config.portfolio.filters.dustThresholds,
+    )) {
+      expect(threshold).toBeGreaterThan(0);
+    }
+  });
+
+  it('is 0.001 in US dollars by default', () => {
+    delete process.env[ENV_KEY];
+
+    expect(configuration().portfolio.filters.dustThresholds.USD).toBe(0.001);
+  });
+
+  it('scales every currency with the US dollar threshold', () => {
+    delete process.env[ENV_KEY];
+    const defaults = configuration().portfolio.filters.dustThresholds;
+    process.env[ENV_KEY] = '0.002';
+    const doubled = configuration().portfolio.filters.dustThresholds;
+
+    for (const [code, threshold] of Object.entries(defaults)) {
+      expect(doubled[code] / threshold).toBeCloseTo(2);
+    }
+  });
+});
+
 describe('configuration - features.zerion', () => {
   const ENV_KEY = 'FF_ZERION_ENABLED';
   const original = process.env[ENV_KEY];

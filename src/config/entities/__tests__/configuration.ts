@@ -2,7 +2,22 @@
 import { faker } from '@faker-js/faker';
 import type configuration from '#/config/entities/configuration';
 
-export default (): ReturnType<typeof configuration> => ({
+const fakeCurrencies = (): Array<string> =>
+  Array.from(
+    new Set([
+      ...Array.from({ length: faker.number.int({ min: 2, max: 5 }) }, () =>
+        faker.finance.currencyCode(),
+      ),
+      'BTC',
+      'ETH',
+      'EUR',
+      'USD',
+    ]),
+  );
+
+export default (
+  currencies = fakeCurrencies(),
+): ReturnType<typeof configuration> => ({
   about: {
     name: faker.word.words(),
     version: faker.system.semver(),
@@ -70,18 +85,7 @@ export default (): ReturnType<typeof configuration> => ({
         apiKey: faker.string.hexadecimal({ length: 32 }),
         assetsApiKey: faker.string.hexadecimal({ length: 32 }),
         baseUri: faker.internet.url({ appendSlash: false }),
-        currencies: Array.from(
-          new Set([
-            ...Array.from(
-              { length: faker.number.int({ min: 2, max: 5 }) },
-              () => faker.finance.currencyCode(),
-            ),
-            'BTC',
-            'ETH',
-            'EUR',
-            'USD',
-          ]),
-        ),
+        currencies,
         limitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
         // High enough that the shared budget stays inert in app-boot tests;
         // rate-limit specs override these with their own small values.
@@ -123,7 +127,12 @@ export default (): ReturnType<typeof configuration> => ({
       afterTransactionTtlSeconds: faker.number.int({ min: 60, max: 180 }),
     },
     filters: {
-      dustThresholdUsd: faker.number.float({ min: 0.1, max: 10 }),
+      dustThresholds: Object.fromEntries(
+        currencies.map((code) => [
+          code,
+          faker.number.float({ min: 0.1, max: 10 }),
+        ]),
+      ),
     },
     rateLimit: {
       max: faker.number.int({ min: 100, max: 200 }),
@@ -145,6 +154,14 @@ export default (): ReturnType<typeof configuration> => ({
     },
   },
   positions: {
+    filters: {
+      dustThresholds: Object.fromEntries(
+        currencies.map((code) => [
+          code,
+          faker.number.float({ min: 0.1, max: 10 }),
+        ]),
+      ),
+    },
     rateLimit: {
       max: faker.number.int({ min: 100, max: 200 }),
       windowSeconds: faker.number.int({ min: 100, max: 200 }),
