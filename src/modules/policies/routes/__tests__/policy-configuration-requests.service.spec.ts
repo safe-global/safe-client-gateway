@@ -39,8 +39,11 @@ const POLICY_ENGINE_CHAIN_ID = faker.helpers.arrayElement([
 const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(POLICY_ENGINE_CHAIN_ID),
 );
-/** Gnosis Chain, which has no policy engine. */
-const NON_POLICY_ENGINE_CHAIN_ID = '100';
+/** No chain has an ID this long, so it has no policy engine. */
+const NON_POLICY_ENGINE_CHAIN_ID = faker.string.numeric({
+  length: 20,
+  allowLeadingZeros: false,
+});
 
 describe('PolicyConfigurationRequestsService', () => {
   const configurationRequestsRepository: MockedObject<ISafePolicyGuardConfigurationRequestsRepository> =
