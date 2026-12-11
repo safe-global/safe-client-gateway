@@ -951,11 +951,6 @@ export default () => ({
         `${100}`,
       10,
     ),
-    /** How long a stored configuration request is kept before it is pruned. */
-    configurationRequestRetentionDays: Number.parseInt(
-      process.env.POLICIES_CONFIGURATION_REQUEST_RETENTION_DAYS ?? `${60}`,
-      10,
-    ),
     /** How long after an execution the policy indexer may still lag behind it. */
     indexerLagSeconds: Number.parseInt(
       process.env.POLICIES_INDEXER_LAG_SECONDS ?? `${300}`,
