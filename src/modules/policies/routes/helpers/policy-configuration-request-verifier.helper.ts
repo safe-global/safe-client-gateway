@@ -8,8 +8,13 @@ import {
   isAddressEqual,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import {
+  SAFE_QUEUE_SERVICE_MAX_LIMIT,
+  SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+} from '#/domain/common/constants';
 import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
+import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -40,6 +45,9 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
  * inside a MultiSend batch. It is either queued, and confirmed by a current
  * owner or proposed by a proposer of one, or executed with the root still
  * pending on the policy guard and confirmed by a current owner.
+ *
+ * Also decides whether a stored request may be discarded: only while nothing
+ * on-chain or in the queue can still apply its root.
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
@@ -99,6 +107,154 @@ export class PolicyConfigurationRequestVerifier {
     }
   }
 
+  /**
+   * A root can be discarded once it was never requested, its request was
+   * rejected or replaced, or it can no longer be applied on-chain. A request
+   * executed within the indexer lag counts as on-chain, and the cached state
+   * is only read again uncached when it does not hold the root.
+   *
+   * @throws {HttpExceptionNoLog} 409 while the root is pending or applied on
+   * a policy guard, or requested by a transaction in the Safe's queue
+   */
+  public async assertDiscardable(args: {
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<void> {
+    const safe = await this.safeRepository.getSafe(args.safe);
+    const isRequest = this.isRequestOf({
+      chainId: args.safe.chainId,
+      root: args.root,
+    });
+    const [isQueued, isRecentlyExecuted, onChain] = await Promise.all([
+      this.isRequestQueued({ chainId: args.safe.chainId, safe, isRequest }),
+      this.isRequestRecentlyExecuted({
+        chainId: args.safe.chainId,
+        safe,
+        isRequest,
+      }),
+      this.onChainRootState(args),
+    ]);
+
+    if (isRecentlyExecuted || onChain === 'live') {
+      throw rejectConfigurationRequest(
+        ErrorMessage.RootOnChain,
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (isQueued) {
+      throw rejectConfigurationRequest(
+        ErrorMessage.RootQueued,
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (onChain === 'absent') {
+      await this.policyIndexerRepository.clearState({
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+      });
+      if ((await this.onChainRootState(args)) === 'live') {
+        throw rejectConfigurationRequest(
+          ErrorMessage.RootOnChain,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+  }
+
+  /**
+   * `live` while the root is pending inside its window or applied on a guard,
+   * `closed` once it expired or was invalidated, `absent` when not indexed.
+   */
+  private async onChainRootState(args: {
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<'live' | 'closed' | 'absent'> {
+    const { roots } = await this.policyIndexerRepository.getState({
+      safes: [args.safe],
+      guardPolicyKinds: guardPolicyKindsOf(GUARD_POLICY_TYPES),
+    });
+    const now = toSecondsTimestamp(new Date());
+    const entries = roots.filter((onChain) => onChain.root === args.root);
+    if (
+      entries.some(
+        (onChain) =>
+          onChain.status === 'APPLIED' || isRootApplicable(onChain, now),
+      )
+    ) {
+      return 'live';
+    }
+    return entries.length > 0 ? 'closed' : 'absent';
+  }
+
+  /** Whether a transaction calls `requestConfiguration(root)` on a policy guard. */
+  private isRequestOf(args: {
+    chainId: string;
+    root: Hex;
+  }): (transaction: MultisigTransaction) => boolean {
+    const requestCalls = this.requestCallsOf(args);
+    const guards = getSafePolicyGuardDeployments(args.chainId);
+    return (transaction) =>
+      requestCalls(transaction).some(({ to }) =>
+        guards.some((guard) => isAddressEqual(guard, to)),
+      );
+  }
+
+  /** The calls of a transaction to `requestConfiguration(root)`, on any address. */
+  private requestCallsOf(args: {
+    chainId: string;
+    root: Hex;
+  }): (transaction: MultisigTransaction) => ReturnType<typeof queuedCalls> {
+    const expected = encodeFunctionData({
+      abi: SafePolicyGuardAbi,
+      functionName: 'requestConfiguration',
+      args: [args.root],
+    }).toLowerCase();
+    return (transaction) =>
+      queuedCalls({
+        chainId: args.chainId,
+        transaction,
+        multiSendDecoder: this.multiSendDecoder,
+      }).filter(({ data }) => data.toLowerCase() === expected);
+  }
+
+  /** The first page of the queue holds any realistic one. */
+  private async isRequestQueued(args: {
+    chainId: string;
+    safe: Safe;
+    isRequest: (transaction: MultisigTransaction) => boolean;
+  }): Promise<boolean> {
+    const queue = await this.safeRepository.getTransactionQueue({
+      chainId: args.chainId,
+      safe: args.safe,
+      limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+    });
+    return queue.results.some(
+      (transaction) =>
+        isQueuedTransaction({ safe: args.safe, transaction }) &&
+        args.isRequest(transaction),
+    );
+  }
+
+  /** An execution the indexer may not have caught up with yet. */
+  private async isRequestRecentlyExecuted(args: {
+    chainId: string;
+    safe: Safe;
+    isRequest: (transaction: MultisigTransaction) => boolean;
+  }): Promise<boolean> {
+    const since = new Date(Date.now() - this.indexerLagSeconds * 1_000);
+    const executed = await this.safeRepository.getMultisigTransactions({
+      chainId: args.chainId,
+      safeAddress: args.safe.address,
+      executionDateGte: since.toISOString(),
+      limit: SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+    });
+    // A null `isSuccessful` is not known to have reverted, so it still counts.
+    return executed.results.some(
+      (transaction) =>
+        transaction.isSuccessful !== false && args.isRequest(transaction),
+    );
+  }
+
   private async getTransaction(args: {
     safe: SafeRef;
     safeTxHash: Hash;
@@ -129,16 +285,7 @@ export class PolicyConfigurationRequestVerifier {
     root: Hex;
     transaction: MultisigTransaction;
   }): Address {
-    const expected = encodeFunctionData({
-      abi: SafePolicyGuardAbi,
-      functionName: 'requestConfiguration',
-      args: [args.root],
-    }).toLowerCase();
-    const requests = queuedCalls({
-      chainId: args.chainId,
-      transaction: args.transaction,
-      multiSendDecoder: this.multiSendDecoder,
-    }).filter(({ data }) => data.toLowerCase() === expected);
+    const requests = this.requestCallsOf(args)(args.transaction);
     if (requests.length === 0) {
       throw rejectConfigurationRequest(ErrorMessage.NotRequestConfiguration);
     }

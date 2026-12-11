@@ -40,14 +40,14 @@ export function assertSafeTxHash(args: {
   }
 }
 
-/** A request its Safe transaction does not prove, rejected without logging and with a stable `code`. */
+/** A rejected request, unlogged and with a stable `code`: 422 when stored, 409 when discarded. */
 export function rejectConfigurationRequest(
   message: ErrorMessage,
+  status:
+    | HttpStatus.UNPROCESSABLE_ENTITY
+    | HttpStatus.CONFLICT = HttpStatus.UNPROCESSABLE_ENTITY,
 ): HttpExceptionNoLog {
-  return new HttpExceptionNoLog(
-    message,
-    HttpStatus.UNPROCESSABLE_ENTITY,
-    undefined,
-    { code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message] },
-  );
+  return new HttpExceptionNoLog(message, status, undefined, {
+    code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message],
+  });
 }
