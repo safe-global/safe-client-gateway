@@ -15,7 +15,7 @@ describe('getAssetId', () => {
 
   it('is the token on its own network without a fungible ID', () => {
     expect(getAssetId({ chainId, tokenAddress, fungibleId: null })).toBe(
-      `${chainId}:${tokenAddress}`,
+      `${chainId}:${tokenAddress.toLowerCase()}`,
     );
   });
 

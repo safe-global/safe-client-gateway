@@ -3,6 +3,7 @@ import { faker } from '@faker-js/faker';
 import type { Hex } from 'viem';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
+import { getChainAddressKey } from '#/domain/common/utils/chain-address-key';
 import { getAllMultiSendDeployments } from '#/domain/common/utils/deployments';
 import type { ILoggingService } from '#/logging/logging.interface';
 import {
@@ -17,7 +18,6 @@ import { enableModuleEncoder } from '#/modules/contracts/domain/__tests__/encode
 import { AllowanceModuleDecoder } from '#/modules/contracts/domain/decoders/allowance-module-decoder.helper';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
-import { tokenMetadataKey } from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import { PendingSpendingLimitMapper } from '#/modules/policies/routes/mappers/pending-spending-limit.mapper';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
@@ -331,7 +331,7 @@ describe('PendingSpendingLimitMapper', () => {
       const metadata = erc20TokenBuilder().build();
       const tokenMetadata = new Map([
         [
-          tokenMetadataKey({
+          getChainAddressKey({
             chainId: safe.chainId,
             address: setAllowanceArgs.token,
           }),

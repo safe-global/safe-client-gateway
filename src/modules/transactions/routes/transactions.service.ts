@@ -21,6 +21,7 @@ import {
 } from '#/domain/common/constants';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { getChainAddressKey } from '#/domain/common/utils/chain-address-key';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
@@ -34,7 +35,6 @@ import type { ChainSafe } from '#/modules/safe/domain/entities/chain-safe.entity
 import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe-address.entity';
 import type { MultisigTransaction as DomainMultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
-import { getChainSafeKey } from '#/modules/safe/domain/helpers/chain-safe-key.helper';
 import type { SafeRepository } from '#/modules/safe/domain/safe.repository';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { ITokenRepository } from '#/modules/tokens/domain/token.repository.interface';
@@ -594,7 +594,7 @@ export class TransactionsService {
     }
     const safesByKey = new Map(
       safes.map(({ chainId, safe }) => [
-        getChainSafeKey(chainId, safe.address),
+        getChainAddressKey({ chainId, address: safe.address }),
         safe,
       ]),
     );
@@ -666,7 +666,7 @@ export class TransactionsService {
     const seen = new Set<string>();
     const addresses = new Set<string>();
     for (const { chainId, safeAddress } of safes) {
-      const key = getChainSafeKey(chainId, safeAddress);
+      const key = getChainAddressKey({ chainId, address: safeAddress });
       if (seen.has(key)) {
         continue;
       }
@@ -738,7 +738,7 @@ export class TransactionsService {
       }
     >();
     for (const { chainId, transaction } of sorted) {
-      const key = getChainSafeKey(chainId, transaction.safe);
+      const key = getChainAddressKey({ chainId, address: transaction.safe });
       const safe = safesByKey.get(key);
       if (!safe) {
         continue;

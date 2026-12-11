@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Injectable } from '@nestjs/common';
 import { type Address, isAddressEqual } from 'viem';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import type {
   ActivePolicy,
   ActivePolicyData,
@@ -13,10 +17,6 @@ import {
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { Token } from '#/modules/policies/domain/entities/token.entity';
 import { guardPolicyTypeOfKind } from '#/modules/policies/domain/utils/policy.utils';
-import {
-  type TokenMetadataKey,
-  tokenMetadataKey,
-} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 
 @Injectable()
 export class GuardPolicyMapper {
@@ -25,7 +25,7 @@ export class GuardPolicyMapper {
     bindings: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
     transactionGuard: Address | null;
     moduleGuard: Address | null;
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>;
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>;
   }): Array<ActivePolicy> {
     const guardPolicies: Array<ActivePolicy> = [];
 
@@ -67,7 +67,7 @@ export class GuardPolicyMapper {
    */
   private toData(
     binding: PolicyIndexerGuardEnforcedPolicy,
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>,
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>,
   ): ActivePolicyData {
     switch (binding.kind) {
       case 'ERC20_TRANSFER':
@@ -77,7 +77,7 @@ export class GuardPolicyMapper {
           tokenAddress: binding.target,
           tokenMetadata:
             tokenMetadata.get(
-              tokenMetadataKey({
+              getChainAddressKey({
                 chainId: binding.chainId,
                 address: binding.target,
               }),
