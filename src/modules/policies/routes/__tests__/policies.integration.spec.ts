@@ -1537,8 +1537,8 @@ describe('Space Policies Controller', () => {
       ).toContain(root);
     });
 
-    it('should accept the same root twice', async () => {
-      // Idempotent per Space, Safe and root, so a client retry is free.
+    it('should accept the same transaction and root twice', async () => {
+      // Idempotent per Space, Safe, transaction and root, so a client retry is free.
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,
