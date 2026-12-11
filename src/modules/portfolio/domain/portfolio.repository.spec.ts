@@ -241,16 +241,16 @@ describe('PortfolioRepository', () => {
       });
 
       it.each(['BTC', 'btc'])(
-        'keeps a holding and a position of about 50 USD valued in %s, and drops dust',
+        'keeps a holding and a position of about 25 USD valued in %s, and drops dust',
         async (btc) => {
           const holding = tokenBalanceBuilder()
-            .with('balanceFiat', '0.001')
+            .with('balanceFiat', '0.0005')
             .build();
           const dust = tokenBalanceBuilder()
             .with('balanceFiat', '0.00000001')
             .build();
           const position = appPositionBuilder()
-            .with('balanceFiat', '0.001')
+            .with('balanceFiat', '0.0005')
             .build();
           const dustPosition = appPositionBuilder()
             .with('balanceFiat', '0.00000001')
