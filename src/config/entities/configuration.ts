@@ -62,7 +62,13 @@ export default () => ({
       process.env.AUTH_ELEVATION_WINDOW_SECONDS ?? `${30 * 60}`,
       10, // 30 minutes
     ),
+    accountAuthorizationTtlSeconds: Number(
+      process.env.AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS ?? 5 * 60,
+    ),
     postLoginRedirectUri: process.env.AUTH_POST_LOGIN_REDIRECT_URI,
+    accountMutationOrigins: process.env.AUTH_ACCOUNT_MUTATION_ORIGINS?.split(
+      ',',
+    ).map((origin) => origin.trim()),
     allowedRedirectDomain: process.env.AUTH_ALLOWED_REDIRECT_DOMAIN,
     allowedSiweDomains:
       process.env.AUTH_ALLOWED_SIWE_DOMAINS?.split(',')

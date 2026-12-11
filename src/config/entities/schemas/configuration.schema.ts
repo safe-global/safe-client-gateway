@@ -102,9 +102,31 @@ const DomainSchema = z.string().refine(
 export const RootConfigurationSchema = z
   .object({
     AUTH_TOKEN: z.string(),
+    AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(900)
+      .optional(),
     AUTH_POST_LOGIN_REDIRECT_URI: z.url(),
     AUTH_ALLOWED_REDIRECT_DOMAIN: DomainSchema.optional(),
     AUTH_ALLOWED_SIWE_DOMAINS: z.string().optional(),
+    AUTH_ACCOUNT_MUTATION_ORIGINS: z
+      .string()
+      .refine(
+        (value) =>
+          value.split(',').every((entry) => {
+            const origin = entry.trim();
+            const url = URL.parse(origin);
+            return (
+              (url?.protocol === 'https:' || url?.protocol === 'http:') &&
+              !url.hostname.includes('*') &&
+              url.origin === origin
+            );
+          }),
+        { error: 'Expected comma-separated HTTP(S) origins without paths' },
+      )
+      .optional(),
     AUTH0_API_AUDIENCE: z.string().optional(),
     AUTH0_DOMAIN: DomainSchema.optional(),
     AUTH0_CLIENT_ID: z.string().optional(),

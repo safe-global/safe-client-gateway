@@ -14,7 +14,9 @@ import {
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { trialPaymentLinkBuilder } from '#/datasources/billing-api/entities/__tests__/payment-link.builder';
 import type { PaymentLink } from '#/datasources/billing-api/entities/payment-link.entity';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
@@ -159,6 +161,7 @@ describe('Workspace setup before enforcement', () => {
   async function signIn(): Promise<string> {
     const response = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [
         `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
       ])

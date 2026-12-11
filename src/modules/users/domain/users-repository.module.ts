@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { PostgresDatabaseModuleV2 } from '#/datasources/db/v2/postgres-database.module';
 import { KmsEncryptionModule } from '#/datasources/kms/kms-encryption.module';
 import { SpaceAuditModule } from '#/modules/spaces/domain/audit/space-audit.module';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
@@ -26,7 +27,12 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
 @Module({
   imports: [
     PostgresDatabaseModuleV2,
-    TypeOrmModule.forFeature([User, Member, Wallet]),
+    TypeOrmModule.forFeature([
+      User,
+      Member,
+      Wallet,
+      AccountAuthorizationChallenge,
+    ]),
     WalletsModule,
     SpaceAuditModule,
     KmsEncryptionModule,
