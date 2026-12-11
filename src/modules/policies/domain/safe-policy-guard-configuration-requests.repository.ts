@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { type FindOptionsWhere, IsNull, LessThan } from 'typeorm';
+import { type FindOptionsWhere, IsNull } from 'typeorm';
 import type { Address, Hex } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
 import type { PolicyConfigurationRequest as DomainPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
@@ -20,20 +18,12 @@ import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 export class SafePolicyGuardConfigurationRequestsRepository
   implements ISafePolicyGuardConfigurationRequestsRepository
 {
-  private readonly retentionDays: number;
-
   public constructor(
     @Inject(PostgresDatabaseService)
     private readonly db: PostgresDatabaseService,
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     @Inject(SpaceEncryptionService)
     private readonly spaceEncryptionService: SpaceEncryptionService,
-  ) {
-    this.retentionDays = this.configurationService.getOrThrow<number>(
-      'policies.configurationRequestRetentionDays',
-    );
-  }
+  ) {}
 
   public async create(
     args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
@@ -65,18 +55,6 @@ export class SafePolicyGuardConfigurationRequestsRepository
         safeAddressIndex,
       });
     });
-  }
-
-  /** Deletes the requests stored longer than the retention period. */
-  @Cron(CronExpression.EVERY_DAY_AT_3AM, {
-    disabled: process.env.NODE_ENV === 'test',
-  })
-  public async prune(): Promise<void> {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - this.retentionDays);
-
-    const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    await repository.delete({ createdAt: LessThan(cutoff) });
   }
 
   /** The roots stored for {@link args.safe} in one Space, without configurations. */
