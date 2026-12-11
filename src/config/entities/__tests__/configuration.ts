@@ -499,7 +499,6 @@ export default (): ReturnType<typeof configuration> => ({
       min: 1,
       max: 100,
     }),
-    configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexerLagSeconds: faker.number.int({ min: 60, max: 600 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),
