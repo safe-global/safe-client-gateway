@@ -1673,10 +1673,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@safe-global/safe-modules-deployments@file:./vendor/safe-modules-deployments-policy-engine-4ca39da.tgz::locator=safe-client-gateway%40workspace%3A.":
-  version: 3.0.15
-  resolution: "@safe-global/safe-modules-deployments@file:./vendor/safe-modules-deployments-policy-engine-4ca39da.tgz#./vendor/safe-modules-deployments-policy-engine-4ca39da.tgz::hash=328132&locator=safe-client-gateway%40workspace%3A."
-  checksum: 10/e8ab871aaf3940509817b5f4e3909471936d56f78dc7a88b4d90b5482feb3fea8a6a6d635861210777355d4b269f7fcb142726ecfa0f97b8dc665c2fa6286b63
+"@safe-global/safe-modules-deployments@npm:3.0.14":
+  version: 3.0.14
+  resolution: "@safe-global/safe-modules-deployments@npm:3.0.14"
+  checksum: 10/cbb19e32673632601526bc61a494b9db65fe621b05712657a85e08ed78bda034be567fd738a1c6cb267acd9e97f2577172f7068dc15752cea44ddb3546965fa4
   languageName: node
   linkType: hard
 
@@ -5029,7 +5029,7 @@ __metadata:
     "@nestjs/testing": "npm:12.6.0"
     "@nestjs/typeorm": "npm:12.0.3"
     "@safe-global/safe-deployments": "npm:1.37.67"
-    "@safe-global/safe-modules-deployments": "file:./vendor/safe-modules-deployments-policy-engine-4ca39da.tgz"
+    "@safe-global/safe-modules-deployments": "npm:3.0.14"
     "@smithy/util-stream": "npm:4.8.2"
     "@swc/core": "npm:1.16.22"
     "@types/amqplib": "npm:0"

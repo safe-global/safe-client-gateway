@@ -65,7 +65,7 @@
     "@nestjs/swagger": "12.1.2",
     "@nestjs/typeorm": "12.0.3",
     "@safe-global/safe-deployments": "1.37.67",
-    "@safe-global/safe-modules-deployments": "file:./vendor/safe-modules-deployments-policy-engine-4ca39da.tgz",
+    "@safe-global/safe-modules-deployments": "github:safe-global/safe-modules-deployments#head=feature/policy-engine-deployments",
     "amqp-connection-manager": "5.0.1",
     "amqplib": "2.4.0",
     "bullmq": "^6.7.5",
