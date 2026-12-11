@@ -52,7 +52,10 @@ import {
   setModuleGuardEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
-import { rawIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
+import {
+  rawIndexerConfigurationRootBuilder,
+  rawIndexerRootRequestBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
@@ -2043,11 +2046,12 @@ describe('Space Policies Controller', () => {
           }),
         ],
       });
+      const root = aRoot({ configurations: toApply, readyAt: now - 60 });
+      const rootRequest = rawIndexerRootRequestBuilder(root).build();
       mockIndexer(
         rawPolicyIndexerResponse({
-          ConfigurationRoot: [
-            aRoot({ configurations: toApply, readyAt: now - 60 }),
-          ],
+          ConfigurationRoot: [root],
+          RootRequest: [rootRequest],
         }),
       );
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -2073,14 +2077,16 @@ describe('Space Policies Controller', () => {
         .map((item) => ({
           root: item.root,
           status: item.status,
+          requestedAt: item.requestedAt,
         }));
       expect(statuses).toEqual(
         expect.arrayContaining([
           {
             root: configurationRoot(toApply),
             status: 'application-ready',
+            requestedAt: Number(rootRequest.blockTimestamp),
           },
-          { root: draft.root, status: 'draft' },
+          { root: draft.root, status: 'draft', requestedAt: null },
         ]),
       );
       expect(statuses).toHaveLength(2);

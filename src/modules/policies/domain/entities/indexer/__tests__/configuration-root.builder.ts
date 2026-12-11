@@ -44,5 +44,41 @@ export function policyIndexerConfigurationRootBuilder(): IBuilder<PolicyIndexerC
     .with('root', keccak256(toHex(faker.string.alphanumeric(32))))
     .with('readyAt', readyAt)
     .with('expiresAt', readyAt + faker.number.int({ min: 1, max: 1_000_000 }))
-    .with('status', 'PENDING');
+    .with('status', 'PENDING')
+    .with(
+      'requestedAt',
+      readyAt - faker.number.int({ min: 1, max: 1_000_000 }),
+    );
+}
+
+export type RawIndexerRootRequest = {
+  id: string;
+  safe: string;
+  guard: string;
+  root: string;
+  timestamp: string;
+  blockTimestamp: string;
+};
+
+/**
+ * The `RootConfigured` event that set {@link root}'s `readyAt`, as the indexer
+ * serves it.
+ */
+export function rawIndexerRootRequestBuilder(
+  root: RawIndexerConfigurationRoot,
+): IBuilder<RawIndexerRootRequest> {
+  const blockNumber = faker.number.int({ min: 1, max: 100_000_000 });
+  const logIndex = faker.number.int({ min: 0, max: 500 });
+  return new Builder<RawIndexerRootRequest>()
+    .with('id', `${root.chainId}_${blockNumber}_${logIndex}`)
+    .with('safe', root.safe)
+    .with('guard', root.guard)
+    .with('root', root.root)
+    .with('timestamp', root.readyAt)
+    .with(
+      'blockTimestamp',
+      String(
+        Number(root.readyAt) - faker.number.int({ min: 1, max: 1_000_000 }),
+      ),
+    );
 }

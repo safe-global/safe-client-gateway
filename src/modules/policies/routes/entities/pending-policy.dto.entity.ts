@@ -368,6 +368,13 @@ export class PendingDelayedGuardPoliciesDto
     type: Number,
     nullable: true,
     description:
+      'Unix seconds of the block requestConfiguration executed in; null until the root is requested on-chain, or when the request was not indexed',
+  })
+  public readonly requestedAt!: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
       'Unix seconds applyConfiguration is valid from; null until the root is requested on-chain',
   })
   public readonly readyAt!: number | null;

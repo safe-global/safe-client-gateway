@@ -8,10 +8,14 @@ import {
 } from '#/logging/logging.interface';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
+  type PolicyIndexerConfigurationRoot,
+  type PolicyIndexerConfigurationRootRow,
   PolicyIndexerConfigurationRootSchema,
   PolicyIndexerGuardEnforcedPolicySchema,
   type PolicyIndexerGuardPolicyKind,
   PolicyIndexerMetaSchema,
+  type PolicyIndexerRootRequest,
+  PolicyIndexerRootRequestSchema,
   PolicyIndexerRowsSchema,
   type PolicyIndexerSafeAllowance,
   type PolicyIndexerSafeAllowanceRow,
@@ -53,6 +57,11 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     });
     const response = PolicyIndexerRowsSchema.parse(raw);
 
+    const rootRequests = this.parseRows(
+      PolicyIndexerRootRequestSchema,
+      response.RootRequest,
+      'RootRequest',
+    );
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -78,8 +87,31 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         PolicyIndexerConfigurationRootSchema,
         response.ConfigurationRoot,
         'ConfigurationRoot',
-      ),
+      ).map((root) => this.withRequestedAt(root, rootRequests)),
     };
+  }
+
+  /**
+   * Folds the block time of the request that set the root's current `readyAt`
+   * onto the root.
+   *
+   * The same root can be requested again once applied or invalidated, so the
+   * request is matched on `readyAt` too, not on the root alone.
+   */
+  private withRequestedAt(
+    root: PolicyIndexerConfigurationRootRow,
+    rootRequests: ReadonlyArray<PolicyIndexerRootRequest>,
+  ): PolicyIndexerConfigurationRoot {
+    const request = rootRequests.find(
+      (rootRequest) =>
+        rootRequest.chainId === root.chainId &&
+        rootRequest.safe === root.safe &&
+        rootRequest.guard === root.guard &&
+        rootRequest.root === root.root &&
+        rootRequest.readyAt === root.readyAt,
+    );
+
+    return { ...root, requestedAt: request?.requestedAt ?? null };
   }
 
   /**

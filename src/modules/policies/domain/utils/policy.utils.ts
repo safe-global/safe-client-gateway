@@ -132,6 +132,7 @@ export function applicationWindowOf(
   return onChain?.status === 'PENDING'
     ? {
         guard: onChain.guard,
+        requestedAt: onChain.requestedAt,
         readyAt: onChain.readyAt,
         expiresAt: onChain.expiresAt,
       }
