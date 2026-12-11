@@ -26,6 +26,13 @@ describe('period end helpers', () => {
     expect(toPeriod(periodEnd)).toBe(period);
   });
 
+  it.each(['2026-00', '2026-13'])(
+    'throws for %s instead of rolling into another year',
+    (period) => {
+      expect(() => toPeriodEnd(period)).toThrow(RangeError);
+    },
+  );
+
   it.each([
     ['2026-11-30', '2026-10-31'],
     ['2027-01-31', '2026-12-31'],

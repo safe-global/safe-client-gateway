@@ -32,13 +32,56 @@ export const fromSecondsTimestamp = (
     : new Date(milliseconds);
 };
 
+const MONTHS_IN_YEAR = 12;
+
+/** A month of a year: `month` is 1 for January to 12 for December. */
+export type CalendarMonth = { year: number; month: number };
+
+/** @throws RangeError naming the value, for a non-integer year or a month outside 1 to 12 */
+function assertCalendarMonth(value: CalendarMonth): void {
+  if (!Number.isInteger(value.year)) {
+    throw new RangeError(`Invalid year ${value.year}`);
+  }
+  if (
+    !Number.isInteger(value.month) ||
+    value.month < 1 ||
+    value.month > MONTHS_IN_YEAR
+  ) {
+    throw new RangeError(`Invalid month ${value.month}, expected 1 to 12`);
+  }
+}
+
+/** The month of `date` in UTC. */
+export function toCalendarMonth(date: Date): CalendarMonth {
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 };
+}
+
+/** The number of days of a month, such as 29 for February 2028. */
+export function getDaysInMonth(value: CalendarMonth): number {
+  assertCalendarMonth(value);
+  // Day 0 of the next month is the last day of this one.
+  return new Date(Date.UTC(value.year, value.month, 0)).getUTCDate();
+}
+
 /**
- * The last day of a month at 00:00 UTC, such as 28 February.
+ * The month `count` months after `from`, changing the year when it crosses
+ * one: December 2026 plus 1 is January 2027. A negative `count` goes back.
  *
- * @param year - The year
- * @param month - The month, 0 for January; past 11 it rolls into the next
- *   year and below 0 into the year before
+ * @throws RangeError for an invalid month or a non-integer `count`
  */
-export function getLastDayOfMonth(year: number, month: number): Date {
-  return new Date(Date.UTC(year, month + 1, 0));
+export function addMonths(from: CalendarMonth, count: number): CalendarMonth {
+  assertCalendarMonth(from);
+  if (!Number.isInteger(count)) {
+    throw new RangeError(`Invalid month count ${count}`);
+  }
+  const index = from.year * MONTHS_IN_YEAR + (from.month - 1) + count;
+  return {
+    year: Math.floor(index / MONTHS_IN_YEAR),
+    month: (((index % MONTHS_IN_YEAR) + MONTHS_IN_YEAR) % MONTHS_IN_YEAR) + 1,
+  };
+}
+
+/** The month before, such as December 2026 for January 2027. */
+export function getPreviousMonth(value: CalendarMonth): CalendarMonth {
+  return addMonths(value, -1);
 }
