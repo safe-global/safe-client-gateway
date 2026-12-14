@@ -242,85 +242,81 @@ function formatDeployments(
   return chainDeployments as Array<Address>;
 }
 
+export type DeploymentType = 'canonical' | 'eip155' | 'zksync';
+
+export type VersionDeploymentFilter = {
+  version: string;
+  deploymentTypes: ReadonlyArray<DeploymentType>;
+};
+
 /**
- * Returns the addresses of a contract's canonical, eip155 and zksync deployments
- * at a version. Each is a deterministic deployment, so on any chain the address
+ * Returns the addresses of a contract's deployments of the given types at a
+ * version. Each is a deterministic deployment, so on any chain the address
  * holds the official contract or nothing, including on chains the package does
  * not list yet.
  *
  * @param {Function} getDeployments - function to get deployments
- * @param {string} version - the version to get the deployments of
+ * @param {VersionDeploymentFilter} filter - the version and deployment types
  *
  * @returns {Array<Address>} - a list of checksummed addresses
  */
 function formatVersionDeployments(
   getDeployments: DeploymentGetter,
-  version: string,
+  filter: VersionDeploymentFilter,
 ): Array<Address> {
-  const deployment = getDeployments({ version });
+  const deployment = getDeployments({ version: filter.version });
   if (!deployment) {
     return [];
   }
-  return Object.values(deployment.deployments).map(({ address }) =>
-    getAddress(address),
-  );
+  return filter.deploymentTypes.flatMap((type) => {
+    const address = deployment.deployments[type]?.address;
+    return address ? [getAddress(address)] : [];
+  });
 }
 
 /**
  * Returns the official ProxyFactory addresses of a version, on any chain.
  */
-export function getProxyFactoryVersionDeployments(args: {
-  version: string;
-}): Array<Address> {
-  return formatVersionDeployments(_getProxyFactoryDeployments, args.version);
+export function getProxyFactoryVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getProxyFactoryDeployments, args);
 }
 
 /**
  * Returns the official L1 singleton addresses of a version, on any chain.
  */
-export function getSafeSingletonVersionDeployments(args: {
-  version: string;
-}): Array<Address> {
-  return formatVersionDeployments(_getSafeSingletonDeployments, args.version);
+export function getSafeSingletonVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeSingletonDeployments, args);
 }
 
 /**
  * Returns the official L2 singleton addresses of a version, on any chain.
  */
-export function getSafeL2SingletonVersionDeployments(args: {
-  version: string;
-}): Array<Address> {
-  return formatVersionDeployments(_getSafeL2SingletonDeployments, args.version);
+export function getSafeL2SingletonVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeL2SingletonDeployments, args);
 }
 
 /**
  * Returns the official CompatibilityFallbackHandler addresses of a version, on any chain.
  */
-export function getFallbackHandlerVersionDeployments(args: {
-  version: string;
-}): Array<Address> {
-  return formatVersionDeployments(_getFallbackHandlerDeployments, args.version);
+export function getFallbackHandlerVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getFallbackHandlerDeployments, args);
 }
 
 /**
  * Returns the official SafeToL2Setup addresses of a version, on any chain.
  */
-export function getSafeToL2SetupVersionDeployments(args: {
-  version: string;
-}): Array<Address> {
-  return formatVersionDeployments(_getSafeToL2SetupDeployments, args.version);
-}
-
-/**
- * Returns the address of the zksync-flavour (EraVM) ProxyFactory of a version,
- * or `null` if the version has none.
- */
-export function getZkSyncProxyFactoryDeployment(args: {
-  version: string;
-}): Address | null {
-  const address = _getProxyFactoryDeployments({ version: args.version })
-    ?.deployments.zksync?.address;
-  return address ? getAddress(address) : null;
+export function getSafeToL2SetupVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeToL2SetupDeployments, args);
 }
 
 /**

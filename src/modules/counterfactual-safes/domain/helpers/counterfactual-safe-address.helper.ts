@@ -17,13 +17,14 @@ import {
   zeroAddress,
 } from 'viem';
 import {
+  type DeploymentType,
   getFallbackHandlerVersionDeployments,
   getProxyFactoryVersionDeployments,
   getSafeL2SingletonVersionDeployments,
   getSafeSingletonVersionDeployments,
   getSafeToL2SetupVersionDeployments,
   getSafeToL2SetupVersions,
-  getZkSyncProxyFactoryDeployment,
+  type VersionDeploymentFilter,
 } from '#/domain/common/utils/deployments';
 import type { CounterfactualSafeCreation } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 
@@ -60,16 +61,28 @@ const ERA_VM_SAFE_PROXY_BYTECODE_HASH: Readonly<Record<string, Hash>> = {
 
 const ZKSYNC_CREATE2_PREFIX = keccak256(toHex('zksyncCreate2'));
 
+const EVM_DEPLOYMENT_TYPES: ReadonlyArray<DeploymentType> = [
+  'canonical',
+  'eip155',
+];
+
+const ERA_VM_DEPLOYMENT_TYPES: ReadonlyArray<DeploymentType> = ['zksync'];
+
 /**
  * Returns the address the official proxy factory deploys a Safe with the given
  * creation parameters to, or `null` if a contract in them (proxy factory,
  * singleton, fallback handler or setup call) is not an official deployment of
- * `safeVersion`.
+ * `safeVersion` for the factory's VM.
  */
 export function predictCounterfactualSafeAddress(
   creation: CounterfactualSafeCreation,
 ): Address | null {
-  if (!usesOfficialDeployments(creation)) {
+  const isEraVm = isEraVmProxyFactory(creation);
+  const filter = {
+    version: creation.safeVersion,
+    deploymentTypes: isEraVm ? ERA_VM_DEPLOYMENT_TYPES : EVM_DEPLOYMENT_TYPES,
+  };
+  if (!usesOfficialDeployments(creation, filter)) {
     return null;
   }
 
@@ -80,47 +93,45 @@ export function predictCounterfactualSafeAddress(
     ),
   );
 
-  const eraVmProxyBytecodeHash = getEraVmProxyBytecodeHash(creation);
-  if (eraVmProxyBytecodeHash) {
-    return getEraVmCreate2Address({
-      factoryAddress: creation.factoryAddress,
-      salt,
-      bytecodeHash: eraVmProxyBytecodeHash,
-      constructorInput: pad(creation.masterCopy),
-    });
-  }
+  return isEraVm
+    ? predictEraVmAddress(creation, salt)
+    : predictEvmAddress(creation, salt);
+}
 
-  const proxyCreationCode = SAFE_PROXY_CREATION_CODE[creation.safeVersion];
-  if (!proxyCreationCode) {
-    return null;
-  }
-
-  return getCreate2Address({
-    from: creation.factoryAddress,
-    salt,
-    bytecode: concat([proxyCreationCode, pad(creation.masterCopy)]),
-  });
+/**
+ * The factory, not the chain, decides the VM: an EraVM factory derives the
+ * address with zkSync's own CREATE2 formula, and only the zksync deployments
+ * hold code next to it.
+ */
+function isEraVmProxyFactory(creation: CounterfactualSafeCreation): boolean {
+  return isOneOf(
+    creation.factoryAddress,
+    getProxyFactoryVersionDeployments({
+      version: creation.safeVersion,
+      deploymentTypes: ERA_VM_DEPLOYMENT_TYPES,
+    }),
+  );
 }
 
 function usesOfficialDeployments(
   creation: CounterfactualSafeCreation,
+  filter: VersionDeploymentFilter,
 ): boolean {
-  const version = { version: creation.safeVersion };
   return (
     isOneOf(
       creation.factoryAddress,
-      getProxyFactoryVersionDeployments(version),
+      getProxyFactoryVersionDeployments(filter),
     ) &&
     isOneOf(creation.masterCopy, [
-      ...getSafeSingletonVersionDeployments(version),
-      ...getSafeL2SingletonVersionDeployments(version),
+      ...getSafeSingletonVersionDeployments(filter),
+      ...getSafeL2SingletonVersionDeployments(filter),
     ]) &&
     (isUnset(creation.fallbackHandler) ||
       isOneOf(
         creation.fallbackHandler,
-        getFallbackHandlerVersionDeployments(version),
+        getFallbackHandlerVersionDeployments(filter),
       )) &&
-    isOfficialSetupCall(creation)
+    isOfficialSetupCall(creation, filter)
   );
 }
 
@@ -129,21 +140,22 @@ function usesOfficialDeployments(
  * after setup, so only the official SafeToL2Setup migration to an official L2
  * singleton is accepted.
  */
-function isOfficialSetupCall(creation: CounterfactualSafeCreation): boolean {
+function isOfficialSetupCall(
+  creation: CounterfactualSafeCreation,
+  filter: VersionDeploymentFilter,
+): boolean {
   if (isUnset(creation.setupTo)) {
     return true;
   }
 
   const safeToL2Setups = getSafeToL2SetupVersions().flatMap((version) =>
-    getSafeToL2SetupVersionDeployments({ version }),
+    getSafeToL2SetupVersionDeployments({ ...filter, version }),
   );
   const setupData = creation.setupData.toLowerCase();
 
   return (
     isOneOf(creation.setupTo, safeToL2Setups) &&
-    getSafeL2SingletonVersionDeployments({
-      version: creation.safeVersion,
-    }).some(
+    getSafeL2SingletonVersionDeployments(filter).some(
       (l2Singleton) =>
         encodeFunctionData({
           abi: SAFE_TO_L2_SETUP_ABI,
@@ -171,43 +183,36 @@ function encodeSetupCall(creation: CounterfactualSafeCreation): Hex {
   });
 }
 
-/**
- * The factory flavour, not the chain, decides the formula: an EraVM factory
- * derives the proxy address with zkSync's own CREATE2 formula.
- */
-function getEraVmProxyBytecodeHash(
+function predictEvmAddress(
   creation: CounterfactualSafeCreation,
-): Hash | null {
-  const eraVmFactory = getZkSyncProxyFactoryDeployment({
-    version: creation.safeVersion,
-  });
-  const bytecodeHash = ERA_VM_SAFE_PROXY_BYTECODE_HASH[creation.safeVersion];
-
-  if (
-    !(
-      eraVmFactory &&
-      bytecodeHash &&
-      isAddressEqual(eraVmFactory, creation.factoryAddress)
-    )
-  ) {
+  salt: Hash,
+): Address | null {
+  const proxyCreationCode = SAFE_PROXY_CREATION_CODE[creation.safeVersion];
+  if (!proxyCreationCode) {
     return null;
   }
-  return bytecodeHash;
+  return getCreate2Address({
+    from: creation.factoryAddress,
+    salt,
+    bytecode: concat([proxyCreationCode, pad(creation.masterCopy)]),
+  });
 }
 
-function getEraVmCreate2Address(args: {
-  factoryAddress: Address;
-  salt: Hash;
-  bytecodeHash: Hash;
-  constructorInput: Hex;
-}): Address {
+function predictEraVmAddress(
+  creation: CounterfactualSafeCreation,
+  salt: Hash,
+): Address | null {
+  const bytecodeHash = ERA_VM_SAFE_PROXY_BYTECODE_HASH[creation.safeVersion];
+  if (!bytecodeHash) {
+    return null;
+  }
   const hash = keccak256(
     concat([
       ZKSYNC_CREATE2_PREFIX,
-      pad(args.factoryAddress),
-      args.salt,
-      args.bytecodeHash,
-      keccak256(args.constructorInput),
+      pad(creation.factoryAddress),
+      salt,
+      bytecodeHash,
+      keccak256(pad(creation.masterCopy)),
     ]),
   );
   return getAddress(slice(hash, 12));

@@ -9,6 +9,7 @@ import {
 } from 'viem';
 import {
   getProxyFactoryVersionDeployments,
+  getSafeL2SingletonVersionDeployments,
   getSafeSingletonDeployments,
   getSafeSingletonVersionDeployments,
   getSafeToL2SetupVersionDeployments,
@@ -16,6 +17,7 @@ import {
 import type { CounterfactualSafeCreation } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 import { predictCounterfactualSafeAddress } from '#/modules/counterfactual-safes/domain/helpers/counterfactual-safe-address.helper';
 import { createCounterfactualSafeDtoBuilder } from '#/modules/counterfactual-safes/routes/entities/__tests__/create-counterfactual-safe.dto.builder';
+import { toCounterfactualSafeRegistration } from '#/modules/counterfactual-safes/routes/helpers/counterfactual-safe-registration.helper';
 
 const ACROSS_OWNERS: Array<Address> = [
   '0x837219D7a9C666F5542c4559Bf17D7B804E5c5fe',
@@ -62,6 +64,71 @@ const DEPLOYED_SAFES: Array<{
       threshold: 3,
       owners: ACROSS_OWNERS,
       fallbackHandler: '0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99',
+      setupTo: zeroAddress,
+      setupData: '0x',
+      paymentToken: zeroAddress,
+      payment: '0',
+      paymentReceiver: zeroAddress,
+    },
+  },
+  {
+    // Goerli, tx 0xe721f11f27a1268af2be6b26e0952bdb6b7c000b294214004edbe8188f6f33f0 (broadcast/SafeFactory.s.sol/5 in yabalaban/ethglobal-online-oct)
+    name: '1.3.0, EVM factory, L1 singleton',
+    address: '0x53879d88449e7DbC5B789dD510E4c9fF384B04ca',
+    creation: {
+      factoryAddress: '0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2',
+      masterCopy: '0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552',
+      saltNonce: '1337',
+      safeVersion: '1.3.0',
+      threshold: 1,
+      owners: [
+        '0xE432a8314d971441Ad7700e8b45d66cC326CE517',
+        '0x030D144c32B519B497e756F488Fdc98747201029',
+      ],
+      fallbackHandler: zeroAddress,
+      setupTo: zeroAddress,
+      setupData: '0x',
+      paymentToken: zeroAddress,
+      payment: '0',
+      paymentReceiver: zeroAddress,
+    },
+  },
+  {
+    // Sepolia, tx 0x8ccb6a3738bee146e3bc8c49084cc3b719b2c780ee39aae72c62f824a5383703 (broadcast/Deploy.s.sol/11155111 in yzhou1031/hot-wallet-guard)
+    name: '1.5.0, EVM factory, L1 singleton',
+    address: '0x335191a31CC31aD5aA4afE6c3afb5F152034b8f0',
+    creation: {
+      factoryAddress: '0x14F2982D601c9458F93bd70B218933A6f8165e7b',
+      masterCopy: '0xFf51A5898e281Db6DfC7855790607438dF2ca44b',
+      saltNonce: '1796086236',
+      safeVersion: '1.5.0',
+      threshold: 2,
+      owners: [
+        '0x41302D8E5c879960D4C26646cE1E53A4267FE18F',
+        '0xA1dd10323723008dE58e437B2831B86612F815C9',
+        '0xE2Bc3A5A71289C05d09bC317c63E4b5692670c27',
+      ],
+      fallbackHandler: zeroAddress,
+      setupTo: zeroAddress,
+      setupData: '0x',
+      paymentToken: zeroAddress,
+      payment: '0',
+      paymentReceiver: zeroAddress,
+    },
+  },
+  {
+    // Chain 46630, tx 0xe1a75b0750eeb207c842b269c7222b74918b5925e0c9422b36e5c3bdc2cfeae1 (broadcast/CreateSafe.s.sol/46630 in 0xFlicker/backed-by-fans)
+    name: '1.5.0, EVM factory, L2 singleton',
+    address: '0xeAA4B38A99f766117C1D493a21012fec25f70505',
+    creation: {
+      factoryAddress: '0x14F2982D601c9458F93bd70B218933A6f8165e7b',
+      masterCopy: '0xEdd160fEBBD92E350D4D398fb636302fccd67C7e',
+      saltNonce:
+        '10134889938497274737226938270776849895339841006549435615881202163658512128876',
+      safeVersion: '1.5.0',
+      threshold: 1,
+      owners: ['0xbE0032Fc13718aB554236c3Bd9446F6b5c9b9027'],
+      fallbackHandler: '0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4',
       setupTo: zeroAddress,
       setupData: '0x',
       paymentToken: zeroAddress,
@@ -174,21 +241,9 @@ const WEB_APP_SAFES: Array<{
 ];
 
 function buildCreation(): CounterfactualSafeCreation {
-  const dto = createCounterfactualSafeDtoBuilder().build();
-  return {
-    factoryAddress: dto.factoryAddress,
-    masterCopy: dto.masterCopy,
-    saltNonce: dto.saltNonce,
-    safeVersion: dto.safeVersion,
-    threshold: dto.threshold,
-    owners: dto.owners,
-    fallbackHandler: dto.fallbackHandler ?? null,
-    setupTo: dto.to ?? null,
-    setupData: dto.data,
-    paymentToken: dto.paymentToken ?? null,
-    payment: dto.payment ?? null,
-    paymentReceiver: dto.paymentReceiver ?? null,
-  };
+  return toCounterfactualSafeRegistration(
+    createCounterfactualSafeDtoBuilder().build(),
+  );
 }
 
 function randomAddress(): Address {
@@ -316,12 +371,34 @@ describe('predictCounterfactualSafeAddress', () => {
     {
       name: 'the setup call migrates to a singleton that is not official',
       change: (): Partial<CounterfactualSafeCreation> => ({
-        setupTo: getSafeToL2SetupVersionDeployments({ version: '1.4.1' })[0],
+        setupTo: getSafeToL2SetupVersionDeployments({
+          version: '1.4.1',
+          deploymentTypes: ['canonical'],
+        })[0],
         setupData: encodeFunctionData({
           abi: setupToL2Abi,
           functionName: 'setupToL2',
           args: [randomAddress()],
         }),
+      }),
+    },
+    {
+      name: 'the singleton is the zksync deployment next to an EVM factory',
+      change: (): Partial<CounterfactualSafeCreation> => ({
+        masterCopy: getSafeL2SingletonVersionDeployments({
+          version: '1.4.1',
+          deploymentTypes: ['zksync'],
+        })[0],
+      }),
+    },
+    {
+      name: 'the singleton is an EVM deployment next to the EraVM factory',
+      change: (): Partial<CounterfactualSafeCreation> => ({
+        factoryAddress: getProxyFactoryVersionDeployments({
+          version: '1.4.1',
+          deploymentTypes: ['zksync'],
+        })[0],
+        fallbackHandler: null,
       }),
     },
     {
@@ -337,7 +414,10 @@ describe('predictCounterfactualSafeAddress', () => {
   });
 
   it('returns null for official contracts of a version without a supported proxy factory', () => {
-    const version = { version: '1.1.1' };
+    const version = {
+      version: '1.1.1',
+      deploymentTypes: ['canonical'] as const,
+    };
 
     expect(
       predictCounterfactualSafeAddress({
