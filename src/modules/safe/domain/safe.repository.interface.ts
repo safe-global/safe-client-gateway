@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { Module } from '@nestjs/common';
-import type { Address, Hex } from 'viem';
+import type { Address } from 'viem';
 import { Page } from '#/domain/entities/page.entity';
 import { TransactionApiManagerModule } from '#/domain/interfaces/transaction-api.manager.interface';
 import { ChainsModule } from '#/modules/chains/chains.module';
@@ -180,7 +180,6 @@ export interface ISafeRepository {
     to?: string;
     value?: string;
     nonce?: string;
-    transactionHash?: Hex;
     limit?: number;
     offset?: number;
   }): Promise<Page<MultisigTransaction>>;
