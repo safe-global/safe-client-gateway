@@ -1920,7 +1920,9 @@ describe('PoliciesService', () => {
       });
 
       it('should report null metadata rather than fail the request when the lookup fails', async () => {
-        mockTokenRepository.getToken.mockRejectedValue(new Error('Not found'));
+        mockTokenRepository.getToken.mockRejectedValue(
+          new Error(faker.lorem.sentence()),
+        );
         const configuration = allowlistOf(
           getAddress(faker.finance.ethereumAddress()),
         );
