@@ -4,13 +4,19 @@ import { HttpStatus } from '@nestjs/common';
 import { getAddress, type Hex } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { getAllMultiSendDeployments } from '#/domain/common/utils/deployments';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
+import {
+  multiSendEncoder,
+  multiSendTransactionsEncoder,
+} from '#/modules/contracts/domain/__tests__/encoders/multi-send-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import {
   applyConfigurationEncoder,
   invalidateRootEncoder,
+  requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
@@ -143,6 +149,27 @@ describe('ConfigurationRequestsReader', () => {
     };
   }
 
+  /** {@link transaction} calling `requestConfiguration(root)` on {@link guard}. */
+  function requesting(
+    transaction: MultisigTransaction,
+    root: Hex,
+    guard = GUARD,
+  ): MultisigTransaction {
+    return {
+      ...transaction,
+      to: guard,
+      data: requestConfigurationEncoder().with('configureRoot', root).encode(),
+      operation: Operation.CALL,
+    };
+  }
+
+  function isRequesting(transaction: MultisigTransaction, root: Hex): boolean {
+    return (
+      transaction.data ===
+      requestConfigurationEncoder().with('configureRoot', root).encode()
+    );
+  }
+
   function noEvents(): PolicyIndexerRootEvents {
     return {
       meta: [],
@@ -204,7 +231,16 @@ describe('ConfigurationRequestsReader', () => {
         safeBuilder().with('address', address).with('nonce', safeNonce).build(),
       ),
     );
-    withTransactions(args.transactions);
+    withTransactions(
+      args.transactions.map((transaction) => {
+        const request = args.requests.find(
+          (request) => request.safeTxHash === transaction.safeTxHash,
+        );
+        return request && !isRequesting(transaction, request.root)
+          ? requesting(transaction, request.root)
+          : transaction;
+      }),
+    );
     withQueue(args.queue ?? []);
     withExecuted([]);
   }
@@ -268,6 +304,45 @@ describe('ConfigurationRequestsReader', () => {
     expect(items.map((item) => item.safeTxHash)).toEqual([kept.safeTxHash]);
   });
 
+  it('should take the guard a MultiSend batch requests the root on', async () => {
+    const safe = safeRef();
+    const request = storedRequest(safe);
+    const batch = transactionOf(safe, request.safeTxHash, {
+      to: faker.helpers.arrayElement(
+        getAllMultiSendDeployments({ chainId: CHAIN_ID }),
+      ),
+      operation: Operation.DELEGATE,
+      data: multiSendEncoder()
+        .with(
+          'transactions',
+          multiSendTransactionsEncoder([
+            {
+              operation: Operation.CALL,
+              value: BigInt(0),
+              to: getAddress(faker.finance.ethereumAddress()),
+              data: requestConfigurationEncoder()
+                .with('configureRoot', request.root)
+                .encode(),
+            },
+            {
+              operation: Operation.CALL,
+              value: BigInt(0),
+              to: GUARD,
+              data: requestConfigurationEncoder()
+                .with('configureRoot', request.root)
+                .encode(),
+            },
+          ]),
+        )
+        .encode(),
+    });
+    arrange({ requests: [request], transactions: [batch] });
+
+    const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+    expect(item.guard).toBe(GUARD);
+  });
+
   it('should leave out the Safe whose transactions could not be read, and report the others', async () => {
     const failing = safeRef();
     const healthy = safeRef();
@@ -280,7 +355,12 @@ describe('ConfigurationRequestsReader', () => {
     safeRepository.getMultiSigTransaction.mockImplementation(
       ({ safeTransactionHash }) =>
         safeTransactionHash === healthyRequest.safeTxHash
-          ? Promise.resolve(transactionOf(healthy, healthyRequest.safeTxHash))
+          ? Promise.resolve(
+              requesting(
+                transactionOf(healthy, healthyRequest.safeTxHash),
+                healthyRequest.root,
+              ),
+            )
           : Promise.reject(
               new DataSourceError(
                 'Unavailable',
@@ -611,13 +691,17 @@ describe('ConfigurationRequestsReader', () => {
       const safe = safeRef();
       const guard = getAddress(faker.finance.ethereumAddress());
       const request = storedRequest(safe);
-      const transaction = transactionOf(safe, request.safeTxHash, {
-        nonce: safeNonce - 1,
-        isExecuted: true,
-        isSuccessful: true,
-        blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
-        transactionHash: hash(),
-      });
+      const transaction = requesting(
+        transactionOf(safe, request.safeTxHash, {
+          nonce: safeNonce - 1,
+          isExecuted: true,
+          isSuccessful: true,
+          blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+          transactionHash: hash(),
+        }),
+        request.root,
+        guard,
+      );
       const configured = policyIndexerRootConfiguredBuilder()
         .with('chainId', safe.chainId)
         .with('safe', safe.address)

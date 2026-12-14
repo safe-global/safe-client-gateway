@@ -85,10 +85,10 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
   public readonly kind!: ConfigurationRequestKind;
   @ApiProperty({
     type: String,
-    nullable: true,
-    description: 'The guard the root was requested on; null until then',
+    description:
+      'The guard the Safe transaction calls requestConfiguration on, directly or in a MultiSend batch',
   })
-  public readonly guard!: Address | null;
+  public readonly guard!: Address;
   @ApiProperty({ type: String })
   public readonly root!: Hex;
   @ApiProperty({ type: PolicyConfigurationDto, isArray: true })

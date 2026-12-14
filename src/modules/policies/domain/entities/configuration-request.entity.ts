@@ -76,8 +76,8 @@ export type ConfigurationRequest = {
   /** The Safe transaction the request was stored for: its id. */
   safeTxHash: Hex;
   kind: ConfigurationRequestKind;
-  /** `null` until the request is executed on a guard. */
-  guard: Address | null;
+  /** The guard the request's Safe transaction calls `requestConfiguration` on. */
+  guard: Address;
   root: Hex;
   configurations: Array<PolicyConfiguration>;
   status: ConfigurationRequestStatus;
