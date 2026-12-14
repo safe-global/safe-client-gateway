@@ -89,10 +89,6 @@ export class MembersController {
   @ApiConflictResponse({
     description: 'Too many invites or some users already invited',
   })
-  @ApiTooManyRequestsResponse({
-    description:
-      'Too many invite requests, or the space reached its limit of invitation emails',
-  })
   @ApiForbiddenResponse({
     description: 'User not authorized - must be a space admin to invite users',
   })
@@ -101,6 +97,10 @@ export class MembersController {
       'Authentication required or user not admin or member not active',
   })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Too many invite requests, or the space reached its limit of invitation emails',
+  })
   @Post('/:spaceId/members/invite')
   @UseGuards(AuthGuard, ElevationGuard, SpacesInviteRateLimitGuard)
   @UseFilters(TooManyInvitesExceptionFilter)

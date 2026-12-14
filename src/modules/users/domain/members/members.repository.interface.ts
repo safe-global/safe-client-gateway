@@ -41,12 +41,12 @@ export interface IMembersRepository {
    * overwritten with the new invite, including a refreshed expiry. This
    * doubles as resending a (lapsed) invite.
    * Active and declined members cannot be (re-)invited.
-   * Returns one invitation per user, in the order of `users`.
    */
   inviteUsers(args: {
     /** Recorded as the inviter; authorized by the caller. */
     actorUserId: User['id'];
     spaceId: Space['id'];
+    /** One invitation is returned per user, in this order. */
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
     /** `refuse` answers a pending invite as a duplicate instead of renewing it. Default `renew`. */
