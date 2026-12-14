@@ -59,8 +59,8 @@ const configurationServiceMock = {
 } as MockedObject<IConfigurationService>;
 
 const spaceInviteEmailServiceMock = {
+  assertWithinWorkspaceEmailLimit: vi.fn(),
   enqueueInviteEmails: vi.fn(),
-  enqueueRenewalEmail: vi.fn(),
 } as MockedObject<SpaceInviteEmailService>;
 
 describe('MembersService', () => {
@@ -455,7 +455,7 @@ describe('MembersService', () => {
           });
           expect(
             spaceInviteEmailServiceMock.enqueueInviteEmails,
-          ).toHaveBeenCalledWith({ users: [], spaceId });
+          ).toHaveBeenCalledWith({ recipients: [], spaceId });
         } finally {
           vi.useRealTimers();
         }
@@ -520,11 +520,101 @@ describe('MembersService', () => {
       ]);
 
       expect(
-        spaceInviteEmailServiceMock.enqueueInviteEmails,
-      ).toHaveBeenCalledTimes(1);
+        spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit,
+      ).toHaveBeenCalledWith({ spaceId, emailCount: 1 });
       expect(
         spaceInviteEmailServiceMock.enqueueInviteEmails,
-      ).toHaveBeenCalledWith({ users: inviteUsersDto.users, spaceId });
+      ).toHaveBeenCalledExactlyOnceWith({
+        recipients: [
+          { userId: emailInvitation.userId, email: emailInvite.email },
+        ],
+        spaceId,
+      });
+    });
+
+    it('should invite and email an invitee listed twice only once', async () => {
+      const authPayload = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
+      const spaceId = faker.number.int({ min: 1 });
+      const emailInvite = emailInviteUserDtoBuilder().build();
+      const emailDuplicate = emailInviteUserDtoBuilder()
+        .with('email', emailInvite.email)
+        .build();
+      const walletInvite = walletInviteUserDtoBuilder().build();
+      const walletDuplicate = walletInviteUserDtoBuilder()
+        .with('address', walletInvite.address.toLowerCase() as Address)
+        .build();
+      const invitedUserId = faker.number.int({ min: 1 });
+      membersRepositoryMock.findOne.mockResolvedValue(
+        memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
+      );
+      membersRepositoryMock.inviteUsers.mockResolvedValue([
+        {
+          userId: invitedUserId,
+          spaceId,
+          spaceUuid: fakeUuid(),
+          name: emailInvite.name,
+          role: emailInvite.role,
+          status: 'INVITED',
+          invitedBy: Number(authPayload.sub),
+        },
+        {
+          userId: faker.number.int({ min: 1 }),
+          spaceId,
+          spaceUuid: fakeUuid(),
+          name: walletInvite.name,
+          role: walletInvite.role,
+          status: 'INVITED',
+          invitedBy: Number(authPayload.sub),
+        },
+      ]);
+
+      await service.inviteUser({
+        authPayload,
+        spaceId,
+        inviteUsersDto: {
+          users: [emailInvite, walletInvite, emailDuplicate, walletDuplicate],
+        },
+      });
+
+      expect(membersRepositoryMock.inviteUsers).toHaveBeenCalledWith(
+        expect.objectContaining({ users: [emailInvite, walletInvite] }),
+      );
+      expect(
+        spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit,
+      ).toHaveBeenCalledWith({ spaceId, emailCount: 1 });
+      expect(
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
+      ).toHaveBeenCalledExactlyOnceWith({
+        recipients: [{ userId: invitedUserId, email: emailInvite.email }],
+        spaceId,
+      });
+    });
+
+    it('should invite no one when the Workspace reached its invitation email limit', async () => {
+      const authPayload = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
+      const spaceId = faker.number.int({ min: 1 });
+      const limitError = new HttpExceptionNoLog(
+        'This workspace has reached its limit of invitation emails. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+      membersRepositoryMock.findOne.mockResolvedValue(
+        memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
+      );
+      spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit.mockRejectedValue(
+        limitError,
+      );
+
+      await expect(
+        service.inviteUser({
+          authPayload,
+          spaceId,
+          inviteUsersDto: { users: [emailInviteUserDtoBuilder().build()] },
+        }),
+      ).rejects.toThrow(limitError);
+      expect(membersRepositoryMock.inviteUsers).not.toHaveBeenCalled();
+      expect(
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -664,7 +754,7 @@ describe('MembersService', () => {
       );
     });
 
-    it('should enqueue a renewal email when the invited member has an email', async () => {
+    it('should enqueue the invite email again when the invited member has an email', async () => {
       const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
       const spaceId = faker.number.int({ min: 1 });
       const userId = faker.number.int({ min: 1 });
@@ -685,18 +775,46 @@ describe('MembersService', () => {
       await service.renewInvite({ authPayload, spaceId, userId });
 
       expect(
-        spaceInviteEmailServiceMock.enqueueRenewalEmail,
-      ).toHaveBeenCalledTimes(1);
+        spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit,
+      ).toHaveBeenCalledWith({ spaceId, emailCount: 1 });
       expect(
-        spaceInviteEmailServiceMock.enqueueRenewalEmail,
-      ).toHaveBeenCalledWith({
-        name: targetMember.name,
-        email,
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
+      ).toHaveBeenCalledExactlyOnceWith({
+        recipients: [{ userId, email }],
         spaceId,
       });
     });
 
-    it('should decrypt the stored member name for the email and returned invitation', async () => {
+    it('should not renew when the Workspace reached its invitation email limit', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+      const spaceId = faker.number.int({ min: 1 });
+      const userId = faker.number.int({ min: 1 });
+      const targetMember = memberBuilder()
+        .with('status', 'INVITED')
+        .with('user', userBuilder().with('email', fakeEmailAddress()).build())
+        .build();
+      const limitError = new HttpExceptionNoLog(
+        'This workspace has reached its limit of invitation emails. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+      membersRepositoryMock.findOne.mockResolvedValue(
+        memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
+      );
+      membersRepositoryMock.findOneOrFail.mockResolvedValue(targetMember);
+      spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit.mockRejectedValue(
+        limitError,
+      );
+
+      await expect(
+        service.renewInvite({ authPayload, spaceId, userId }),
+      ).rejects.toThrow(limitError);
+      expect(membersRepositoryMock.renewInvite).not.toHaveBeenCalled();
+      expect(
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should decrypt the stored member name for the returned invitation', async () => {
       const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
       const spaceId = faker.number.int({ min: 1 });
       const userId = faker.number.int({ min: 1 });
@@ -730,13 +848,6 @@ describe('MembersService', () => {
         ciphertextName,
       );
       expect(result.name).toBe(plaintextName);
-      expect(
-        spaceInviteEmailServiceMock.enqueueRenewalEmail,
-      ).toHaveBeenCalledWith({
-        name: plaintextName,
-        email,
-        spaceId,
-      });
     });
 
     it('should not enqueue a renewal email when the invited member has no email', async () => {
@@ -760,7 +871,10 @@ describe('MembersService', () => {
 
       expect(membersRepositoryMock.renewInvite).toHaveBeenCalledTimes(1);
       expect(
-        spaceInviteEmailServiceMock.enqueueRenewalEmail,
+        spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit,
+      ).toHaveBeenCalledWith({ spaceId, emailCount: 0 });
+      expect(
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
       ).not.toHaveBeenCalled();
     });
 
@@ -787,7 +901,7 @@ describe('MembersService', () => {
         ),
       );
       expect(
-        spaceInviteEmailServiceMock.enqueueRenewalEmail,
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
       ).not.toHaveBeenCalled();
     });
   });

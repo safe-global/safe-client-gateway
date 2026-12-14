@@ -41,6 +41,7 @@ export interface IMembersRepository {
    * overwritten with the new invite, including a refreshed expiry. This
    * doubles as resending a (lapsed) invite.
    * Active and declined members cannot be (re-)invited.
+   * Returns one invitation per user, in the order of `users`.
    */
   inviteUsers(args: {
     /** Recorded as the inviter; authorized by the caller. */

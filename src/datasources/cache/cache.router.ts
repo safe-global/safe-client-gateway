@@ -108,6 +108,7 @@ export class CacheRouter {
   private static readonly GTF_FEE_PREVIEW_KEY = 'gtf_fee_preview';
   private static readonly SAFENET_PAYER_NONCE_KEY = 'safenet_payer_nonce';
   private static readonly SAFENET_CHECKS_KEY = 'safenet_checks';
+  private static readonly SPACE_INVITE_EMAILS_KEY = 'space_invite_emails';
 
   static getSafenetPayerNonceCacheKey(args: {
     chainId: string;
@@ -123,6 +124,21 @@ export class CacheRouter {
   }): string {
     return CacheRouter.getRateLimitCacheKey(
       `${CacheRouter.SAFENET_CHECKS_KEY}_${args.spaceId}_${args.day}`,
+    );
+  }
+
+  static getSpaceInviteEmailsRateLimitCacheKey(spaceId: number): string {
+    return CacheRouter.getRateLimitCacheKey(
+      `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_${spaceId}`,
+    );
+  }
+
+  static getSpaceInviteEmailCooldownCacheKey(args: {
+    spaceId: number;
+    userId: number;
+  }): string {
+    return CacheRouter.getRateLimitCacheKey(
+      `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_${args.spaceId}_${args.userId}`,
     );
   }
 

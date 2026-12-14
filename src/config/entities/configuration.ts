@@ -1070,6 +1070,17 @@ export default () => ({
         process.env.SPACES_INVITE_TTL_MS ?? `${7 * 24 * 60 * 60 * 1000}`,
         10,
       ),
+      emails: {
+        /** Invitation emails one Workspace may send per window. */
+        maxPerWorkspace: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_MAX_PER_WORKSPACE ?? `${100}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_WINDOW_SECONDS ?? `${24 * 60 * 60}`,
+          10,
+        ),
+      },
     },
     rateLimit: {
       creation: {
@@ -1108,6 +1119,16 @@ export default () => ({
         windowSeconds: Number.parseInt(
           process.env.SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS ??
             `${600}`,
+          10,
+        ),
+      },
+      invites: {
+        max: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_MAX ?? `${20}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_WINDOW_SECONDS ?? `${600}`,
           10,
         ),
       },

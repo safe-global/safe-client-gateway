@@ -9,6 +9,7 @@ import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { assertAdmin } from '#/modules/spaces/domain/space-assert.utils';
 import type { AcceptInviteDto } from '#/modules/spaces/routes/members/entities/accept-invite.dto.entity';
 import type { Invitation } from '#/modules/spaces/routes/members/entities/invitation.entity';
+import type { InviteEmailRecipient } from '#/modules/spaces/routes/members/entities/invite-email-recipient.entity';
 import type { InviteUsersDto } from '#/modules/spaces/routes/members/entities/invite-users.dto.entity';
 import type {
   MemberDto,
@@ -18,16 +19,21 @@ import type { UpdateMemberAliasDto } from '#/modules/spaces/routes/members/entit
 import type { UpdateRoleDto } from '#/modules/spaces/routes/members/entities/update-role.dto.entity';
 import { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
 import type { Invitation as DomainInvitation } from '#/modules/users/domain/entities/invitation.entity';
-import type { InviteUserInput } from '#/modules/users/domain/entities/invite-user.entity';
+import {
+  InviteType,
+  type InviteUserInput,
+} from '#/modules/users/domain/entities/invite-user.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
-import { assertWithinInviteLimit } from '#/modules/users/domain/members/invite-limit.rules';
+import {
+  assertWithinInviteLimit,
+  INVITE_RESEND_COOLDOWN_MS,
+  uniqueInvitees,
+} from '#/modules/users/domain/members/invite-limit.rules';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import {
   IMembersRepository,
   type PendingInvitePolicy,
 } from '#/modules/users/domain/members/members.repository.interface';
-
-const RENEW_INVITE_COOLDOWN_MS = 60_000;
 
 export class MembersService {
   private readonly maxInvites: number;
@@ -85,9 +91,9 @@ export class MembersService {
 
   /**
    * Invites users on behalf of `actorUserId`, the recorded inviter, and
-   * queues their invite emails. Authorizes nothing: the caller has, as
-   * {@link inviteUser} does for a request, or the Workspace setup does for
-   * its creator.
+   * queues their invite emails. An invitee listed twice is invited once.
+   * Authorizes nothing: the caller has, as {@link inviteUser} does for a
+   * request, or the Workspace setup does for its creator.
    */
   public async inviteAs(args: {
     actorUserId: User['id'];
@@ -99,21 +105,38 @@ export class MembersService {
       inviteCount: args.users.length,
       maxInvites: this.maxInvites,
     });
+    const users = uniqueInvitees(args.users);
+    await this.spaceInviteEmailService.assertWithinWorkspaceEmailLimit({
+      spaceId: args.spaceId,
+      emailCount: users.filter((user) => user.type === InviteType.Email).length,
+    });
     const invitations = await this.membersRepository.inviteUsers({
       actorUserId: args.actorUserId,
       spaceId: args.spaceId,
-      users: args.users,
+      users,
       inviteExpiresAt: new Date(Date.now() + this.inviteTtlMs),
       onPendingInvite: args.onPendingInvite,
     });
 
     // Only queue emails after invite creation succeeds.
     await this.spaceInviteEmailService.enqueueInviteEmails({
-      users: args.users,
+      recipients: this.toEmailRecipients(users, invitations),
       spaceId: args.spaceId,
     });
 
     return invitations;
+  }
+
+  /** Pairs each email invite with its invitation, which the repository returns in the same order. */
+  private toEmailRecipients(
+    users: Array<InviteUserInput>,
+    invitations: Array<DomainInvitation>,
+  ): Array<InviteEmailRecipient> {
+    return users.flatMap((user, index) =>
+      user.type === InviteType.Email
+        ? [{ userId: invitations[index].userId, email: user.email }]
+        : [],
+    );
   }
 
   public async renewInvite(args: {
@@ -134,8 +157,12 @@ export class MembersService {
     if (status !== 'INVITED') {
       throw new ConflictException('Only a pending invitation can be renewed.');
     }
+    await this.spaceInviteEmailService.assertWithinWorkspaceEmailLimit({
+      spaceId: args.spaceId,
+      emailCount: user.email ? 1 : 0,
+    });
     // Egress path: the stored member name may be KMS ciphertext — decrypt
-    // before it is rendered into an inbox-bound email and the response.
+    // before it is returned.
     const decryptedName = await this.memberEncryptionService.decryptName(
       args.spaceId,
       name,
@@ -143,7 +170,7 @@ export class MembersService {
     const renewed = await this.membersRepository.renewInvite({
       memberId: id,
       inviteExpiresAt: new Date(Date.now() + this.inviteTtlMs),
-      notRenewedSince: new Date(Date.now() - RENEW_INVITE_COOLDOWN_MS),
+      notRenewedSince: new Date(Date.now() - INVITE_RESEND_COOLDOWN_MS),
       spaceId: args.spaceId,
       spaceUuid: space.uuid,
       targetUserId: args.userId,
@@ -157,9 +184,8 @@ export class MembersService {
     }
 
     if (user.email) {
-      await this.spaceInviteEmailService.enqueueRenewalEmail({
-        name: decryptedName,
-        email: user.email,
+      await this.spaceInviteEmailService.enqueueInviteEmails({
+        recipients: [{ userId: args.userId, email: user.email }],
         spaceId: args.spaceId,
       });
     }

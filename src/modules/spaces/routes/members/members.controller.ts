@@ -50,6 +50,7 @@ import {
   UpdateRoleDto,
   UpdateRoleDtoSchema,
 } from '#/modules/spaces/routes/members/entities/update-role.dto.entity';
+import { SpacesInviteRateLimitGuard } from '#/modules/spaces/routes/members/guards/spaces-invite-rate-limit.guard';
 import { MembersService } from '#/modules/spaces/routes/members/members.service';
 import { TooManyInvitesExceptionFilter } from '#/modules/users/domain/members/exception-filters/too-many-invites.exception-filter';
 import { Auth } from '#/routes/common/auth/auth.decorator';
@@ -88,6 +89,10 @@ export class MembersController {
   @ApiConflictResponse({
     description: 'Too many invites or some users already invited',
   })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Too many invite requests, or the space reached its limit of invitation emails',
+  })
   @ApiForbiddenResponse({
     description: 'User not authorized - must be a space admin to invite users',
   })
@@ -97,7 +102,7 @@ export class MembersController {
   })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
   @Post('/:spaceId/members/invite')
-  @UseGuards(AuthGuard, ElevationGuard)
+  @UseGuards(AuthGuard, ElevationGuard, SpacesInviteRateLimitGuard)
   @UseFilters(TooManyInvitesExceptionFilter)
   public async inviteUser(
     @Auth() authPayload: AuthPayload,
@@ -228,11 +233,12 @@ export class MembersController {
     description: 'Invitation is not in a pending state',
   })
   @ApiTooManyRequestsResponse({
-    description: 'Invitation was renewed recently',
+    description:
+      'Invitation was renewed recently, too many renewal requests, or the space reached its limit of invitation emails',
   })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
   @Post('/:spaceId/members/:userId/invite/renew')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, SpacesInviteRateLimitGuard)
   public async renewInvite(
     @Auth() authPayload: AuthPayload,
     @Param('spaceId', SpaceIdPipe) spaceId: number,
