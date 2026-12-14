@@ -322,7 +322,7 @@ describe('SafesV2Service', () => {
     });
 
     expect(result).toHaveLength(0);
-    // The Safe is validated first, so no Zerion budget is spent on a non-Safe.
+    // The Safe is validated first, so a non-Safe never triggers a Zerion call.
     expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
   });
 

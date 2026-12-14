@@ -3,7 +3,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
 import { ZodError } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { LimitReachedError } from '#/datasources/network/entities/errors/limit-reached.error';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { getNumberString } from '#/domain/common/utils/utils';
 import {
@@ -165,7 +164,7 @@ export class SafesV2Service {
   /**
    * Resolves and validates the Safe for each entry up front. Entries whose
    * chain or Safe cannot be resolved are logged and dropped here — before any
-   * Zerion call — so a non-Safe address never consumes the shared budget.
+   * Zerion call — so a non-Safe address never triggers one.
    */
   private async resolveSafes(
     limitedSafes: ReadonlyArray<Caip10Address>,
@@ -365,9 +364,9 @@ export class SafesV2Service {
 
   /**
    * Logs a portfolio fetch failure by type. Schema drift is an error (a
-   * contract break to investigate); rate limiting is expected degradation (the
-   * limiter already records it); everything else is a warning. In all cases the
-   * wallet degrades to the balances-repository path — it is never dropped here.
+   * contract break to investigate); everything else is a warning. In all cases
+   * the wallet degrades to the balances-repository path — it is never dropped
+   * here.
    */
   private logPortfolioFetchError(args: {
     address: Address;
@@ -381,13 +380,6 @@ export class SafesV2Service {
         event: 'Portfolio schema drift',
         safeAddress: address,
         detail: error.message,
-      });
-    } else if (error instanceof LimitReachedError) {
-      this.loggingService.debug({
-        type: LogType.PortfolioRequestError,
-        source: 'SafesV2Service',
-        event: 'Portfolio over budget',
-        safeAddress: address,
       });
     } else {
       this.loggingService.warn({
