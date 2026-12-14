@@ -1017,6 +1017,96 @@ describe('resolveConfigurationRequests', () => {
       },
     );
 
+    it.each(['apply', 'cancel'] as const)(
+      'should link a queued %s to the expired request of its root',
+      (kind) => {
+        const request = storedRequest();
+        const transaction = executedTransaction(request);
+        const call = queuedCall(kind, request.root);
+
+        const [item] = resolve({
+          requests: [request],
+          transactions: [transaction],
+          events: events({
+            configured: [configuredBy(transaction, request.root, now - expiry)],
+          }),
+          queuedCalls: [call],
+        });
+
+        expect(item.status).toBe(ConfigurationRequestStatus.Expired);
+        expect(item.transactions[kind]).toEqual([
+          expect.objectContaining({ safeTxHash: call.transaction.safeTxHash }),
+        ]);
+      },
+    );
+
+    it('should link a queued call to the latest expired request of its root', () => {
+      const root = storedRequest().root;
+      const older = storedRequest(root);
+      const latest = storedRequest(root);
+      const olderTransaction = executedTransaction(older, block);
+      const latestTransaction = executedTransaction(latest, block + 1);
+      const call = queuedCall('cancel', root);
+
+      // Stored out of order: the latest is picked by when it was requested.
+      const [latestItem, olderItem] = resolve({
+        requests: [latest, older],
+        transactions: [olderTransaction, latestTransaction],
+        events: events({
+          configured: [
+            {
+              ...configuredBy(olderTransaction, root, now - 2 * expiry),
+              executedAt: now - 2 * expiry,
+            },
+            {
+              ...configuredBy(latestTransaction, root, now - expiry),
+              executedAt: now - expiry,
+            },
+          ],
+        }),
+        queuedCalls: [call],
+      });
+
+      expect(olderItem.status).toBe(ConfigurationRequestStatus.Expired);
+      expect(latestItem.status).toBe(ConfigurationRequestStatus.Expired);
+      expect(olderItem.transactions.cancel).toEqual([]);
+      expect(latestItem.transactions.cancel).toHaveLength(1);
+    });
+
+    it.each(['apply', 'cancel'] as const)(
+      'should prefer the live request of the root to an expired one for a queued %s',
+      (kind) => {
+        const root = storedRequest().root;
+        const expired = storedRequest(root);
+        const live = storedRequest(root);
+        const expiredTransaction = executedTransaction(expired, block);
+        const liveTransaction = executedTransaction(live, block + 1);
+        const call = queuedCall(kind, root);
+
+        const [expiredItem, liveItem] = resolve({
+          requests: [expired, live],
+          transactions: [expiredTransaction, liveTransaction],
+          events: events({
+            configured: [
+              configuredBy(expiredTransaction, root, now - expiry),
+              {
+                ...configuredBy(liveTransaction, root, now - 1),
+                executedAt: now,
+              },
+            ],
+          }),
+          queuedCalls: [call],
+        });
+
+        expect(expiredItem.status).toBe(ConfigurationRequestStatus.Expired);
+        expect(liveItem.status).toBe(ConfigurationRequestStatus.Ready);
+        expect(expiredItem.transactions[kind]).toEqual([]);
+        expect(liveItem.transactions[kind]).toEqual([
+          expect.objectContaining({ safeTxHash: call.transaction.safeTxHash }),
+        ]);
+      },
+    );
+
     it('should prefer the request holding the root on the guard to a queued one', () => {
       const root = storedRequest().root;
       const held = storedRequest(root);
