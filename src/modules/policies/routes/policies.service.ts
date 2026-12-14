@@ -22,6 +22,7 @@ import type { ActivePolicy } from '#/modules/policies/domain/entities/active-pol
 import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
 import type {
   PendingDelayedGuardPolicies,
+  PendingGuardPoliciesCancellation,
   PendingPolicy,
   PendingQueuedPolicy,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
@@ -634,7 +635,7 @@ export class PoliciesService {
     return policies;
   }
 
-  /** The guard configurations of one Safe applied after DELAY. */
+  /** The delayed guard configurations of one Safe, and their queued cancels. */
   private delayedGuardPoliciesForSafe(args: {
     safe: SafeRef;
     guard: Address | null;
@@ -643,7 +644,7 @@ export class PoliciesService {
     guardConfigurations: SafePolicyGuardConfigurationContext;
     types: ReadonlyArray<PolicyType>;
     now: number;
-  }): Array<PendingDelayedGuardPolicies> {
+  }): Array<PendingDelayedGuardPolicies | PendingGuardPoliciesCancellation> {
     const {
       onChainConfigurations,
       storedConfigurations,

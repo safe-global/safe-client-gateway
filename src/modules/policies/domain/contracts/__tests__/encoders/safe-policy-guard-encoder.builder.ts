@@ -93,7 +93,11 @@ export function requestConfigurationEncoder(): RequestConfigurationEncoder<Reque
 
 // invalidateRoot
 
-class InvalidateRootEncoder<T extends RequestConfigurationArgs>
+type InvalidateRootArgs = {
+  configureRoot: Hex;
+};
+
+class InvalidateRootEncoder<T extends InvalidateRootArgs>
   extends Builder<T>
   implements IEncoder
 {
@@ -108,7 +112,7 @@ class InvalidateRootEncoder<T extends RequestConfigurationArgs>
   }
 }
 
-export function invalidateRootEncoder(): InvalidateRootEncoder<RequestConfigurationArgs> {
+export function invalidateRootEncoder(): InvalidateRootEncoder<InvalidateRootArgs> {
   return new InvalidateRootEncoder().with(
     'configureRoot',
     keccak256(toHex(faker.string.alphanumeric(32))),
