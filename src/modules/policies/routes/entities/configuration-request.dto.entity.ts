@@ -80,7 +80,7 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
   @ApiProperty({
     enum: Object.values(ConfigurationRequestKind),
     description:
-      '`request`: `requestConfiguration`, then `applyConfiguration` after the delay. `setup`: `configureImmediately`, applied as it executes.',
+      '`request`: `requestConfiguration`, then `applyConfiguration` after the delay.',
   })
   public readonly kind!: ConfigurationRequestKind;
   @ApiProperty({
@@ -103,7 +103,6 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
       '`applied`: the root was applied in this request’s window.',
       '`cancelled`: the root was invalidated, or requested again, before it expired.',
       '`expired`: `expiresAt` passed first.',
-      '`failed`: a setup executed without success.',
       '`replaced`: another transaction executed at its nonce.',
       '`rejected`: a rejection executed at its nonce.',
     ].join(' '),
