@@ -235,19 +235,22 @@ describe('DelayedGuardPoliciesMapper', () => {
 
     it('should report a queued request as being signed', () => {
       const config = configurations();
-      const draft = stored(config);
+      const storedConfig = stored(config);
       const transaction = request(config, 1);
 
       expect(
-        map({ storedConfigurations: [draft], transactions: [transaction] }),
+        map({
+          storedConfigurations: [storedConfig],
+          transactions: [transaction],
+        }),
       ).toStrictEqual([
         {
           kind: 'delayed-guard-policies',
           status: 'configuration-in-signing',
           safe,
           guard,
-          root: draft.root,
-          configurations: draft.configurations,
+          root: storedConfig.root,
+          configurations: storedConfig.configurations,
           requestedAt: null,
           readyAt: null,
           expiresAt: null,
@@ -259,7 +262,7 @@ describe('DelayedGuardPoliciesMapper', () => {
             proposedAt: unixSeconds(transaction.submissionDate),
             proposer: transaction.proposer,
           },
-          createdAt: unixSeconds(draft.createdAt),
+          createdAt: unixSeconds(storedConfig.createdAt),
         },
       ]);
     });
@@ -395,7 +398,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
-    it('should not report a stored root as a draft while an apply is queued', () => {
+    it('should not report a stored root whose only call is a queued apply', () => {
       const config = configurations();
 
       expect(
@@ -1000,12 +1003,12 @@ describe('DelayedGuardPoliciesMapper', () => {
 
     it('should ignore a queued invalidateRoot of a root never requested', () => {
       const config = configurations();
-      const draft = stored(config);
+      const storedConfig = stored(config);
       const cancel = invalidate(config);
 
       expect(
-        map({ storedConfigurations: [draft], transactions: [cancel] }),
-      ).toStrictEqual(map({ storedConfigurations: [draft] }));
+        map({ storedConfigurations: [storedConfig], transactions: [cancel] }),
+      ).toStrictEqual(map({ storedConfigurations: [storedConfig] }));
       expect(map({ transactions: [cancel] })).toStrictEqual([]);
     });
 
@@ -1177,7 +1180,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
-    it('should not report a draft for a cancel queued on a guard the Safe no longer uses', () => {
+    it('should not report a cancel queued on a guard the Safe no longer uses', () => {
       const config = configurations();
 
       expect(
