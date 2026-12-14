@@ -14,3 +14,11 @@ export const OidcStateSchema = z.object({
 });
 
 export type OidcState = z.infer<typeof OidcStateSchema>;
+
+/**
+ * The payload of a verified OAuth `state` token. A state without an expiry
+ * would be accepted forever, so `exp` is mandatory.
+ */
+export const OidcStateTokenPayloadSchema = OidcStateSchema.extend({
+  exp: z.number().int(),
+});

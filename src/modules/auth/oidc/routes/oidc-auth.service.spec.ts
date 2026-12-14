@@ -12,6 +12,7 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IAuthRepository } from '#/modules/auth/domain/auth.repository.interface';
 import { oidcAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
+import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
 import {
   AuthMethod,
   AuthPayload,
@@ -26,6 +27,8 @@ const authRepositoryMock = {
   signToken: vi.fn(),
   verifyToken: vi.fn(),
   decodeToken: vi.fn(),
+  signOidcState: vi.fn(),
+  verifyOidcState: vi.fn(),
 } as MockedObject<IAuthRepository>;
 
 const usersRepositoryMock = {
@@ -714,66 +717,77 @@ describe('OidcAuthService', () => {
     });
   });
 
-  describe('isElevationState', () => {
-    it('should detect a step-up state', () => {
-      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
-        faker.internet.url(),
+  describe('verifyState', () => {
+    it('should return the verified state', () => {
+      const stateToken = faker.string.alphanumeric(64);
+      const state = oidcStateBuilder()
+        .with('elevate', faker.datatype.boolean())
+        .build();
+      authRepositoryMock.verifyOidcState.mockReturnValue(state);
+
+      expect(target.verifyState(stateToken)).toBe(state);
+      expect(authRepositoryMock.verifyOidcState).toHaveBeenCalledWith(
+        stateToken,
       );
-      const { state } = target.createOidcAuthorizationRequest(undefined, {
-        elevate: true,
+    });
+
+    it('should return undefined without a state', () => {
+      expect(target.verifyState(undefined)).toBeUndefined();
+      expect(authRepositoryMock.verifyOidcState).not.toHaveBeenCalled();
+    });
+
+    it('should return undefined instead of throwing when the state does not verify', () => {
+      authRepositoryMock.verifyOidcState.mockImplementation(() => {
+        throw new Error('jwt expired');
       });
 
-      expect(target.isElevationState(state)).toBe(true);
-    });
-
-    it('should not detect a step-up state on a plain login', () => {
-      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
-        faker.internet.url(),
-      );
-      const { state } = target.createOidcAuthorizationRequest();
-
-      expect(target.isElevationState(state)).toBe(false);
-    });
-
-    it('should not detect a step-up state on an enrollment round-trip', () => {
-      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
-        faker.internet.url(),
-      );
-      const { state } = target.createOidcAuthorizationRequest(undefined, {
-        enroll: true,
-      });
-
-      expect(target.isElevationState(state)).toBe(false);
-    });
-
-    it('should throw on a malformed state', () => {
-      expect(() => target.isElevationState('not-a-state')).toThrow(
-        UnauthorizedException,
-      );
+      expect(target.verifyState(faker.string.alphanumeric(64))).toBeUndefined();
     });
   });
 
   describe('createOidcAuthorizationRequest', () => {
-    it('should return authorizationUrl, stateMaxAge and base64url-encoded state with csrf token', () => {
+    it('should return authorizationUrl, stateMaxAge and a signed state with a csrf token', () => {
+      const now = faker.date.recent();
+      vi.setSystemTime(now);
       const authorizationUrl = faker.internet.url();
+      const signedState = faker.string.alphanumeric(64);
       auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(authorizationUrl);
+      authRepositoryMock.signOidcState.mockReturnValue(signedState);
 
       const result = target.createOidcAuthorizationRequest();
 
       expect(result.authorizationUrl).toBe(authorizationUrl);
       expect(result.stateMaxAge).toBe(stateTtlMs);
-
-      const decoded = JSON.parse(
-        Buffer.from(result.state, 'base64url').toString('utf-8'),
+      expect(result.state).toBe(signedState);
+      expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+        {
+          csrf: expect.stringMatching(/^[0-9a-f]{64}$/),
+          redirectUrl: undefined,
+          enroll: undefined,
+          elevate: undefined,
+        },
+        { iat: now, exp: new Date(now.getTime() + stateTtlMs) },
       );
-      expect(decoded.csrf).toHaveLength(64); // 32 bytes hex-encoded
-      expect(decoded.redirectUrl).toBeUndefined();
-      expect(decoded.enroll).toBeUndefined();
-      expect(decoded.elevate).toBeUndefined();
       expect(auth0RepositoryMock.getAuthorizationUrl).toHaveBeenCalledWith(
-        result.state,
+        signedState,
         getS256CodeChallenge(result.codeVerifier),
         { connection: undefined, enroll: undefined, elevate: undefined },
+      );
+    });
+
+    it('should sign the enroll and elevate flags into the state', () => {
+      auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(
+        faker.internet.url(),
+      );
+
+      target.createOidcAuthorizationRequest(undefined, {
+        enroll: true,
+        elevate: true,
+      });
+
+      expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+        expect.objectContaining({ enroll: true, elevate: true }),
+        expect.anything(),
       );
     });
 
@@ -805,14 +819,23 @@ describe('OidcAuthService', () => {
 
       const result = target.createOidcAuthorizationRequest();
 
-      expect(
-        Buffer.from(result.state, 'base64url').toString('utf-8'),
-      ).not.toContain(result.codeVerifier);
+      expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+        {
+          csrf: expect.not.stringContaining(result.codeVerifier),
+          redirectUrl: undefined,
+          enroll: undefined,
+          elevate: undefined,
+        },
+        expect.anything(),
+      );
     });
 
     it('should pass connection through to the repository', () => {
       const authorizationUrl = faker.internet.url();
       auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(authorizationUrl);
+
+      const signedState = faker.string.alphanumeric(64);
+      authRepositoryMock.signOidcState.mockReturnValue(signedState);
 
       const result = target.createOidcAuthorizationRequest(undefined, {
         connection: 'google-oauth2',
@@ -820,7 +843,7 @@ describe('OidcAuthService', () => {
 
       expect(result.authorizationUrl).toBe(authorizationUrl);
       expect(auth0RepositoryMock.getAuthorizationUrl).toHaveBeenCalledWith(
-        result.state,
+        signedState,
         getS256CodeChallenge(result.codeVerifier),
         { connection: 'google-oauth2', enroll: undefined, elevate: undefined },
       );
@@ -831,13 +854,12 @@ describe('OidcAuthService', () => {
       auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(authorizationUrl);
 
       const redirectUrl = new URL('/settings', postLoginRedirectUri).toString();
-      const result = target.createOidcAuthorizationRequest(redirectUrl);
+      target.createOidcAuthorizationRequest(redirectUrl);
 
-      const decoded = JSON.parse(
-        Buffer.from(result.state, 'base64url').toString('utf-8'),
+      expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+        expect.objectContaining({ redirectUrl }),
+        expect.anything(),
       );
-      expect(decoded.csrf).toHaveLength(64);
-      expect(decoded.redirectUrl).toBe(redirectUrl);
     });
 
     it('should resolve a relative path to an absolute URL', () => {
@@ -845,13 +867,13 @@ describe('OidcAuthService', () => {
       auth0RepositoryMock.getAuthorizationUrl.mockReturnValue(authorizationUrl);
 
       const path = `/${faker.word.noun()}`;
-      const result = target.createOidcAuthorizationRequest(path);
+      target.createOidcAuthorizationRequest(path);
 
-      const decoded = JSON.parse(
-        Buffer.from(result.state, 'base64url').toString('utf-8'),
-      );
       const expectedUrl = new URL(path, postLoginRedirectUri).toString();
-      expect(decoded.redirectUrl).toBe(expectedUrl);
+      expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+        expect.objectContaining({ redirectUrl: expectedUrl }),
+        expect.anything(),
+      );
     });
 
     it('should throw BadRequestException for cross-origin redirectUrl', () => {
@@ -896,12 +918,12 @@ describe('OidcAuthService', () => {
         );
 
         const redirectUrl = `https://feat_branch--walletweb.review.${allowedDomain}/welcome/spaces`;
-        const result = domainTarget.createOidcAuthorizationRequest(redirectUrl);
+        domainTarget.createOidcAuthorizationRequest(redirectUrl);
 
-        const decoded = JSON.parse(
-          Buffer.from(result.state, 'base64url').toString('utf-8'),
+        expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+          expect.objectContaining({ redirectUrl }),
+          expect.anything(),
         );
-        expect(decoded.redirectUrl).toBe(redirectUrl);
       });
 
       it('should accept the exact allowed domain', () => {
@@ -910,12 +932,12 @@ describe('OidcAuthService', () => {
         );
 
         const redirectUrl = `https://${allowedDomain}/settings`;
-        const result = domainTarget.createOidcAuthorizationRequest(redirectUrl);
+        domainTarget.createOidcAuthorizationRequest(redirectUrl);
 
-        const decoded = JSON.parse(
-          Buffer.from(result.state, 'base64url').toString('utf-8'),
+        expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+          expect.objectContaining({ redirectUrl }),
+          expect.anything(),
         );
-        expect(decoded.redirectUrl).toBe(redirectUrl);
       });
 
       it('should reject a different domain', () => {
@@ -938,12 +960,12 @@ describe('OidcAuthService', () => {
         );
 
         const redirectUrl = `https://a.b.c.${allowedDomain}/welcome`;
-        const result = domainTarget.createOidcAuthorizationRequest(redirectUrl);
+        domainTarget.createOidcAuthorizationRequest(redirectUrl);
 
-        const decoded = JSON.parse(
-          Buffer.from(result.state, 'base64url').toString('utf-8'),
+        expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+          expect.objectContaining({ redirectUrl }),
+          expect.anything(),
         );
-        expect(decoded.redirectUrl).toBe(redirectUrl);
       });
 
       it('should resolve a relative path against postLoginRedirectUri', () => {
@@ -952,13 +974,13 @@ describe('OidcAuthService', () => {
         );
 
         const path = `/${faker.word.noun()}`;
-        const result = domainTarget.createOidcAuthorizationRequest(path);
+        domainTarget.createOidcAuthorizationRequest(path);
 
-        const decoded = JSON.parse(
-          Buffer.from(result.state, 'base64url').toString('utf-8'),
-        );
-        expect(decoded.redirectUrl).toBe(
-          `https://safe-wallet-web.dev.${allowedDomain}${path}`,
+        expect(authRepositoryMock.signOidcState).toHaveBeenCalledWith(
+          expect.objectContaining({
+            redirectUrl: `https://safe-wallet-web.dev.${allowedDomain}${path}`,
+          }),
+          expect.anything(),
         );
       });
 
@@ -1027,43 +1049,33 @@ describe('OidcAuthService', () => {
     });
 
     it('should return the configured redirect URI when state has no redirectUrl', () => {
-      const state = Buffer.from(
-        JSON.stringify({
-          csrf: faker.string.hexadecimal({
-            length: 64,
-            casing: 'lower',
-            prefix: '',
-          }),
-        }),
-      ).toString('base64url');
+      const state = oidcStateBuilder().build();
+
       expect(target.getPostLoginRedirectUri(state)).toBe(postLoginRedirectUri);
     });
 
     it('should return redirectUrl from state when present and same-origin', () => {
       const redirectUrl = new URL(
-        '/dashboard',
+        `/${faker.word.noun()}`,
         postLoginRedirectUri,
       ).toString();
-      const state = Buffer.from(
-        JSON.stringify({
-          csrf: faker.string.hexadecimal({
-            length: 64,
-            casing: 'lower',
-            prefix: '',
-          }),
-          redirectUrl,
-        }),
-      ).toString('base64url');
+      const state = oidcStateBuilder().with('redirectUrl', redirectUrl).build();
 
       expect(target.getPostLoginRedirectUri(state)).toBe(redirectUrl);
     });
 
-    it('should throw UnauthorizedException for malformed state', () => {
-      expect(() => target.getPostLoginRedirectUri('not-valid-base64!')).toThrow(
-        UnauthorizedException,
+    it('should fall back to the configured redirect URI when redirectUrl is no longer allowed', () => {
+      const state = oidcStateBuilder()
+        .with('redirectUrl', `https://${faker.internet.domainName()}/`)
+        .build();
+
+      expect(target.getPostLoginRedirectUri(state)).toBe(postLoginRedirectUri);
+      expect(loggingServiceMock.warn).toHaveBeenCalledWith(
+        expect.stringContaining('redirect URL in state rejected'),
       );
     });
   });
+
   describe('MFA switch', () => {
     const authPayload = new AuthPayload({
       auth_method: AuthMethod.Oidc,

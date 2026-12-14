@@ -8,9 +8,17 @@ import {
   AuthPayloadDtoSchema,
   AuthPayloadWithClaimsDtoSchema,
 } from '#/modules/auth/domain/entities/auth-payload.entity';
+import {
+  type OidcState,
+  OidcStateSchema,
+  OidcStateTokenPayloadSchema,
+} from '#/modules/auth/domain/entities/oidc-state.entity';
 
 @Injectable()
 export class AuthRepository implements IAuthRepository {
+  /** Keeps OAuth state tokens and session tokens from verifying as each other. */
+  private static readonly OIDC_STATE_AUDIENCE = 'oidc-state';
+
   constructor(
     @Inject(IJwtService)
     private readonly jwtService: IJwtService,
@@ -51,5 +59,21 @@ export class AuthRepository implements IAuthRepository {
       return null;
     }
     return AuthPayloadWithClaimsDtoSchema.parse(decoded);
+  }
+
+  signOidcState(state: OidcState, options: { iat: Date; exp: Date }): string {
+    return this.jwtService.sign({
+      ...OidcStateSchema.parse(state),
+      aud: AuthRepository.OIDC_STATE_AUDIENCE,
+      iat: options.iat,
+      exp: options.exp,
+    });
+  }
+
+  verifyOidcState(stateToken: string): OidcState {
+    const payload = this.jwtService.verify(stateToken, {
+      audience: AuthRepository.OIDC_STATE_AUDIENCE,
+    });
+    return OidcStateTokenPayloadSchema.parse(payload);
   }
 }

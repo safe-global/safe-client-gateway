@@ -23,6 +23,8 @@ import {
 } from '#/datasources/network/network.service.interface';
 import { getSecondsUntil } from '#/domain/common/utils/time';
 import { oidcAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
+import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
+import type { OidcState } from '#/modules/auth/domain/entities/oidc-state.entity';
 import {
   type Auth0JwksFixture,
   getAuth0JwksFixture,
@@ -30,10 +32,14 @@ import {
   signAuth0Jwt,
 } from '#/modules/auth/oidc/auth0/__tests__/auth0-jwks.helper';
 import { OidcStateCookieSchema } from '#/modules/auth/oidc/routes/entities/oidc-state-cookie.entity';
+import { createPkcePair } from '#/modules/auth/utils/pkce.utils';
 import { TestUsersModule } from '#/modules/users/__tests__/test.users.module';
 import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
 import { UsersModule } from '#/modules/users/users.module';
 import { rawify } from '#/validation/entities/raw.entity';
+
+const STATE_COOKIE_NAME = '__Host-auth_state';
+const CLEARED_STATE_COOKIE = `${STATE_COOKIE_NAME}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
 
 describe('OidcAuthController', () => {
   let app: INestApplication<Server>;
@@ -53,6 +59,8 @@ describe('OidcAuthController', () => {
   };
   let auth0JwksFixture: Auth0JwksFixture;
   let postLoginRedirectUri: string;
+  let jwtIssuer: string;
+  let jwtSecret: string;
 
   beforeEach(() => {
     fetchMock = vi.spyOn(global, 'fetch');
@@ -86,10 +94,10 @@ describe('OidcAuthController', () => {
     codeVerifier: string;
   } {
     const cookie = (response.headers['set-cookie'] as unknown as Array<string>)
-      .find((header) => header.startsWith('auth_state='))
+      .find((header) => header.startsWith(`${STATE_COOKIE_NAME}=`))
       ?.split(';')[0];
     const { state, codeVerifier } = OidcStateCookieSchema.parse(
-      cookie!.slice('auth_state='.length),
+      cookie!.slice(`${STATE_COOKIE_NAME}=`.length),
     );
     return { cookie: cookie!, state, codeVerifier };
   }
@@ -130,6 +138,8 @@ describe('OidcAuthController', () => {
       'auth.postLoginRedirectUri',
     );
     stateTtlMs = configService.getOrThrow<number>('auth.stateTtlMs');
+    jwtIssuer = configService.getOrThrow<string>('jwt.issuer');
+    jwtSecret = configService.getOrThrow<string>('jwt.secret');
     auth0Config = {
       domain: configService.getOrThrow<string>('auth.auth0.domain'),
       clientId: configService.getOrThrow<string>('auth.auth0.clientId'),
@@ -206,7 +216,7 @@ describe('OidcAuthController', () => {
           expect.arrayContaining([
             expect.stringMatching(
               new RegExp(
-                `^auth_state=.*; Max-Age=${stateMaxAge}; Path=/; Expires=.*; HttpOnly; Secure; SameSite=Lax$`,
+                `^${STATE_COOKIE_NAME}=.*; Max-Age=${stateMaxAge}; Path=/; Expires=.*; HttpOnly; Secure; SameSite=Lax$`,
               ),
             ),
           ]),
@@ -240,7 +250,7 @@ describe('OidcAuthController', () => {
           expect.arrayContaining([
             expect.stringMatching(
               new RegExp(
-                `^auth_state=.*; Max-Age=${stateMaxAge}; Path=/; Expires=.*; HttpOnly; Secure; SameSite=None$`,
+                `^${STATE_COOKIE_NAME}=.*; Max-Age=${stateMaxAge}; Path=/; Expires=.*; HttpOnly; Secure; SameSite=None$`,
               ),
             ),
           ]),
@@ -388,10 +398,44 @@ describe('OidcAuthController', () => {
         }
         // State cookie should always be cleared
         expect(response.headers['set-cookie']).toEqual(
-          expect.arrayContaining([
-            'auth_state=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax',
-          ]),
+          expect.arrayContaining([CLEARED_STATE_COOKIE]),
         );
+        // No session is issued on a failed callback
+        expect(response.headers['set-cookie']).not.toEqual(
+          expect.arrayContaining([expect.stringMatching(/^access_token=/)]),
+        );
+      }
+
+      function mockSuccessfulTokenExchange(): void {
+        networkService.postForm.mockResolvedValueOnce({
+          status: 200,
+          data: rawify({
+            access_token: faker.string.alphanumeric(64),
+            id_token: signAuth0Token({
+              sub: faker.string.uuid(),
+              email: faker.internet.email(),
+              email_verified: true,
+              iat: Math.floor(Date.now() / 1_000),
+            }),
+            token_type: 'Bearer',
+            scope: faker.lorem.words(),
+          }),
+        });
+      }
+
+      function signState(
+        state: OidcState,
+        options: { secret?: string; expiresInSeconds?: number } = {},
+      ): string {
+        return sign(
+          { ...state, aud: 'oidc-state', iss: jwtIssuer },
+          options.secret ?? jwtSecret,
+          { algorithm: 'HS256', expiresIn: options.expiresInSeconds ?? 60 },
+        );
+      }
+
+      function buildStateCookie(state: string): string {
+        return `${STATE_COOKIE_NAME}=${state}.${createPkcePair().codeVerifier}`;
       }
 
       it('should exchange the authorization code, check the state, set the access token cookie and redirect', async () => {
@@ -450,7 +494,7 @@ describe('OidcAuthController', () => {
             expect(setCookie).toEqual(
               expect.arrayContaining([
                 expect.stringMatching(accessTokenCookieRegExp),
-                'auth_state=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax',
+                CLEARED_STATE_COOKIE,
               ]),
             );
 
@@ -530,7 +574,7 @@ describe('OidcAuthController', () => {
 
         const response = await request(app.getHttpServer())
           .get('/v1/auth/oidc/callback')
-          .set('Cookie', `auth_state=${state}`)
+          .set('Cookie', `${STATE_COOKIE_NAME}=${state}`)
           .query({ code: faker.string.alphanumeric(32), state });
 
         expectErrorRedirect(response, 'invalid_request');
@@ -751,6 +795,276 @@ describe('OidcAuthController', () => {
           'User denied access',
         );
         expect(networkService.postForm).not.toHaveBeenCalled();
+      });
+
+      describe('state integrity', () => {
+        it('should reject a state whose payload was changed', async () => {
+          const authorizeResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/authorize')
+            .expect(302);
+          const { state, codeVerifier } = getStateCookie(authorizeResponse);
+          const [header, , signature] = state.split('.');
+          const forgedPayload = Buffer.from(
+            JSON.stringify({
+              ...oidcStateBuilder()
+                .with('redirectUrl', faker.internet.url())
+                .with('elevate', true)
+                .build(),
+              aud: 'oidc-state',
+              iss: jwtIssuer,
+              exp: Math.floor(Date.now() / 1_000) + 60,
+            }),
+          ).toString('base64url');
+          const forgedState = `${header}.${forgedPayload}.${signature}`;
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set(
+              'Cookie',
+              `${STATE_COOKIE_NAME}=${forgedState}.${codeVerifier}`,
+            )
+            .query({ code: faker.string.alphanumeric(32), state: forgedState });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+
+        it('should reject a state signed with another secret', async () => {
+          const forgedState = signState(
+            oidcStateBuilder()
+              .with('redirectUrl', faker.internet.url())
+              .with('elevate', true)
+              .build(),
+            { secret: faker.string.alphanumeric(32) },
+          );
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(forgedState))
+            .query({ code: faker.string.alphanumeric(32), state: forgedState });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+
+        it('should reject an unsigned state', async () => {
+          const unsignedState = Buffer.from(
+            JSON.stringify(
+              oidcStateBuilder()
+                .with('redirectUrl', faker.internet.url())
+                .build(),
+            ),
+          ).toString('base64url');
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set(
+              'Cookie',
+              `${STATE_COOKIE_NAME}=${unsignedState}.${createPkcePair().codeVerifier}`,
+            )
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: unsignedState,
+            });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+
+        it('should reject an expired state', async () => {
+          vi.setSystemTime(0);
+          const authorizeResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/authorize')
+            .expect(302);
+          const { cookie, state } = getStateCookie(authorizeResponse);
+
+          vi.setSystemTime(stateTtlMs);
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', cookie)
+            .query({ code: faker.string.alphanumeric(32), state });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+
+        it('should accept a state just before it expires', async () => {
+          vi.setSystemTime(0);
+          mockSuccessfulTokenExchange();
+          const authorizeResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/authorize')
+            .expect(302);
+          const { cookie, state } = getStateCookie(authorizeResponse);
+
+          vi.setSystemTime(stateTtlMs - 1_000);
+          await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', cookie)
+            .query({ code: faker.string.alphanumeric(32), state })
+            .expect(302)
+            .expect(({ headers }) => {
+              expect(headers.location).toBe(postLoginRedirectUri);
+              expect(headers['set-cookie']).toEqual(
+                expect.arrayContaining([
+                  expect.stringMatching(/^access_token=/),
+                ]),
+              );
+            });
+        });
+
+        it('should reject a session token used as the state', async () => {
+          const accessToken = jwtService.sign(
+            oidcAuthPayloadDtoBuilder().build(),
+          );
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(accessToken))
+            .query({ code: faker.string.alphanumeric(32), state: accessToken });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ['access_denied', { error: 'access_denied' }],
+          ['invalid_request', { code: faker.string.alphanumeric(32) }],
+        ])(
+          'should redirect with %s to the default destination when the state cookie is malformed',
+          async (expectedError, query) => {
+            const malformedState = [
+              faker.string.alphanumeric(16),
+              faker.string.alphanumeric(16),
+              faker.string.alphanumeric(16),
+            ].join('.');
+
+            const response = await request(app.getHttpServer())
+              .get('/v1/auth/oidc/callback')
+              .set('Cookie', buildStateCookie(malformedState))
+              .query(query);
+
+            expectErrorRedirect(response, expectedError);
+            expect(networkService.postForm).not.toHaveBeenCalled();
+          },
+        );
+
+        it('should redirect with invalid_request when the matching state is malformed', async () => {
+          const malformedState = [
+            faker.string.alphanumeric(16),
+            faker.string.alphanumeric(16),
+            faker.string.alphanumeric(16),
+          ].join('.');
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(malformedState))
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: malformedState,
+            });
+
+          expectErrorRedirect(response, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('redirect destination', () => {
+        let disallowedRedirectUrl: string;
+
+        beforeEach(() => {
+          disallowedRedirectUrl = `https://${faker.internet.domainName()}/${faker.word.noun()}`;
+        });
+
+        it('should fall back to the default destination after sign-in when the state destination is not allowed', async () => {
+          mockSuccessfulTokenExchange();
+          const state = signState(
+            oidcStateBuilder()
+              .with('redirectUrl', disallowedRedirectUrl)
+              .build(),
+          );
+
+          await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(state))
+            .query({ code: faker.string.alphanumeric(32), state })
+            .expect(302)
+            .expect(({ headers }) => {
+              expect(headers.location).toBe(postLoginRedirectUri);
+            });
+        });
+
+        it('should fall back to the default destination on a provider error when the state destination is not allowed', async () => {
+          const state = signState(
+            oidcStateBuilder()
+              .with('redirectUrl', disallowedRedirectUrl)
+              .build(),
+          );
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(state))
+            .query({ error: 'access_denied' });
+
+          expectErrorRedirect(response, 'access_denied');
+        });
+
+        it('should fall back to the default destination on a failed sign-in when the state destination is not allowed', async () => {
+          networkService.postForm.mockRejectedValueOnce(
+            new NetworkResponseError(
+              new URL(`https://${auth0Config.domain}/oauth/token`),
+              new Response(null, { status: 400 }),
+            ),
+          );
+          const state = signState(
+            oidcStateBuilder()
+              .with('redirectUrl', disallowedRedirectUrl)
+              .build(),
+          );
+
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', buildStateCookie(state))
+            .query({ code: faker.string.alphanumeric(32), state });
+
+          expectErrorRedirect(response, 'authentication_failed');
+        });
+      });
+
+      it('should only complete the sign-in started last when two tabs start one', async () => {
+        const firstTab = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+        const secondTab = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .expect(302);
+        // The browser keeps only the most recent state cookie.
+        const { cookie } = getStateCookie(secondTab);
+        const { state: firstTabState } = getStateCookie(firstTab);
+        const { state: secondTabState } = getStateCookie(secondTab);
+
+        const firstTabResponse = await request(app.getHttpServer())
+          .get('/v1/auth/oidc/callback')
+          .set('Cookie', cookie)
+          .query({ code: faker.string.alphanumeric(32), state: firstTabState });
+
+        expectErrorRedirect(firstTabResponse, 'invalid_request');
+        expect(networkService.postForm).not.toHaveBeenCalled();
+
+        mockSuccessfulTokenExchange();
+        await request(app.getHttpServer())
+          .get('/v1/auth/oidc/callback')
+          .set('Cookie', cookie)
+          .query({
+            code: faker.string.alphanumeric(32),
+            state: secondTabState,
+          })
+          .expect(302)
+          .expect(({ headers }) => {
+            expect(headers.location).toBe(postLoginRedirectUri);
+            expect(headers['set-cookie']).toEqual(
+              expect.arrayContaining([expect.stringMatching(/^access_token=/)]),
+            );
+          });
       });
     });
 
