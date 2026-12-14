@@ -97,7 +97,7 @@ describe('SafeValuationHelper', () => {
       const chain = chainsById[chainId];
       return chain
         ? Promise.resolve(chain)
-        : Promise.reject(new Error('Chain not found'));
+        : Promise.reject(new Error(faker.lorem.sentence()));
     });
     mockSafeRepository.getSafe.mockImplementation(({ address }) =>
       Promise.resolve(safeBuilder().with('address', address).build()),
@@ -168,7 +168,8 @@ describe('SafeValuationHelper', () => {
 
     it('leaves out an address that is not a Safe, at debug level, and reads no snapshot for it', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
-      mockSafeRepository.getSafe.mockRejectedValue(new Error('Not a Safe'));
+      const message = faker.lorem.sentence();
+      mockSafeRepository.getSafe.mockRejectedValue(new Error(message));
 
       const resolved = await helper.resolveSafes({
         safes: [{ chainId: listedChainId, address }],
@@ -188,7 +189,7 @@ describe('SafeValuationHelper', () => {
         event: 'Safe could not be resolved',
         safeAddress: address,
         chainId: listedChainId,
-        detail: 'Not a Safe',
+        detail: message,
       });
     });
 
@@ -212,10 +213,25 @@ describe('SafeValuationHelper', () => {
         source,
       });
 
-      expect(mockPortfolioRepository.getPortfolioSnapshot.mock.calls).toEqual([
-        [{ address, fiatCode: currency, trusted, isTestnet: false }],
-        [{ address, fiatCode: currency, trusted, isTestnet: true }],
-      ]);
+      expect(
+        mockPortfolioRepository.getPortfolioSnapshot,
+      ).toHaveBeenCalledTimes(2);
+      expect(
+        mockPortfolioRepository.getPortfolioSnapshot,
+      ).toHaveBeenNthCalledWith(1, {
+        address,
+        fiatCode: currency,
+        trusted,
+        isTestnet: false,
+      });
+      expect(
+        mockPortfolioRepository.getPortfolioSnapshot,
+      ).toHaveBeenNthCalledWith(2, {
+        address,
+        fiatCode: currency,
+        trusted,
+        isTestnet: true,
+      });
     });
   });
 
@@ -347,8 +363,9 @@ describe('SafeValuationHelper', () => {
     });
 
     it('values from the Transaction Service when the Zerion chain list fails', async () => {
+      const message = faker.lorem.sentence();
       mockZerionRepository.getChainIdToNetworkMapping.mockRejectedValue(
-        new Error('Zerion unavailable'),
+        new Error(message),
       );
       mockBalancesRepository.getBalances.mockResolvedValue([]);
 
@@ -375,15 +392,16 @@ describe('SafeValuationHelper', () => {
         source,
         event: 'Zerion chain lookup failed',
         isTestnet: false,
-        detail: 'Zerion unavailable',
+        detail: message,
       });
     });
 
     it('falls back to the Transaction Service, logged as degraded, when the snapshot fails', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
       const balances = [balanceBuilder().build()];
+      const message = faker.lorem.sentence();
       mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
-        new Error('Zerion down'),
+        new Error(message),
       );
       mockBalancesRepository.getBalances.mockResolvedValue(balances);
 
@@ -403,7 +421,7 @@ describe('SafeValuationHelper', () => {
         source,
         event: 'Portfolio request failed',
         safeAddress: address,
-        detail: 'Zerion down',
+        detail: message,
       });
       expect(mockLoggingService.warn).toHaveBeenCalledWith({
         type: LogType.PortfolioDegradedServe,
@@ -440,7 +458,7 @@ describe('SafeValuationHelper', () => {
 
     it('rejects, logged as unavailable, when the Transaction Service fails', async () => {
       const address = getAddress(faker.finance.ethereumAddress());
-      const error = new Error('Transaction Service down');
+      const error = new Error(faker.lorem.sentence());
       mockBalancesRepository.getBalances.mockRejectedValue(error);
 
       const [resolved] = await helper.resolveSafes({

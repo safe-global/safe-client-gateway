@@ -7,10 +7,8 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
-import {
-  type SafeValuation,
-  SafeValuationHelper,
-} from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
+import type { SafeValuation } from '#/modules/portfolio/domain/entities/safe-valuation.entity';
+import { SafeValuationHelper } from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
 import {
   sumFiatBalances,
   sumPortfolioRows,

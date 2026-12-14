@@ -157,7 +157,7 @@ describe('SafesV2Service', () => {
       const chain = chainsById[chainId];
       return chain
         ? Promise.resolve(chain)
-        : Promise.reject(new Error('Chain not found'));
+        : Promise.reject(new Error(faker.lorem.sentence()));
     });
     mockSafeRepository.getSafe.mockImplementation(({ address }) =>
       Promise.resolve(safeBuilder().with('address', address).build()),
@@ -363,7 +363,7 @@ describe('SafesV2Service', () => {
     const address = getAddress(faker.finance.ethereumAddress());
     const value = fiat();
     mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
-      new Error('Zerion down'),
+      new Error(faker.lorem.sentence()),
     );
     mockBalancesRepository.getBalances.mockResolvedValue([
       balanceBuilder().with('fiatBalance', value).build(),
@@ -388,7 +388,7 @@ describe('SafesV2Service', () => {
 
   it('falls back to the Transaction Service when the Zerion chain list fails', async () => {
     mockZerionRepository.getChainIdToNetworkMapping.mockRejectedValue(
-      new Error('Zerion unavailable'),
+      new Error(faker.lorem.sentence()),
     );
     mockBalancesRepository.getBalances.mockResolvedValue([]);
 
@@ -410,10 +410,10 @@ describe('SafesV2Service', () => {
 
   it('drops the Safe, never showing 0, when the snapshot and the Transaction Service both fail', async () => {
     mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
-      new Error('Zerion down'),
+      new Error(faker.lorem.sentence()),
     );
     mockBalancesRepository.getBalances.mockRejectedValue(
-      new Error('Transaction Service down'),
+      new Error(faker.lorem.sentence()),
     );
 
     const result = await service.getSafeOverview({
@@ -431,7 +431,9 @@ describe('SafesV2Service', () => {
   });
 
   it('drops a non-Safe address without reading its snapshot', async () => {
-    mockSafeRepository.getSafe.mockRejectedValue(new Error('Not a Safe'));
+    mockSafeRepository.getSafe.mockRejectedValue(
+      new Error(faker.lorem.sentence()),
+    );
 
     const result = await service.getSafeOverview({
       currency,

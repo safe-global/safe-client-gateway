@@ -10,42 +10,19 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import { IBalancesRepository } from '#/modules/balances/domain/balances.repository.interface';
-import type { Balance } from '#/modules/balances/domain/entities/balance.entity';
 import { getTxServiceTrusted } from '#/modules/balances/domain/trusted-token-list.helper';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import type { PortfolioSnapshot } from '#/modules/portfolio/domain/entities/portfolio-snapshot.entity';
+import type {
+  ResolvedSafe,
+  SafeValuation,
+  ValuationArgs,
+} from '#/modules/portfolio/domain/entities/safe-valuation.entity';
 import { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
-import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { IZerionRepository } from '#/modules/zerion/domain/zerion.repository.interface';
 import type { Caip10Address } from '#/validation/entities/schemas/caip-10-addresses.schema';
-
-/** Where a Safe's value comes from: the shared portfolio snapshot, or the Transaction Service. */
-export type SafeValuation =
-  | { source: 'zerion'; snapshot: PortfolioSnapshot }
-  | { source: 'tx_service'; balances: Array<Balance> };
-
-/** A requested Safe whose chain resolved and whose address is a Safe on it. */
-export type ResolvedSafe = {
-  chain: Chain;
-  address: Address;
-  safe: Safe;
-  /**
-   * Its snapshot on a Zerion chain; its Transaction Service balances on any
-   * other chain, or when the snapshot is missing.
-   *
-   * @throws when the Transaction Service fails, so the Safe is dropped rather than shown as 0
-   */
-  getValuation: () => Promise<SafeValuation>;
-};
-
-type ValuationArgs = {
-  currency: string;
-  trusted: boolean;
-  /** The calling service, logged as `source`. */
-  source: string;
-};
 
 /**
  * Resolves requested Safes and values them from the portfolio snapshot GET

@@ -2,10 +2,8 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import {
-  type ResolvedSafe,
-  SafeValuationHelper,
-} from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
+import type { ResolvedSafe } from '#/modules/portfolio/domain/entities/safe-valuation.entity';
+import { SafeValuationHelper } from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
 import type { PortfolioSummary } from '#/modules/portfolio/routes/v2/entities/portfolio-summary.dto.entity';
 import { PortfolioSummaryMapper } from '#/modules/portfolio/routes/v2/portfolio-summary.mapper';
 import type { Caip10Address } from '#/validation/entities/schemas/caip-10-addresses.schema';
