@@ -91,7 +91,9 @@ export class MembersService {
 
   /**
    * Invites users on behalf of `actorUserId`, the recorded inviter, and
-   * queues their invite emails. An invitee listed twice is invited once.
+   * queues their invite emails. An invitee listed twice is invited once. Once
+   * the Workspace reached its invitation email limit, every email invite is
+   * refused, a re-invite of a pending invitee included.
    * Authorizes nothing: the caller has, as {@link inviteUser} does for a
    * request, or the Workspace setup does for its creator.
    */

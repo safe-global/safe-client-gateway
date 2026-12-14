@@ -396,6 +396,11 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
+    SPACES_INVITE_EMAILS_MAX_PER_INVITEE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     SPACES_INVITE_EMAILS_WINDOW_SECONDS: z.coerce
       .number()
       .int()

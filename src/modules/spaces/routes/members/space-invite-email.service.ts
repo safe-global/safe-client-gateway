@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import {
   CacheService,
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
-import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
   type ILoggingService,
   LoggingService,
@@ -23,19 +22,19 @@ import {
   SPACE_INVITE_EMAIL_SUBJECT,
   SPACE_INVITE_PATH,
 } from '#/modules/spaces/routes/members/templates/space-invite-email.template';
-import { INVITE_RESEND_COOLDOWN_MS } from '#/modules/users/domain/members/invite-limit.rules';
-
-const INVITE_RESEND_COOLDOWN_SECONDS = INVITE_RESEND_COOLDOWN_MS / 1_000;
+import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
+import { INVITE_RESEND_COOLDOWN_SECONDS } from '#/modules/users/domain/members/invite-limit.rules';
 
 /**
- * Builds and enqueues space invite emails, at most one per invitee per
- * cooldown and at most `spaces.invite.emails.maxPerWorkspace` per Workspace
- * per window.
+ * Builds and enqueues space invite emails: at most one per invitee per
+ * cooldown, and per window at most `spaces.invite.emails.maxPerInvitee` to one
+ * invitee and `spaces.invite.emails.maxPerWorkspace` from one Workspace.
  */
 @Injectable()
 export class SpaceInviteEmailService {
   private readonly inviteUrl: string;
   private readonly maxEmailsPerWorkspace: number;
+  private readonly maxEmailsPerInvitee: number;
   private readonly emailWindowSeconds: number;
 
   constructor(
@@ -58,6 +57,9 @@ export class SpaceInviteEmailService {
     this.maxEmailsPerWorkspace = this.configurationService.getOrThrow<number>(
       'spaces.invite.emails.maxPerWorkspace',
     );
+    this.maxEmailsPerInvitee = this.configurationService.getOrThrow<number>(
+      'spaces.invite.emails.maxPerInvitee',
+    );
     this.emailWindowSeconds = this.configurationService.getOrThrow<number>(
       'spaces.invite.emails.windowSeconds',
     );
@@ -65,9 +67,10 @@ export class SpaceInviteEmailService {
 
   /**
    * Rejects, before anything is written, invitations whose emails would take
-   * the Workspace over its invitation email limit.
+   * the Workspace over its invitation email limit. Every email invitee counts,
+   * even one still in the resend cooldown.
    *
-   * @throws {HttpExceptionNoLog} 429 when the limit would be exceeded
+   * @throws {InviteEmailLimitExceededError} when the limit would be exceeded
    */
   public async assertWithinWorkspaceEmailLimit(args: {
     spaceId: Space['id'];
@@ -81,16 +84,13 @@ export class SpaceInviteEmailService {
         CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(args.spaceId),
       )) ?? 0;
     if (sent + args.emailCount > this.maxEmailsPerWorkspace) {
-      throw new HttpExceptionNoLog(
-        'This workspace has reached its limit of invitation emails. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw new InviteEmailLimitExceededError();
     }
   }
 
   /**
    * Enqueues the invite email of each recipient, skipping those emailed
-   * within the cooldown or over the Workspace limit.
+   * within the cooldown or over the invitee or Workspace limit.
    *
    * @param args.recipients - Invitees with an email address.
    * @param args.spaceId - Space the invitations belong to.
@@ -136,50 +136,57 @@ export class SpaceInviteEmailService {
     }
   }
 
-  /** The recipients not emailed within the cooldown, while the Workspace limit allows. */
+  /** The recipients outside the cooldown, while the invitee and Workspace limits allow. */
   private async claimSendSlots(args: {
     recipients: Array<InviteEmailRecipient>;
     spaceId: Space['id'];
   }): Promise<Array<InviteEmailRecipient>> {
-    const outsideCooldown = await this.filterOutsideCooldown(args);
-    const sendCounts = await Promise.all(
-      outsideCooldown.map(() =>
-        this.cacheService.increment(
-          CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(args.spaceId),
-          this.emailWindowSeconds,
-          0,
-        ),
-      ),
-    );
-    const withinLimit = outsideCooldown.filter(
-      (_, index) => sendCounts[index] <= this.maxEmailsPerWorkspace,
-    );
-    const skipped = args.recipients.length - withinLimit.length;
+    const outsideCooldown = await this.claimEach({
+      recipients: args.recipients,
+      key: ({ userId }) =>
+        CacheRouter.getSpaceInviteEmailCooldownCacheKey({
+          spaceId: args.spaceId,
+          userId,
+        }),
+      ttlSeconds: INVITE_RESEND_COOLDOWN_SECONDS,
+      max: 1,
+    });
+    const withinInviteeLimit = await this.claimEach({
+      recipients: outsideCooldown,
+      key: ({ userId }) =>
+        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(userId),
+      ttlSeconds: this.emailWindowSeconds,
+      max: this.maxEmailsPerInvitee,
+    });
+    const withinWorkspaceLimit = await this.claimEach({
+      recipients: withinInviteeLimit,
+      key: () =>
+        CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(args.spaceId),
+      ttlSeconds: this.emailWindowSeconds,
+      max: this.maxEmailsPerWorkspace,
+    });
+    const skipped = args.recipients.length - withinWorkspaceLimit.length;
     if (skipped > 0) {
       this.loggingService.info(
-        `Skipped ${skipped} invite email(s) to space ${args.spaceId}: sent recently or over the space limit`,
+        `Skipped ${skipped} invite email(s) to space ${args.spaceId}: sent recently or over an email limit`,
       );
     }
-    return withinLimit;
+    return withinWorkspaceLimit;
   }
 
-  private async filterOutsideCooldown(args: {
+  /** Counts one email per recipient on its key and keeps those still within `max`. */
+  private async claimEach(args: {
     recipients: Array<InviteEmailRecipient>;
-    spaceId: Space['id'];
+    key: (recipient: InviteEmailRecipient) => string;
+    ttlSeconds: number;
+    max: number;
   }): Promise<Array<InviteEmailRecipient>> {
-    const emailCounts = await Promise.all(
-      args.recipients.map(({ userId }) =>
-        this.cacheService.increment(
-          CacheRouter.getSpaceInviteEmailCooldownCacheKey({
-            spaceId: args.spaceId,
-            userId,
-          }),
-          INVITE_RESEND_COOLDOWN_SECONDS,
-          0,
-        ),
+    const counts = await Promise.all(
+      args.recipients.map((recipient) =>
+        this.cacheService.increment(args.key(recipient), args.ttlSeconds, 0),
       ),
     );
-    return args.recipients.filter((_, index) => emailCounts[index] === 1);
+    return args.recipients.filter((_, index) => counts[index] <= args.max);
   }
 
   private async getWorkspaceName(spaceId: Space['id']): Promise<string> {

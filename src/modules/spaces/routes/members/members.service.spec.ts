@@ -27,6 +27,7 @@ import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/me
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import type { Member } from '#/modules/users/domain/entities/member.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
+import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
 import type { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
@@ -541,7 +542,7 @@ describe('MembersService', () => {
         .build();
       const walletInvite = walletInviteUserDtoBuilder().build();
       const walletDuplicate = walletInviteUserDtoBuilder()
-        .with('address', walletInvite.address.toLowerCase() as Address)
+        .with('address', walletInvite.address)
         .build();
       const invitedUserId = faker.number.int({ min: 1 });
       membersRepositoryMock.findOne.mockResolvedValue(
@@ -593,10 +594,7 @@ describe('MembersService', () => {
     it('should invite no one when the Workspace reached its invitation email limit', async () => {
       const authPayload = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
       const spaceId = faker.number.int({ min: 1 });
-      const limitError = new HttpExceptionNoLog(
-        'This workspace has reached its limit of invitation emails. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      const limitError = new InviteEmailLimitExceededError();
       membersRepositoryMock.findOne.mockResolvedValue(
         memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
       );
@@ -793,10 +791,7 @@ describe('MembersService', () => {
         .with('status', 'INVITED')
         .with('user', userBuilder().with('email', fakeEmailAddress()).build())
         .build();
-      const limitError = new HttpExceptionNoLog(
-        'This workspace has reached its limit of invitation emails. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      const limitError = new InviteEmailLimitExceededError();
       membersRepositoryMock.findOne.mockResolvedValue(
         memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
       );

@@ -567,6 +567,7 @@ export default (): ReturnType<typeof configuration> => ({
       ttlMs: faker.number.int({ min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
       emails: {
         maxPerWorkspace: faker.number.int({ min: 100, max: 200 }),
+        maxPerInvitee: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
     },

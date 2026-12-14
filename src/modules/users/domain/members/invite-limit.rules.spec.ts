@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import type { Address } from 'viem';
 import {
   emailInviteUserDtoBuilder,
   walletInviteUserDtoBuilder,
@@ -10,7 +9,8 @@ import {
   assertWithinInviteLimit,
   uniqueInvitees,
 } from '#/modules/users/domain/members/invite-limit.rules';
-import type { EmailAddress } from '#/validation/entities/schemas/email-address.schema';
+import { AddressSchema } from '#/validation/entities/schemas/address.schema';
+import { EmailAddressSchema } from '#/validation/entities/schemas/email-address.schema';
 
 describe('invite limit rules', () => {
   describe('assertWithinInviteLimit', () => {
@@ -32,19 +32,19 @@ describe('invite limit rules', () => {
   });
 
   describe('uniqueInvitees', () => {
-    it('should keep the first entry of an email listed twice, whatever its case', () => {
+    it('should keep the first entry of an email listed twice, in any case', () => {
       const first = emailInviteUserDtoBuilder().build();
       const second = emailInviteUserDtoBuilder()
-        .with('email', first.email.toUpperCase() as EmailAddress)
+        .with('email', EmailAddressSchema.parse(first.email.toUpperCase()))
         .build();
 
       expect(uniqueInvitees([first, second])).toEqual([first]);
     });
 
-    it('should keep the first entry of a wallet address listed twice, whatever its case', () => {
+    it('should keep the first entry of a wallet address listed twice, in any case', () => {
       const first = walletInviteUserDtoBuilder().build();
       const second = walletInviteUserDtoBuilder()
-        .with('address', first.address.toLowerCase() as Address)
+        .with('address', AddressSchema.parse(first.address.toLowerCase()))
         .build();
 
       expect(uniqueInvitees([first, second])).toEqual([first]);

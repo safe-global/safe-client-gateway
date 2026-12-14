@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { HttpStatus } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
-import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { SesEmailQueueService } from '#/modules/email/ses/ses-email-queue.service';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
@@ -15,10 +13,11 @@ import { spaceBuilder } from '#/modules/spaces/domain/entities/__tests__/space.e
 import type { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { inviteEmailRecipientBuilder } from '#/modules/spaces/routes/members/entities/__tests__/invite-email-recipient.builder';
 import { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
+import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
+import { INVITE_RESEND_COOLDOWN_SECONDS } from '#/modules/users/domain/members/invite-limit.rules';
 
 const BASE_URI = 'https://app.safe.global';
 const INVITE_URL = 'https://app.safe.global/welcome/spaces';
-const INVITE_RESEND_COOLDOWN_SECONDS = 60;
 
 const loggingServiceMock = {
   info: vi.fn(),
@@ -37,6 +36,7 @@ describe('SpaceInviteEmailService', () => {
   let service: SpaceInviteEmailService;
   let workspaceName: string;
   let maxEmailsPerWorkspace: number;
+  let maxEmailsPerInvitee: number;
   let emailWindowSeconds: number;
   let fakeConfigurationService: FakeConfigurationService;
   let fakeCacheService: FakeCacheService;
@@ -61,12 +61,17 @@ describe('SpaceInviteEmailService', () => {
     // Recreated after the reset so the passthrough implementation survives.
     spaceEncryptionServiceMock = createMockSpaceEncryptionService();
     maxEmailsPerWorkspace = faker.number.int({ min: 5, max: 10 });
+    maxEmailsPerInvitee = faker.number.int({ min: 2, max: 4 });
     emailWindowSeconds = faker.number.int({ min: 3_600, max: 86_400 });
     fakeConfigurationService = new FakeConfigurationService();
     fakeConfigurationService.set('safeWebApp.baseUri', BASE_URI);
     fakeConfigurationService.set(
       'spaces.invite.emails.maxPerWorkspace',
       maxEmailsPerWorkspace,
+    );
+    fakeConfigurationService.set(
+      'spaces.invite.emails.maxPerInvitee',
+      maxEmailsPerInvitee,
     );
     fakeConfigurationService.set(
       'spaces.invite.emails.windowSeconds',
@@ -146,7 +151,7 @@ describe('SpaceInviteEmailService', () => {
         0,
       );
       expect(loggingServiceMock.info).toHaveBeenCalledWith(
-        `Skipped 1 invite email(s) to space ${spaceId}: sent recently or over the space limit`,
+        `Skipped 1 invite email(s) to space ${spaceId}: sent recently or over an email limit`,
       );
     });
 
@@ -187,6 +192,52 @@ describe('SpaceInviteEmailService', () => {
         emailWindowSeconds,
         0,
       );
+    });
+
+    it('should stop emailing an invitee once they reached their limit across workspaces', async () => {
+      const recipient = inviteEmailRecipientBuilder().build();
+      const spaceIds = Array.from(
+        { length: maxEmailsPerInvitee + 1 },
+        (_, index) => index + 1,
+      );
+      const incrementSpy = vi.spyOn(fakeCacheService, 'increment');
+
+      for (const spaceId of spaceIds) {
+        await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+      }
+
+      expect(sesEmailQueueServiceMock.enqueue).toHaveBeenCalledTimes(
+        maxEmailsPerInvitee,
+      );
+      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: { spaceId: spaceIds[maxEmailsPerInvitee] },
+        }),
+      );
+      expect(incrementSpy).toHaveBeenCalledWith(
+        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(recipient.userId),
+        emailWindowSeconds,
+        0,
+      );
+    });
+
+    it('should not count an email skipped for the invitee limit against the workspace', async () => {
+      const spaceId = faker.number.int({ min: 1 });
+      const recipient = inviteEmailRecipientBuilder().build();
+      await fakeCacheService.setCounter(
+        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(recipient.userId),
+        maxEmailsPerInvitee,
+        emailWindowSeconds,
+      );
+
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+
+      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
+      await expect(
+        fakeCacheService.getCounter(
+          CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(spaceId),
+        ),
+      ).resolves.toBeNull();
     });
 
     it('should swallow and log errors raised while resolving the space', async () => {
@@ -258,10 +309,7 @@ describe('SpaceInviteEmailService', () => {
   });
 
   describe('assertWithinWorkspaceEmailLimit', () => {
-    const limitError = new HttpExceptionNoLog(
-      'This workspace has reached its limit of invitation emails. Try again later.',
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
+    const limitError = new InviteEmailLimitExceededError();
 
     it('should allow emails up to the workspace limit', async () => {
       const spaceId = faker.number.int({ min: 1 });
