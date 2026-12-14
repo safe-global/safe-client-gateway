@@ -90,7 +90,6 @@ export class ZerionPortfolioApi implements IPortfolioApi {
     fiatCode: string;
     chainIds?: Array<string>;
     isTestnet?: boolean;
-    sync?: boolean;
   }): Promise<Raw<Portfolio>> {
     if (!this.fiatCodes.includes(args.fiatCode.toUpperCase())) {
       throw new DataSourceError(
@@ -119,7 +118,6 @@ export class ZerionPortfolioApi implements IPortfolioApi {
     address: Address;
     fiatCode: string;
     isTestnet?: boolean;
-    sync?: boolean;
   }): Promise<Array<ZerionBalance>> {
     try {
       // Trailing slash is required: without it Zerion answers with a 301.
@@ -132,10 +130,6 @@ export class ZerionPortfolioApi implements IPortfolioApi {
         // both values share one call and one cache entry.
         'filter[trash]': 'only_non_trash',
       };
-
-      if (args.sync) {
-        params.sync = 'true';
-      }
 
       const networkRequest = {
         headers: getZerionHeaders(this.apiKey, args.isTestnet ?? false),
@@ -164,7 +158,6 @@ export class ZerionPortfolioApi implements IPortfolioApi {
     address: Address;
     fiatCode: string;
     isTestnet?: boolean;
-    sync?: boolean;
     error: unknown;
   }): void {
     this.loggingService.error({
@@ -173,7 +166,6 @@ export class ZerionPortfolioApi implements IPortfolioApi {
       event: 'Portfolio request failed',
       safeAddress: args.address,
       fiatCode: args.fiatCode,
-      sync: Boolean(args.sync),
       isTestnet: Boolean(args.isTestnet),
       request_status:
         args.error instanceof NetworkResponseError
