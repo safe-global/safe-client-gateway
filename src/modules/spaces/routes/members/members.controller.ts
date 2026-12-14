@@ -86,7 +86,7 @@ export class MembersController {
     isArray: true,
   })
   @ApiConflictResponse({
-    description: 'Too many invites or some users already invited',
+    description: 'Too many invites or some users already active members',
   })
   @ApiForbiddenResponse({
     description: 'User not authorized - must be a space admin to invite users',

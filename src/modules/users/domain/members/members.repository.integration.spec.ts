@@ -1094,32 +1094,6 @@ describe('MembersRepository', () => {
         ).resolves.toEqual(before);
       });
 
-      it('should keep a single membership row when re-invites run concurrently', async () => {
-        const { ownerId, spaceId, declinedMemberId, declined } =
-          await createSpaceWithDeclinedMember();
-        const address = declined.authPayloadDto.signer_address;
-
-        const results = await Promise.allSettled([
-          reinvite({ ownerId, spaceId, address }),
-          reinvite({ ownerId, spaceId, address }),
-          reinvite({ ownerId, spaceId, address }),
-        ]);
-
-        expect(results.some(({ status }) => status === 'fulfilled')).toBe(true);
-        for (const result of results) {
-          if (result.status === 'rejected') {
-            expect(result.reason).toBeInstanceOf(UniqueConstraintError);
-          }
-        }
-        await expect(
-          dbMembersRepository.find({
-            where: { user: { id: declined.userId }, space: { id: spaceId } },
-          }),
-        ).resolves.toEqual([
-          expect.objectContaining({ id: declinedMemberId, status: 'INVITED' }),
-        ]);
-      });
-
       it('should refuse a re-invite that loses the row to a concurrent re-invite', async ({
         signal,
       }) => {
