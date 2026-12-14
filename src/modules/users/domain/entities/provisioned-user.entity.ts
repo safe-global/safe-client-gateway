@@ -11,7 +11,7 @@ import { UuidSchema } from '#/validation/entities/schemas/uuid.schema';
  * on the same account.
  */
 export const ProvisionIdentitySchema = z.union([
-  z.strictObject({ auth0Sub: z.string() }),
+  z.strictObject({ auth0Sub: z.string().min(1) }),
   z.strictObject({ address: AddressSchema }),
   z.strictObject({ email: z.email() }),
 ]);

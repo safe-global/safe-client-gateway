@@ -51,6 +51,7 @@ describe('ProvisionIdentitySchema', () => {
         [faker.word.noun()]: faker.word.noun(),
       }),
     ],
+    ['an empty Auth0 sub', (): object => ({ auth0Sub: '' })],
     ['an invalid address', (): object => ({ address: faker.string.numeric() })],
     ['an invalid email', (): object => ({ email: faker.word.noun() })],
   ])('should not validate %s', (_name, createIdentity) => {

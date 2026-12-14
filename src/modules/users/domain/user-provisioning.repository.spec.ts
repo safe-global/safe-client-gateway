@@ -70,7 +70,10 @@ describe('UserProvisioningRepository', () => {
   });
 
   it('forwards the error of the datasource', async () => {
-    const failure = new DataSourceError('Service unavailable', 503);
+    const failure = new DataSourceError(
+      faker.lorem.sentence(),
+      faker.internet.httpStatusCode(),
+    );
     authServiceApiMock.provisionUser.mockRejectedValue(failure);
 
     await expect(
