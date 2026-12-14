@@ -164,7 +164,7 @@ export class SafesV2Service {
   /**
    * Resolves and validates the Safe for each entry up front. Entries whose
    * chain or Safe cannot be resolved are logged and dropped here — before any
-   * Zerion call — so a non-Safe address never consumes the shared budget.
+   * Zerion call — so a non-Safe address never spends one.
    */
   private async resolveSafes(
     limitedSafes: ReadonlyArray<Caip10Address>,
@@ -364,9 +364,9 @@ export class SafesV2Service {
 
   /**
    * Logs a portfolio fetch failure by type. Schema drift is an error (a
-   * contract break to investigate); rate limiting is expected degradation (the
-   * limiter already records it); everything else is a warning. In all cases the
-   * wallet degrades to the balances-repository path — it is never dropped here.
+   * contract break to investigate); everything else is a warning. In all cases
+   * the wallet degrades to the balances-repository path — it is never dropped
+   * here.
    */
   private logPortfolioFetchError(args: {
     address: Address;
