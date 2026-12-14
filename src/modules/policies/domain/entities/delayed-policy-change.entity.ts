@@ -67,6 +67,7 @@ export type DelayedPolicyChange = {
 /** When a pending root can be applied, and on which guard. */
 export type ApplicationWindow = {
   guard: Address;
+  requestedAt: number | null;
   readyAt: number;
   expiresAt: number;
 };
@@ -77,5 +78,5 @@ export type ApplicationWindow = {
  */
 export type ResolvedStatus = Pick<
   PendingDelayedGuardPolicies,
-  'status' | 'guard' | 'readyAt' | 'expiresAt' | 'transaction'
+  'status' | 'guard' | 'requestedAt' | 'readyAt' | 'expiresAt' | 'transaction'
 >;
