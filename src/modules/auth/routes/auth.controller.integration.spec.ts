@@ -872,7 +872,7 @@ describe('AuthController', () => {
       const { protocol, host } = new URL(
         configService.getOrThrow<string>('auth.postLoginRedirectUri'),
       );
-      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/settings`;
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/${faker.word.noun()}`;
 
       await request(app.getHttpServer())
         .post('/v1/auth/logout/redirect')

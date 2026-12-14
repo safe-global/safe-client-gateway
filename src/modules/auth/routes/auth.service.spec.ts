@@ -636,14 +636,14 @@ describe('AuthService', () => {
     });
 
     it('should throw BadRequestException for a redirect_url with credentials on the post-login origin', () => {
-      authRepositoryMock.decodeTokenWithoutVerification.mockReturnValue({
-        auth_method: 'oidc',
-      } as unknown as JwtPayloadWithClaims<AuthPayloadDto>);
+      authRepositoryMock.decodeTokenWithoutVerification.mockReturnValue(
+        oidcAuthPayloadDtoBuilder().build() as JwtPayloadWithClaims<AuthPayloadDto>,
+      );
       const { protocol, host } = new URL(postLoginRedirectUri);
-      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/settings`;
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/${faker.word.noun()}`;
 
       expect(() =>
-        target.getLogoutRedirectUrl('some-access-token', redirectUrl),
+        target.getLogoutRedirectUrl(faker.string.alphanumeric(), redirectUrl),
       ).toThrow(BadRequestException);
     });
 
