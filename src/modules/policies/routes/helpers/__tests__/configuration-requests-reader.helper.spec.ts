@@ -782,21 +782,21 @@ describe('ConfigurationRequestsReader', () => {
       });
     });
 
-    it('should resolve from the indexed events when the executed transactions cannot be read', async () => {
+    it('should leave the Safe out when its executed transactions cannot be read', async () => {
       const { safe } = arrangeIndexedRequest();
       safeRepository.getMultisigTransactions.mockRejectedValue(
         new Error('Transaction Service down'),
       );
 
-      const [item] = await reader.read({ spaceId, safes: [safe], now });
-
-      expect(item.status).toBe(ConfigurationRequestStatus.Ready);
+      await expect(
+        reader.read({ spaceId, safes: [safe], now }),
+      ).resolves.toEqual([]);
       expect(loggingService.warn).toHaveBeenCalledWith(
         expect.objectContaining({
-          message:
-            'Could not read the executed transactions of a Safe, resolving its configuration requests from the indexed events alone',
+          message: 'Could not read the configuration requests of a Safe',
           chainId: safe.chainId,
           safeAddress: safe.address,
+          error: 'Transaction Service down',
         }),
       );
     });
