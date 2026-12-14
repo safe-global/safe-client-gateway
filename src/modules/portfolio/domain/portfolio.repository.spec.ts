@@ -28,7 +28,8 @@ describe('PortfolioRepository', () => {
 
   const defaultCacheTtl = 30;
   const afterTransactionTtlSeconds = 20;
-  const defaultDustThreshold = 0.001;
+  // About 0.001 USD in each currency, so 50 USD is about 0.001 BTC.
+  const dustThresholds = { USD: 0.001, BTC: 0.000_000_02 };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -54,8 +55,8 @@ describe('PortfolioRepository', () => {
         if (key === 'portfolio.cache.afterTransactionTtlSeconds') {
           return afterTransactionTtlSeconds;
         }
-        if (key === 'portfolio.filters.dustThresholdUsd') {
-          return defaultDustThreshold;
+        if (key === 'portfolio.filters.dustThresholds') {
+          return dustThresholds;
         }
         throw new Error(`Unexpected config key: ${key}`);
       }),
@@ -237,6 +238,65 @@ describe('PortfolioRepository', () => {
 
         expect(result.tokenBalances).toHaveLength(1);
         expect(result.tokenBalances[0].balanceFiat).toBe('100');
+      });
+
+      it.each(['BTC', 'btc'])(
+        'keeps a holding and a position of about 25 USD valued in %s, and drops dust',
+        async (btc) => {
+          const holding = tokenBalanceBuilder()
+            .with('balanceFiat', '0.0005')
+            .build();
+          const dust = tokenBalanceBuilder()
+            .with('balanceFiat', '0.00000001')
+            .build();
+          const position = appPositionBuilder()
+            .with('balanceFiat', '0.0005')
+            .build();
+          const dustPosition = appPositionBuilder()
+            .with('balanceFiat', '0.00000001')
+            .build();
+          const app = appBalanceBuilder()
+            .with('groups', [
+              appPositionGroupBuilder()
+                .with('items', [position, dustPosition])
+                .build(),
+            ])
+            .build();
+          const portfolio = portfolioBuilder()
+            .with('tokenBalances', [holding, dust])
+            .with('positionBalances', [app])
+            .build();
+          mockCacheService.hGet.mockResolvedValue(null);
+          mockPortfolioApi.getPortfolio.mockResolvedValue(rawify(portfolio));
+
+          const result = await repository.getPortfolio({
+            address,
+            fiatCode: btc,
+            excludeDust: true,
+          });
+
+          expect(result.tokenBalances).toEqual([holding]);
+          expect(
+            result.positionBalances.flatMap(({ groups }) =>
+              groups.flatMap(({ items }) => items),
+            ),
+          ).toEqual([position]);
+        },
+      );
+
+      it('fails instead of filtering with a currency that has no threshold', async () => {
+        mockCacheService.hGet.mockResolvedValue(null);
+        mockPortfolioApi.getPortfolio.mockResolvedValue(
+          rawify(portfolioBuilder().build()),
+        );
+
+        await expect(
+          repository.getPortfolio({
+            address,
+            fiatCode: 'XYZ',
+            excludeDust: true,
+          }),
+        ).rejects.toThrow('No dust threshold for currency XYZ');
       });
 
       it('should recalculate totals after filtering', async () => {
@@ -688,7 +748,7 @@ describe('PortfolioRepository', () => {
     const address = getAddress(faker.finance.ethereumAddress());
     const args = {
       address,
-      fiatCode: faker.finance.currencyCode(),
+      fiatCode: faker.helpers.arrayElement(Object.keys(dustThresholds)),
       trusted: faker.datatype.boolean(),
       isTestnet: faker.datatype.boolean(),
     };
@@ -1026,8 +1086,8 @@ describe('PortfolioRepository', () => {
         if (key === 'portfolio.cache.afterTransactionTtlSeconds') {
           return afterTransactionTtlSeconds;
         }
-        if (key === 'portfolio.filters.dustThresholdUsd') {
-          return defaultDustThreshold;
+        if (key === 'portfolio.filters.dustThresholds') {
+          return dustThresholds;
         }
         throw new Error(`Unexpected config key: ${key}`);
       });
@@ -1128,6 +1188,7 @@ describe('PortfolioRepository', () => {
 
       const result = await repository.getPortfolioSnapshot({
         ...args,
+        fiatCode: 'USD',
         trusted: true,
       });
 

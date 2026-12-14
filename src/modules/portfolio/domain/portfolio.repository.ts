@@ -35,7 +35,8 @@ import { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.se
 export class PortfolioRepository implements IPortfolioRepository {
   private readonly cacheExpirationSeconds: number;
   private readonly afterTransactionTtlSeconds: number;
-  private readonly dustThresholdUsd: number;
+  /** The dust threshold in each supported currency, by upper-case code. */
+  private readonly dustThresholds: Record<string, number>;
   /** Fetches in progress in this process, by cache entry. */
   private readonly inFlightFetches = new Map<
     string,
@@ -56,9 +57,9 @@ export class PortfolioRepository implements IPortfolioRepository {
       this.configurationService.getOrThrow<number>(
         'portfolio.cache.afterTransactionTtlSeconds',
       );
-    this.dustThresholdUsd = this.configurationService.getOrThrow<number>(
-      'portfolio.filters.dustThresholdUsd',
-    );
+    this.dustThresholds = this.configurationService.getOrThrow<
+      Record<string, number>
+    >('portfolio.filters.dustThresholds');
   }
 
   public async getPortfolio(args: {
@@ -89,6 +90,7 @@ export class PortfolioRepository implements IPortfolioRepository {
     // The GET /v1/portfolio defaults, so the totals match the Assets page.
     return {
       ...this._applyFilters(snapshot, {
+        fiatCode: args.fiatCode,
         trusted: args.trusted,
         excludeDust: true,
       }),
@@ -264,12 +266,13 @@ export class PortfolioRepository implements IPortfolioRepository {
    * Applies filters to portfolio.
    *
    * @param {Portfolio} portfolio - Portfolio to filter
-   * @param {{ chainIds?: Array<string>; trusted?: boolean; excludeDust?: boolean }} args - Filter options
+   * @param {{ fiatCode: string; chainIds?: Array<string>; trusted?: boolean; excludeDust?: boolean }} args - Filter options, with the currency the portfolio is valued in
    * @returns {Portfolio} Filtered portfolio
    */
   private _applyFilters(
     portfolio: Portfolio,
     args: {
+      fiatCode: string;
       chainIds?: Array<string>;
       trusted?: boolean;
       excludeDust?: boolean;
@@ -289,7 +292,10 @@ export class PortfolioRepository implements IPortfolioRepository {
     }
 
     if (args.excludeDust) {
-      filteredPortfolio = this._filterDustPositions(filteredPortfolio);
+      filteredPortfolio = this._filterDustPositions(
+        filteredPortfolio,
+        args.fiatCode,
+      );
     }
 
     return filteredPortfolio;
@@ -389,18 +395,26 @@ export class PortfolioRepository implements IPortfolioRepository {
   }
 
   /**
-   * Filters out dust positions below threshold.
+   * Filters out dust positions below the threshold of the portfolio's currency.
    *
    * @param {Portfolio} portfolio - Portfolio to filter
+   * @param {string} fiatCode - The currency the portfolio is valued in
    * @returns {Portfolio} Filtered portfolio
    */
-  private _filterDustPositions(portfolio: Portfolio): Portfolio {
+  private _filterDustPositions(
+    portfolio: Portfolio,
+    fiatCode: string,
+  ): Portfolio {
+    const threshold = this.dustThresholds[fiatCode.toUpperCase()];
+    if (threshold === undefined) {
+      throw new Error(`No dust threshold for currency ${fiatCode}`);
+    }
     const isDustFree = (item: { balanceFiat?: string }): boolean => {
       if (!item.balanceFiat) {
         return true;
       }
       const value = Math.abs(Number(item.balanceFiat));
-      return value >= this.dustThresholdUsd;
+      return value >= threshold;
     };
 
     return this._filterPortfolio(portfolio, isDustFree, isDustFree);

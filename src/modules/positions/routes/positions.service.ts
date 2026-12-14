@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { groupBy } from 'lodash';
 import type { Address } from 'viem';
 import type { z } from 'zod';
+import { IConfigurationService } from '#/config/configuration.service.interface';
 import { getNumberString } from '#/domain/common/utils/utils';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { NativeCurrency } from '#/modules/chains/domain/entities/native.currency.entity';
@@ -16,8 +17,6 @@ import type { PositionGroup } from '#/modules/positions/routes/entities/position
 import type { Protocol } from '#/modules/positions/routes/entities/protocol.entity';
 import { NULL_ADDRESS } from '#/routes/common/constants';
 
-const DUST_THRESHOLD_USD = 0.01;
-
 interface PositionEntry extends Position {
   protocol?: string;
   name: string;
@@ -26,12 +25,21 @@ interface PositionEntry extends Position {
 
 @Injectable()
 export class PositionsService {
+  /** The dust threshold in each supported currency, by upper-case code. */
+  private readonly dustThresholds: Record<string, number>;
+
   constructor(
     @Inject(IPositionsRepository)
     private readonly positionsRepository: IPositionsRepository,
     @Inject(IChainsRepository)
     private readonly chainsRepository: IChainsRepository,
-  ) {}
+    @Inject(IConfigurationService)
+    private readonly configurationService: IConfigurationService,
+  ) {
+    this.dustThresholds = this.configurationService.getOrThrow<
+      Record<string, number>
+    >('positions.filters.dustThresholds');
+  }
 
   async getPositions(args: {
     chainId: string;
@@ -49,6 +57,11 @@ export class PositionsService {
       refresh: refreshKey,
       sync,
     });
+    // After the fetch, which rejects an unsupported currency with a 400.
+    const dustThreshold = this.dustThresholds[args.fiatCode.toUpperCase()];
+    if (dustThreshold === undefined) {
+      throw new Error(`No dust threshold for currency ${args.fiatCode}`);
+    }
     const positions = domainPositions.map((position) =>
       this._mapPosition(position, chain.nativeCurrency),
     );
@@ -56,7 +69,9 @@ export class PositionsService {
     const protocolGroups = this._groupByProtocol(positions);
 
     return Object.entries(protocolGroups)
-      .map(([protocol, positions]) => this._mapProtocol(protocol, positions))
+      .map(([protocol, positions]) =>
+        this._mapProtocol(protocol, positions, dustThreshold),
+      )
       .filter((protocol): protocol is Protocol => protocol !== null);
   }
 
@@ -69,10 +84,12 @@ export class PositionsService {
   private _mapProtocol(
     protocol: string,
     positions: Array<PositionEntry>,
+    dustThreshold: number,
   ): Protocol | null {
     const filteredPositions = positions.filter(
       (position) =>
-        !this._isDust(position) && position.application_metadata != null,
+        !this._isDust(position, dustThreshold) &&
+        position.application_metadata != null,
     );
 
     if (!filteredPositions.length) {
@@ -160,10 +177,8 @@ export class PositionsService {
     };
   }
 
-  private _isDust(position: PositionEntry): boolean {
+  private _isDust(position: PositionEntry, dustThreshold: number): boolean {
     const fiatBalance = Number(position.fiatBalance);
-    return (
-      Number.isNaN(fiatBalance) || Math.abs(fiatBalance) < DUST_THRESHOLD_USD
-    );
+    return Number.isNaN(fiatBalance) || Math.abs(fiatBalance) < dustThreshold;
   }
 }

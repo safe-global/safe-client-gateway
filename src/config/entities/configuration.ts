@@ -1,6 +1,56 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { RelayRules } from '#/modules/relay/domain/entities/relay.configuration';
 
+const ZERION_CURRENCIES = [
+  'USD',
+  'EUR',
+  'ETH',
+  'AUD',
+  'BTC',
+  'CAD',
+  'CHF',
+  'CNY',
+  'GBP',
+  'INR',
+  'JPY',
+  'KRW',
+  'NZD',
+  'RUB',
+  'TRY',
+  'ZAR',
+] as const;
+
+/**
+ * About how many units of each currency one US dollar buys, from CoinGecko on
+ * 2026-12-10. It only sizes the dust threshold, so it need not track the
+ * market: a rate off by half moves a 0.001 USD threshold to 0.0005 or 0.002 USD.
+ */
+const UNITS_PER_USD: Record<(typeof ZERION_CURRENCIES)[number], number> = {
+  USD: 1,
+  EUR: 0.92,
+  ETH: 0.00068,
+  AUD: 1.5,
+  BTC: 0.000021,
+  CAD: 1.4,
+  CHF: 0.86,
+  CNY: 6.7,
+  GBP: 0.77,
+  INR: 93,
+  JPY: 160,
+  KRW: 1_300,
+  NZD: 1.8,
+  RUB: 82,
+  TRY: 51,
+  ZAR: 17,
+};
+
+/** The dust threshold in each supported currency, from one in US dollars. */
+function getDustThresholds(thresholdUsd: number): Record<string, number> {
+  return Object.fromEntries(
+    ZERION_CURRENCIES.map((code) => [code, thresholdUsd * UNITS_PER_USD[code]]),
+  );
+}
+
 // Custom configuration for the application
 
 export default () => ({
@@ -135,24 +185,7 @@ export default () => ({
           process.env.ZERION_ASSETS_API_KEY ?? process.env.ZERION_API_KEY,
         baseUri: process.env.ZERION_BASE_URI || 'https://api.zerion.io',
         // Also the source of truth for /v1/balances/supported-fiat-codes.
-        currencies: [
-          'USD',
-          'EUR',
-          'ETH',
-          'AUD',
-          'BTC',
-          'CAD',
-          'CHF',
-          'CNY',
-          'GBP',
-          'INR',
-          'JPY',
-          'KRW',
-          'NZD',
-          'RUB',
-          'TRY',
-          'ZAR',
-        ],
+        currencies: Array.from<string>(ZERION_CURRENCIES),
         limitPeriodSeconds: Number.parseInt(
           process.env.ZERION_RATE_LIMIT_PERIOD_SECONDS ?? `${10}`,
           10,
@@ -230,8 +263,10 @@ export default () => ({
       ),
     },
     filters: {
-      dustThresholdUsd: Number.parseFloat(
-        process.env.PORTFOLIO_DUST_THRESHOLD_USD ?? `${0.001}`,
+      dustThresholds: getDustThresholds(
+        Number.parseFloat(
+          process.env.PORTFOLIO_DUST_THRESHOLD_USD ?? `${0.001}`,
+        ),
       ),
     },
     rateLimit: {
@@ -278,6 +313,9 @@ export default () => ({
     },
   },
   positions: {
+    filters: {
+      dustThresholds: getDustThresholds(0.01),
+    },
     rateLimit: {
       max: Number.parseInt(
         process.env.POSITIONS_RATE_LIMIT_MAX ?? `${300}`,

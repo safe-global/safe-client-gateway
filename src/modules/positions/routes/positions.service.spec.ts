@@ -3,6 +3,7 @@
 import { faker } from '@faker-js/faker';
 import type { Address } from 'viem';
 import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import { positionBuilder } from '#/modules/positions/domain/entities/__tests__/position.builder';
@@ -28,7 +29,17 @@ describe('PositionsService', () => {
   beforeEach(() => {
     vi.resetAllMocks();
 
-    service = new PositionsService(positionsRepoMock, chainsRepoMock);
+    const configurationService = new FakeConfigurationService();
+    // About 0.01 USD in each currency, so 50 USD is about 0.001 BTC.
+    configurationService.set('positions.filters.dustThresholds', {
+      USD: 0.01,
+      BTC: 0.000_000_2,
+    });
+    service = new PositionsService(
+      positionsRepoMock,
+      chainsRepoMock,
+      configurationService,
+    );
 
     chainsRepoMock.getChain.mockResolvedValue({
       chainId: '1',
@@ -244,6 +255,50 @@ describe('PositionsService', () => {
     expect(compound.items).toHaveLength(1);
     expect(compound.items[0].name).toBe('cDAI');
     expect(compound.fiatTotal).toBe('10');
+  });
+
+  it.each(['BTC', 'btc'])(
+    'keeps a position of about 50 USD valued in %s, and drops dust',
+    async (btc) => {
+      const dustPosition = positionBuilder()
+        .with('protocol', 'Compound')
+        .with('name', 'cUSDC')
+        .with('position_type', PositionType.deposit)
+        .with('fiatBalance', '0.0000001')
+        .build();
+      const validPosition = positionBuilder()
+        .with('protocol', 'Compound')
+        .with('name', 'cDAI')
+        .with('position_type', PositionType.deposit)
+        .with('fiatBalance', '0.001')
+        .build();
+      positionsRepoMock.getPositions.mockResolvedValue([
+        dustPosition,
+        validPosition,
+      ]);
+
+      const [compound] = await service.getPositions({
+        chainId: '1',
+        safeAddress: faker.finance.ethereumAddress() as Address,
+        fiatCode: btc,
+      });
+
+      expect(compound.items.map(({ name }) => name)).toEqual(['cDAI']);
+    },
+  );
+
+  it('fails instead of filtering with a currency that has no threshold', async () => {
+    positionsRepoMock.getPositions.mockResolvedValue([
+      positionBuilder().build(),
+    ]);
+
+    await expect(
+      service.getPositions({
+        chainId: '1',
+        safeAddress: faker.finance.ethereumAddress() as Address,
+        fiatCode: 'XYZ',
+      }),
+    ).rejects.toThrow('No dust threshold for currency XYZ');
   });
 
   it('filters out entire protocols when only dust positions are present', async () => {

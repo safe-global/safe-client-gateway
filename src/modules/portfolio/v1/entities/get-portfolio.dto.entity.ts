@@ -26,7 +26,8 @@ export class GetPortfolioDto implements z.infer<typeof GetPortfolioDtoSchema> {
   public readonly trusted!: boolean;
 
   @ApiPropertyOptional({
-    description: 'If true, filters out dust positions (balance < $0.001 USD)',
+    description:
+      'If true, filters out dust: holdings worth less than about 0.001 USD, in the requested currency',
     example: true,
     default: true,
   })

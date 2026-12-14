@@ -80,7 +80,8 @@ export class PortfolioController {
     name: 'excludeDust',
     required: false,
     type: Boolean,
-    description: 'If true, filters out dust positions (balance < $0.001 USD)',
+    description:
+      'If true, filters out dust: holdings worth less than about 0.001 USD, in the requested currency',
     example: true,
   })
   @ApiQuery({
