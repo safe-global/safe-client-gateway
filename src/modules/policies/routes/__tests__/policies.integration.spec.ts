@@ -1879,6 +1879,52 @@ describe('Space Policies Controller', () => {
     });
   });
 
+  describe('GET /v1/spaces/:spaceId/policies/requests/usage', () => {
+    it('should report the stored requests of the space and the limit', async () => {
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      queuedTransactions.push(stored.transaction);
+      await request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(stored.body)
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect({ stored: 1, limit: 20 });
+    });
+
+    it('should reject a caller who is not a member of the space', async () => {
+      const { spaceId } = await createSpaceWithSafe({ withSafe: false });
+      const { accessToken } = await createSpaceWithSafe({ withSafe: false });
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(403);
+    });
+
+    it('should reject a caller who is not signed in', async () => {
+      const { spaceId } = await createSpaceWithSafe({ withSafe: false });
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
+        .expect(403);
+    });
+  });
+
   describe('GET /v1/spaces/:spaceId/policies/pending - guard policies', () => {
     const [guard] = getSafePolicyGuardDeployments(SEPOLIA_CHAIN_ID);
     const expiry = faker.number.int({ min: 3_600, max: 86_400 });

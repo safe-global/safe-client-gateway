@@ -24,6 +24,7 @@ import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import type { PendingPolicy } from '#/modules/policies/domain/entities/pending-policy.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import { ConfigurationRequestDto } from '#/modules/policies/routes/entities/configuration-request.dto.entity';
+import { ConfigurationRequestsUsageDto } from '#/modules/policies/routes/entities/configuration-requests-usage.dto.entity';
 import {
   PendingDelayedGuardPoliciesDto,
   PendingGuardInstallationDto,
@@ -38,6 +39,7 @@ import {
   PolicyTypesSchema,
 } from '#/modules/policies/routes/entities/schemas/policy-types.schema';
 import { PoliciesService } from '#/modules/policies/routes/policies.service';
+import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
 import { BooleanStringSchema } from '#/validation/entities/schemas/boolean-string.schema';
@@ -64,6 +66,8 @@ export class SpacePoliciesController {
   public constructor(
     @Inject(PoliciesService)
     private readonly policiesService: PoliciesService,
+    @Inject(PolicyConfigurationRequestsService)
+    private readonly configurationRequestsService: PolicyConfigurationRequestsService,
   ) {}
 
   @ApiOperation({
@@ -198,6 +202,35 @@ export class SpacePoliciesController {
       safes,
       types,
       includeGuardInstallation,
+      authPayload,
+    });
+  }
+
+  @ApiOperation({
+    summary:
+      'Get how many configuration requests a Space stores, and its limit',
+    description:
+      'Counts every stored policy configuration request of the Space, across all its Safes and statuses. Storing another is refused once `stored` reaches `limit`, so a client can refuse the change before it is signed.',
+  })
+  @ApiParam({
+    name: 'spaceId',
+    type: 'string',
+    description: 'Space UUID',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @ApiOkResponse({ type: ConfigurationRequestsUsageDto })
+  @ApiBadRequestResponse({ description: 'Invalid space identifier' })
+  @ApiForbiddenResponse({
+    description:
+      'Access forbidden - authentication missing or invalid, or user is not a member of this space',
+  })
+  @Get('requests/usage')
+  public async getConfigurationRequestsUsage(
+    @Param('spaceId', SpaceIdPipe) spaceId: number,
+    @Auth() authPayload: AuthPayload,
+  ): Promise<ConfigurationRequestsUsageDto> {
+    return await this.configurationRequestsService.getUsage({
+      spaceId,
       authPayload,
     });
   }
