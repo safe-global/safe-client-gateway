@@ -227,24 +227,10 @@ describe('DelayedGuardPoliciesMapper', () => {
   }
 
   describe('status', () => {
-    it('should report stored configurations nothing has requested as a draft', () => {
-      const draft = stored(configurations());
-
-      expect(map({ storedConfigurations: [draft] })).toStrictEqual([
-        {
-          kind: 'delayed-guard-policies',
-          status: 'draft',
-          safe,
-          guard: null,
-          root: draft.root,
-          configurations: draft.configurations,
-          requestedAt: null,
-          readyAt: null,
-          expiresAt: null,
-          transaction: null,
-          createdAt: unixSeconds(draft.createdAt),
-        },
-      ]);
+    it('should leave out stored configurations nothing has requested', () => {
+      expect(
+        map({ storedConfigurations: [stored(configurations())] }),
+      ).toStrictEqual([]);
     });
 
     it('should report a queued request as being signed', () => {
@@ -1216,7 +1202,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
-    it('should report stored configurations as a draft when only a guard the Safe no longer uses has their root', () => {
+    it('should leave out stored configurations whose root only a guard the Safe no longer uses has', () => {
       const config = configurations();
 
       expect(
@@ -1230,9 +1216,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           ],
           storedConfigurations: [stored(config)],
         }),
-      ).toStrictEqual([
-        expect.objectContaining({ status: 'draft', guard: null }),
-      ]);
+      ).toStrictEqual([]);
     });
   });
 
@@ -1241,12 +1225,27 @@ describe('DelayedGuardPoliciesMapper', () => {
       return [policyConfigurationBuilder().with('policy', policy).build()];
     }
 
+    /** {@link configurations}, stored and requested on chain. */
+    function requested(
+      ...configurations: Array<SafePolicyGuardConfiguration>
+    ): Pick<
+      Parameters<typeof map>[0],
+      'onChainConfigurations' | 'storedConfigurations'
+    > {
+      return {
+        onChainConfigurations: configurations.map((stored) =>
+          onChain({ configurations: stored.configurations }),
+        ),
+        storedConfigurations: configurations,
+      };
+    }
+
     it('should report only the configurations that set a requested type', () => {
       const cosigner = stored(configurationOf(COSIGNER_POLICY));
       const erc20Transfer = stored(configurationOf(ERC20_TRANSFER_POLICY));
 
       const items = map({
-        storedConfigurations: [cosigner, erc20Transfer],
+        ...requested(cosigner, erc20Transfer),
         types: [PolicyType.Cosigner],
       });
 
@@ -1272,10 +1271,10 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
 
       expect(
-        map({ storedConfigurations: [mixed], types: [PolicyType.MultiSend] }),
+        map({ ...requested(mixed), types: [PolicyType.MultiSend] }),
       ).toHaveLength(1);
       expect(
-        map({ storedConfigurations: [mixed], types: [PolicyType.Allow] }),
+        map({ ...requested(mixed), types: [PolicyType.Allow] }),
       ).toStrictEqual([]);
     });
 
@@ -1296,14 +1295,14 @@ describe('DelayedGuardPoliciesMapper', () => {
 
       expect(
         map({
-          storedConfigurations: [removal],
+          ...requested(removal),
           bindings: [binding],
           types: [PolicyType.Cosigner],
         }),
       ).toHaveLength(1);
       expect(
         map({
-          storedConfigurations: [removal],
+          ...requested(removal),
           bindings: [binding],
           types: [PolicyType.Erc20Transfer],
         }),
@@ -1336,14 +1335,14 @@ describe('DelayedGuardPoliciesMapper', () => {
 
       expect(
         map({
-          storedConfigurations: [removal],
+          ...requested(removal),
           bindings: [binding, delegateBinding],
           types: [PolicyType.Erc20Transfer],
         }),
       ).toHaveLength(1);
       expect(
         map({
-          storedConfigurations: [removal],
+          ...requested(removal),
           bindings: [binding, delegateBinding],
           types: [PolicyType.Cosigner],
         }),
@@ -1356,7 +1355,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       );
 
       expect(
-        map({ storedConfigurations: [unknown], types: [PolicyType.Deny] }),
+        map({ ...requested(unknown), types: [PolicyType.Deny] }),
       ).toHaveLength(1);
     });
 

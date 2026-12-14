@@ -95,8 +95,6 @@ export type PendingImmediateGuardPolicies = {
 };
 
 export const PendingDelayedGuardPoliciesStatus = {
-  /** Stored in CGW; `requestConfiguration` is not queued or executed. */
-  Draft: 'draft',
   /**
    * A queued `requestConfiguration(root)`, with any number of confirmations,
    * while the root has no open window. A re-request batch (`invalidateRoot` +
@@ -126,8 +124,8 @@ export type PendingDelayedGuardPolicies = {
   kind: 'delayed-guard-policies';
   status: PendingDelayedGuardPoliciesStatus;
   safe: SafeRef;
-  /** The guard the root belongs to; `null` for a draft, which has none yet. */
-  guard: Address | null;
+  /** The guard the root belongs to. */
+  guard: Address;
   /** `keccak256(abi.encode(Configuration[]))`. */
   root: Hex;
   /** `null` when CGW does not know the configurations behind the root. */

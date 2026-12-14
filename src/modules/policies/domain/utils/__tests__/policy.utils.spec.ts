@@ -175,7 +175,7 @@ describe('delayed changes', () => {
   });
 
   describe('createdAtOf', () => {
-    it("should be the stored draft's creation time", () => {
+    it("should be the stored configurations' creation time", () => {
       const stored = safePolicyGuardConfigurationBuilder().build();
 
       expect(

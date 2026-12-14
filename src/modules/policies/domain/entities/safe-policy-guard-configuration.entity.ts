@@ -4,7 +4,7 @@ import { PolicyConfigurationRequestSchema } from '#/modules/policies/domain/enti
 
 /**
  * The configurations CGW stored for one root of one Safe: what a root decodes
- * to, and the only source of `draft` items and their `createdAt`.
+ * to, and the `createdAt` of its item.
  */
 export const SafePolicyGuardConfigurationSchema =
   PolicyConfigurationRequestSchema.pick({

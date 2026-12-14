@@ -58,7 +58,8 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
  * Where the sources overlap, the status follows the step closest to running
  * on chain, since that is what the client acts on: a queued apply on an open
  * window, else the open window, else a queued request, else an expired
- * window, else a draft that never reached the chain. A fully signed apply is
+ * window. Configurations CGW stored for a root that neither the chain nor the
+ * queue holds are not a change, so they get no item. A fully signed apply is
  * still `pending-application` before `readyAt`, because the guard rejects it
  * until then. An expired root is reported rather than dropped, so a lapsed
  * change does not vanish.
@@ -83,7 +84,7 @@ export class DelayedGuardPoliciesMapper {
    * @param args.onChainConfigurations The Safe's configuration roots as the
    * chain holds them, read from the indexer.
    * @param args.storedConfigurations The configurations behind those roots,
-   * as CGW stored them when the wallet drafted them.
+   * as CGW stored them with their Safe transaction.
    * @param args.guardEnforcedPolicies The Safe's current guard policy bindings.
    * @param args.types The requested policy types.
    * @param args.now Unix seconds.
@@ -157,8 +158,8 @@ export class DelayedGuardPoliciesMapper {
    * Safe's own next step, so it is kept on whichever guard it targets.
    *
    * CGW stores configurations per Safe and root, not per guard, so they
-   * belong to every change with their root; with no such change they are a
-   * draft.
+   * belong to every change with their root; with no such change they are left
+   * out.
    */
   private changesByGuardAndRoot(args: {
     enabledGuards: ReadonlyArray<Address>;
@@ -217,28 +218,15 @@ export class DelayedGuardPoliciesMapper {
       }
     }
 
-    const drafts: Array<DelayedPolicyChange> = [];
     for (const stored of args.storedConfigurations) {
-      const withRoot = [...changes.values()].filter(
-        (change) => change.root === stored.root,
-      );
-      for (const change of withRoot) {
-        change.stored = stored;
-      }
-      if (withRoot.length === 0) {
-        drafts.push({
-          guard: null,
-          root: stored.root,
-          onChain: null,
-          stored,
-          queuedRequest: null,
-          queuedApply: null,
-          queuedInvalidation: null,
-        });
+      for (const change of changes.values()) {
+        if (change.root === stored.root) {
+          change.stored = stored;
+        }
       }
     }
 
-    return [...changes.values(), ...drafts];
+    return [...changes.values()];
   }
 
   /**
@@ -376,18 +364,6 @@ export class DelayedGuardPoliciesMapper {
       return {
         status: PendingDelayedGuardPoliciesStatus.Expired,
         ...window,
-        transaction: null,
-      };
-    }
-
-    // Only CGW knows the change: the wallet saved it and went no further.
-    if (change.stored && !onChain && !queuedApply) {
-      return {
-        status: PendingDelayedGuardPoliciesStatus.Draft,
-        guard: null,
-        requestedAt: null,
-        readyAt: null,
-        expiresAt: null,
         transaction: null,
       };
     }
