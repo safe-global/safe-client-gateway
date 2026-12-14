@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { type Address, type Hex, isAddressEqual } from 'viem';
+import {
+  type Address,
+  encodeFunctionData,
+  type Hex,
+  isAddressEqual,
+} from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { batched } from '#/domain/common/utils/batch';
 import {
@@ -9,7 +14,10 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
-import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import {
+  SafePolicyGuardAbi,
+  SafePolicyGuardDecoder,
+} from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
 import type { PolicyIndexerRootEvents } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
@@ -18,6 +26,7 @@ import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
+  type GuardRequest,
   type RootCall,
   resolveConfigurationRequests,
 } from '#/modules/policies/domain/utils/configuration-request-status.utils';
@@ -120,82 +129,6 @@ export class ConfigurationRequestsReader {
     });
   }
 
-  /** The guard of each setup request, by safeTxHash. */
-  private setupsOf(args: {
-    chainId: string;
-    requests: ReadonlyArray<StoredConfigurationRequest>;
-    transactions: ReadonlyMap<Hex, MultisigTransaction>;
-  }): Map<Hex, Address> {
-    const setups = new Map<Hex, Address>();
-    for (const request of args.requests) {
-      const transaction = args.transactions.get(request.safeTxHash);
-      const guard =
-        transaction &&
-        this.setupGuardOf({
-          chainId: args.chainId,
-          root: request.root,
-          transaction,
-        });
-      if (guard) {
-        setups.set(request.safeTxHash, guard);
-      }
-    }
-    return setups;
-  }
-
-  /**
-   * The known guard {@link transaction} calls `configureImmediately` on with
-   * configurations whose root is {@link root}: a setup.
-   */
-  private setupGuardOf(args: {
-    chainId: string;
-    root: Hex;
-    transaction: MultisigTransaction;
-  }): Address | null {
-    return this.guardCallOf({
-      ...args,
-      matches: (data) => {
-        const configurations = decodeConfigurations({
-          decoder: this.safePolicyGuardDecoder,
-          data,
-          functionName: 'configureImmediately',
-        });
-        return (
-          configurations !== null &&
-          configurationRoot(configurations) === args.root
-        );
-      },
-    });
-  }
-
-  /**
-   * The known guard {@link transaction} makes a call on that {@link matches},
-   * directly or one level inside a MultiSend. A call that does not decode
-   * does not match.
-   */
-  private guardCallOf(args: {
-    chainId: string;
-    transaction: MultisigTransaction;
-    matches: (data: Hex) => boolean;
-  }): Address | null {
-    const guards = getSafePolicyGuardDeployments(args.chainId);
-    const call = queuedCalls({
-      chainId: args.chainId,
-      transaction: args.transaction,
-      multiSendDecoder: this.multiSendDecoder,
-    }).find((call) => {
-      if (!guards.some((guard) => isAddressEqual(guard, call.to))) {
-        return false;
-      }
-      try {
-        return args.matches(call.data);
-      } catch {
-        return false;
-      }
-    });
-    return call?.to ?? null;
-  }
-
   /**
    * The root events of {@link safes}, or none when the indexer cannot be
    * read: an executed request then reads as processing, never as failed.
@@ -256,13 +189,13 @@ export class ConfigurationRequestsReader {
     return resolveConfigurationRequests({
       safe: args.safe,
       safeNonce: safeInfo.nonce,
-      requests: args.requests,
-      transactions,
-      setups: this.setupsOf({
+      requests: this.guardRequests({
         chainId: args.safe.chainId,
         requests: args.requests,
         transactions,
+        events: args.events,
       }),
+      transactions,
       rejectedNonces,
       events: args.events,
       queuedCalls: this.rootCalls({
@@ -406,6 +339,42 @@ export class ConfigurationRequestsReader {
   }
 
   /**
+   * Each request with the guard its transaction calls
+   * `requestConfiguration(root)` on. A request whose transaction neither
+   * service holds is left out.
+   */
+  private guardRequests(args: {
+    chainId: string;
+    requests: ReadonlyArray<StoredConfigurationRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+    events: PolicyIndexerRootEvents;
+  }): Array<GuardRequest> {
+    const guards = knownGuards(args.chainId, args.events);
+
+    return args.requests.flatMap((request) => {
+      const transaction = args.transactions.get(request.safeTxHash);
+      if (!transaction) {
+        return [];
+      }
+      const expected = encodeFunctionData({
+        abi: SafePolicyGuardAbi,
+        functionName: 'requestConfiguration',
+        args: [request.root],
+      }).toLowerCase();
+      const call = queuedCalls({
+        chainId: args.chainId,
+        transaction,
+        multiSendDecoder: this.multiSendDecoder,
+      }).find(
+        ({ to, data }) =>
+          data.toLowerCase() === expected &&
+          guards.some((guard) => isAddressEqual(guard, to)),
+      );
+      return call ? [{ ...request, guard: call.to }] : [];
+    });
+  }
+
+  /**
    * The `applyConfiguration` and `invalidateRoot` calls {@link transactions}
    * make on a known `SafePolicyGuard`. A call that does not decode is skipped.
    */
@@ -414,10 +383,7 @@ export class ConfigurationRequestsReader {
     transactions: ReadonlyArray<MultisigTransaction>;
     events: PolicyIndexerRootEvents;
   }): Array<RootCall> {
-    const guards = [
-      ...getSafePolicyGuardDeployments(args.chainId),
-      ...args.events.roots.map((root) => root.guard),
-    ];
+    const guards = knownGuards(args.chainId, args.events);
 
     return args.transactions.flatMap((transaction) =>
       queuedCalls({
@@ -467,6 +433,17 @@ export class ConfigurationRequestsReader {
       return null;
     }
   }
+}
+
+/** The deployed `SafePolicyGuard`s of the chain, and those the indexer holds roots of. */
+function knownGuards(
+  chainId: string,
+  events: PolicyIndexerRootEvents,
+): Array<Address> {
+  return [
+    ...getSafePolicyGuardDeployments(chainId),
+    ...events.roots.map((root) => root.guard),
+  ];
 }
 
 function isOfSafe(request: StoredConfigurationRequest, safe: SafeRef): boolean {

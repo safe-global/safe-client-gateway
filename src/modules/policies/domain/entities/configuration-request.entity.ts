@@ -22,8 +22,6 @@ export const ConfigurationRequestStatus = {
   Cancelled: 'cancelled',
   /** The window closed with neither an apply nor a cancel before it. */
   Expired: 'expired',
-  /** A setup executed without success. A request cannot fail: the guard reverts a failed execution. */
-  Failed: 'failed',
   /** Not executed, and another transaction executed at its nonce. */
   Replaced: 'replaced',
   /** Not executed, and a rejection executed at its nonce. */
@@ -35,11 +33,10 @@ export type ConfigurationRequestStatus =
 
 /**
  * How a request's root reaches the guard: `requestConfiguration` then
- * `applyConfiguration` after the delay, or `configureImmediately` at setup.
+ * `applyConfiguration` after the delay.
  */
 export const ConfigurationRequestKind = {
   Request: 'request',
-  Setup: 'setup',
 } as const;
 
 export type ConfigurationRequestKind =
@@ -79,8 +76,8 @@ export type ConfigurationRequest = {
   /** The Safe transaction the request was stored for: its id. */
   safeTxHash: Hex;
   kind: ConfigurationRequestKind;
-  /** `null` until the request is executed on a guard. */
-  guard: Address | null;
+  /** The guard the request's Safe transaction calls `requestConfiguration` on. */
+  guard: Address;
   root: Hex;
   configurations: Array<PolicyConfiguration>;
   status: ConfigurationRequestStatus;
