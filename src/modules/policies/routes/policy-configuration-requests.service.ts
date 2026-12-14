@@ -133,8 +133,9 @@ export class PolicyConfigurationRequestsService {
   }
 
   /**
-   * Deletes a stored request in any state. Only the stored configurations go;
-   * a root requested on-chain stays there until invalidated.
+   * Deletes a stored request whose root nothing can still apply: never
+   * requested, its request rejected or replaced, or expired or invalidated
+   * on-chain.
    */
   public async delete(args: {
     spaceId: Space['id'];
@@ -161,6 +162,7 @@ export class PolicyConfigurationRequestsService {
         HttpStatus.NOT_FOUND,
       );
     }
+    await this.verifier.assertDiscardable({ safe: args.safe, root });
     await this.configurationRequestsRepository.delete({
       spaceId: args.spaceId,
       safe: args.safe,
