@@ -15,6 +15,7 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
+import { JWT_HS_ALGORITHM } from '#/datasources/jwt/jwt.constants';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import {
@@ -380,7 +381,7 @@ describe('OidcAuthController', () => {
       });
 
       it('should return 400 when redirect_url exceeds max length once resolved', async () => {
-        const longPath = `/${'a'.repeat(2047)}`;
+        const longPath = `/${faker.string.alpha(2047)}`;
         await request(app.getHttpServer())
           .get('/v1/auth/oidc/authorize')
           .query({ redirect_url: longPath })
@@ -447,7 +448,10 @@ describe('OidcAuthController', () => {
         return sign(
           { ...state, aud: OIDC_STATE_AUDIENCE, iss: jwtIssuer },
           options.secret ?? jwtSecret,
-          { algorithm: 'HS256', expiresIn: Math.floor(stateTtlMs / 1_000) },
+          {
+            algorithm: JWT_HS_ALGORITHM,
+            expiresIn: Math.floor(stateTtlMs / 1_000),
+          },
         );
       }
 

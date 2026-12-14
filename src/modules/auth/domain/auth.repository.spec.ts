@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker';
 import { sign } from 'jsonwebtoken';
 import { ZodError } from 'zod';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { JWT_HS_ALGORITHM } from '#/datasources/jwt/jwt.constants';
 import { jwtClientFactory } from '#/datasources/jwt/jwt.module';
 import { JwtService } from '#/datasources/jwt/jwt.service';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
@@ -101,7 +102,7 @@ describe('AuthRepository', () => {
           iss: issuer,
         },
         faker.string.alphanumeric(32),
-        { algorithm: 'HS256', expiresIn: getStateLifetimeInSeconds() },
+        { algorithm: JWT_HS_ALGORITHM, expiresIn: getStateLifetimeInSeconds() },
       );
 
       expect(() => target.verifyOidcState(stateToken)).toThrow(
