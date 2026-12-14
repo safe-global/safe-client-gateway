@@ -25,6 +25,9 @@ import { MembersService } from '#/modules/spaces/routes/members/members.service'
 import type { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
+import { invitationBuilder } from '#/modules/users/domain/entities/__tests__/invitation.builder';
+import type { Invitation } from '#/modules/users/domain/entities/invitation.entity';
+import type { InviteUserInput } from '#/modules/users/domain/entities/invite-user.entity';
 import type { Member } from '#/modules/users/domain/entities/member.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
@@ -476,24 +479,16 @@ describe('MembersService', () => {
         .with('status', 'ACTIVE')
         .build();
       const spaceUuid = fakeUuid();
-      const emailInvitation = {
-        userId: faker.number.int({ min: 1 }),
-        spaceId,
-        spaceUuid,
-        name: emailInvite.name,
-        role: emailInvite.role,
-        status: 'INVITED' as const,
-        invitedBy: Number(authPayload.sub),
-      };
-      const walletInvitation = {
-        userId: faker.number.int({ min: 1 }),
-        spaceId,
-        spaceUuid,
-        name: walletInvite.name,
-        role: walletInvite.role,
-        status: 'INVITED' as const,
-        invitedBy: Number(authPayload.sub),
-      };
+      const invitationFor = (invite: InviteUserInput): Invitation =>
+        invitationBuilder()
+          .with('spaceId', spaceId)
+          .with('spaceUuid', spaceUuid)
+          .with('name', invite.name)
+          .with('role', invite.role)
+          .with('invitedBy', Number(authPayload.sub))
+          .build();
+      const emailInvitation = invitationFor(emailInvite);
+      const walletInvitation = invitationFor(walletInvite);
       const invitations = [emailInvitation, walletInvitation];
       membersRepositoryMock.findOne.mockResolvedValue(adminMember);
       membersRepositoryMock.inviteUsers.mockResolvedValue(invitations);
@@ -544,41 +539,27 @@ describe('MembersService', () => {
       const walletDuplicate = walletInviteUserDtoBuilder()
         .with('address', walletInvite.address)
         .build();
-      const invitedUserId = faker.number.int({ min: 1 });
+      const emailInvitation = invitationBuilder()
+        .with('spaceId', spaceId)
+        .build();
       membersRepositoryMock.findOne.mockResolvedValue(
         memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
       );
       membersRepositoryMock.inviteUsers.mockResolvedValue([
-        {
-          userId: invitedUserId,
-          spaceId,
-          spaceUuid: fakeUuid(),
-          name: emailInvite.name,
-          role: emailInvite.role,
-          status: 'INVITED',
-          invitedBy: Number(authPayload.sub),
-        },
-        {
-          userId: faker.number.int({ min: 1 }),
-          spaceId,
-          spaceUuid: fakeUuid(),
-          name: walletInvite.name,
-          role: walletInvite.role,
-          status: 'INVITED',
-          invitedBy: Number(authPayload.sub),
-        },
+        invitationBuilder().with('spaceId', spaceId).build(),
+        emailInvitation,
       ]);
 
       await service.inviteUser({
         authPayload,
         spaceId,
         inviteUsersDto: {
-          users: [emailInvite, walletInvite, emailDuplicate, walletDuplicate],
+          users: [walletInvite, emailInvite, emailDuplicate, walletDuplicate],
         },
       });
 
       expect(membersRepositoryMock.inviteUsers).toHaveBeenCalledWith(
-        expect.objectContaining({ users: [emailInvite, walletInvite] }),
+        expect.objectContaining({ users: [walletInvite, emailInvite] }),
       );
       expect(
         spaceInviteEmailServiceMock.assertWithinWorkspaceEmailLimit,
@@ -586,7 +567,9 @@ describe('MembersService', () => {
       expect(
         spaceInviteEmailServiceMock.enqueueInviteEmails,
       ).toHaveBeenCalledExactlyOnceWith({
-        recipients: [{ userId: invitedUserId, email: emailInvite.email }],
+        recipients: [
+          { userId: emailInvitation.userId, email: emailInvite.email },
+        ],
         spaceId,
       });
     });

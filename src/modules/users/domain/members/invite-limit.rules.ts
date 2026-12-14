@@ -19,7 +19,7 @@ export function assertWithinInviteLimit(args: {
   }
 }
 
-/** Each invitee of a batch once: the first entry for an email or a wallet address wins. */
+/** Each invitee of a batch once: the first entry for an email or a wallet address wins. Inputs are normalised by their schemas. */
 export function uniqueInvitees(
   invites: Array<InviteUserInput>,
 ): Array<InviteUserInput> {
@@ -27,7 +27,7 @@ export function uniqueInvitees(
   for (const invite of invites) {
     const invitee =
       invite.type === InviteType.Email ? invite.email : invite.address;
-    const key = `${invite.type}:${invitee.toLowerCase()}`;
+    const key = `${invite.type}:${invitee}`;
     if (!byInvitee.has(key)) {
       byInvitee.set(key, invite);
     }

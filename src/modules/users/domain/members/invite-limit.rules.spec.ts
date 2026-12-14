@@ -9,8 +9,6 @@ import {
   assertWithinInviteLimit,
   uniqueInvitees,
 } from '#/modules/users/domain/members/invite-limit.rules';
-import { AddressSchema } from '#/validation/entities/schemas/address.schema';
-import { EmailAddressSchema } from '#/validation/entities/schemas/email-address.schema';
 
 describe('invite limit rules', () => {
   describe('assertWithinInviteLimit', () => {
@@ -32,19 +30,19 @@ describe('invite limit rules', () => {
   });
 
   describe('uniqueInvitees', () => {
-    it('should keep the first entry of an email listed twice, in any case', () => {
+    it('should keep the first entry of an email listed twice', () => {
       const first = emailInviteUserDtoBuilder().build();
       const second = emailInviteUserDtoBuilder()
-        .with('email', EmailAddressSchema.parse(first.email.toUpperCase()))
+        .with('email', first.email)
         .build();
 
       expect(uniqueInvitees([first, second])).toEqual([first]);
     });
 
-    it('should keep the first entry of a wallet address listed twice, in any case', () => {
+    it('should keep the first entry of a wallet address listed twice', () => {
       const first = walletInviteUserDtoBuilder().build();
       const second = walletInviteUserDtoBuilder()
-        .with('address', AddressSchema.parse(first.address.toLowerCase()))
+        .with('address', first.address)
         .build();
 
       expect(uniqueInvitees([first, second])).toEqual([first]);

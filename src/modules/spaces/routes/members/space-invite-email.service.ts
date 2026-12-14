@@ -26,9 +26,9 @@ import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/er
 import { INVITE_RESEND_COOLDOWN_SECONDS } from '#/modules/users/domain/members/invite-limit.rules';
 
 /**
- * Builds and enqueues space invite emails: at most one per invitee per
- * cooldown, and per window at most `spaces.invite.emails.maxPerInvitee` to one
- * invitee and `spaces.invite.emails.maxPerWorkspace` from one Workspace.
+ * Builds and enqueues space invite emails from a Workspace: per invitee at
+ * most one per cooldown and `spaces.invite.emails.maxPerInvitee` per window,
+ * and in all at most `spaces.invite.emails.maxPerWorkspace` per window.
  */
 @Injectable()
 export class SpaceInviteEmailService {
@@ -105,11 +105,8 @@ export class SpaceInviteEmailService {
     const queue = this.sesEmailQueueService;
 
     try {
-      const recipients = await this.claimSendSlots(args);
-      if (!recipients.length) {
-        return;
-      }
       const workspaceName = await this.getWorkspaceName(args.spaceId);
+      const recipients = await this.claimSendSlots(args);
 
       await Promise.all(
         recipients.map((recipient) => {
@@ -154,7 +151,10 @@ export class SpaceInviteEmailService {
     const withinInviteeLimit = await this.claimEach({
       recipients: outsideCooldown,
       key: ({ userId }) =>
-        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(userId),
+        CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+          spaceId: args.spaceId,
+          userId,
+        }),
       ttlSeconds: this.emailWindowSeconds,
       max: this.maxEmailsPerInvitee,
     });

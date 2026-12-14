@@ -24,6 +24,7 @@ import {
   emailInviteUserDtoBuilder,
   walletInviteUserDtoBuilder,
 } from '#/modules/spaces/routes/members/entities/__tests__/invite-user.dto.builder';
+import type { InviteUserInput } from '#/modules/users/domain/entities/invite-user.entity';
 
 const INVITE_RATE_LIMIT_MAX = 2;
 const MAX_EMAILS_PER_WORKSPACE = 1;
@@ -111,7 +112,7 @@ describe('MembersController invitation limits', () => {
   function invite(args: {
     spaceUuid: string;
     accessToken: string;
-    users: Array<object>;
+    users: Array<InviteUserInput>;
   }): request.Test {
     return request(app.getHttpServer())
       .post(`/v1/spaces/${args.spaceUuid}/members/invite`)

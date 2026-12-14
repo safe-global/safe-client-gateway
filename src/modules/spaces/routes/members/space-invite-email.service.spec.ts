@@ -194,38 +194,70 @@ describe('SpaceInviteEmailService', () => {
       );
     });
 
-    it('should stop emailing an invitee once they reached their limit across workspaces', async () => {
+    it('should stop emailing an invitee once they reached their limit for the workspace', async () => {
+      const spaceId = faker.number.int({ min: 1 });
       const recipient = inviteEmailRecipientBuilder().build();
-      const spaceIds = Array.from(
-        { length: maxEmailsPerInvitee + 1 },
-        (_, index) => index + 1,
+      const inviteeKey =
+        CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+          spaceId,
+          userId: recipient.userId,
+        });
+      await fakeCacheService.setCounter(
+        inviteeKey,
+        maxEmailsPerInvitee - 1,
+        emailWindowSeconds,
       );
       const incrementSpy = vi.spyOn(fakeCacheService, 'increment');
 
-      for (const spaceId of spaceIds) {
-        await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
-      }
-
-      expect(sesEmailQueueServiceMock.enqueue).toHaveBeenCalledTimes(
-        maxEmailsPerInvitee,
-      );
-      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          metadata: { spaceId: spaceIds[maxEmailsPerInvitee] },
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+      await fakeCacheService.deleteByKey(
+        CacheRouter.getSpaceInviteEmailCooldownCacheKey({
+          spaceId,
+          userId: recipient.userId,
         }),
       );
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+
+      expect(sesEmailQueueServiceMock.enqueue).toHaveBeenCalledOnce();
       expect(incrementSpy).toHaveBeenCalledWith(
-        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(recipient.userId),
+        inviteeKey,
         emailWindowSeconds,
         0,
       );
+    });
+
+    it('should email an invitee at their limit in one workspace from another workspace', async () => {
+      const recipient = inviteEmailRecipientBuilder().build();
+      const spaceAtLimit = faker.number.int({ min: 1, max: 1_000 });
+      await fakeCacheService.setCounter(
+        CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+          spaceId: spaceAtLimit,
+          userId: recipient.userId,
+        }),
+        maxEmailsPerInvitee,
+        emailWindowSeconds,
+      );
+
+      await service.enqueueInviteEmails({
+        recipients: [recipient],
+        spaceId: spaceAtLimit,
+      });
+      await service.enqueueInviteEmails({
+        recipients: [recipient],
+        spaceId: faker.number.int({ min: 1_001 }),
+      });
+
+      expect(sesEmailQueueServiceMock.enqueue).toHaveBeenCalledOnce();
     });
 
     it('should not count an email skipped for the invitee limit against the workspace', async () => {
       const spaceId = faker.number.int({ min: 1 });
       const recipient = inviteEmailRecipientBuilder().build();
       await fakeCacheService.setCounter(
-        CacheRouter.getInviteeInviteEmailsRateLimitCacheKey(recipient.userId),
+        CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+          spaceId,
+          userId: recipient.userId,
+        }),
         maxEmailsPerInvitee,
         emailWindowSeconds,
       );

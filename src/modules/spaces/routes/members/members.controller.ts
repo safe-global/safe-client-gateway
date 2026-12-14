@@ -52,6 +52,7 @@ import {
 } from '#/modules/spaces/routes/members/entities/update-role.dto.entity';
 import { SpacesInviteRateLimitGuard } from '#/modules/spaces/routes/members/guards/spaces-invite-rate-limit.guard';
 import { MembersService } from '#/modules/spaces/routes/members/members.service';
+import { InviteEmailLimitExceededExceptionFilter } from '#/modules/users/domain/members/exception-filters/invite-email-limit-exceeded.exception-filter';
 import { TooManyInvitesExceptionFilter } from '#/modules/users/domain/members/exception-filters/too-many-invites.exception-filter';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { ElevationGuard } from '#/routes/common/auth/elevation.guard';
@@ -103,7 +104,10 @@ export class MembersController {
   })
   @Post('/:spaceId/members/invite')
   @UseGuards(AuthGuard, ElevationGuard, SpacesInviteRateLimitGuard)
-  @UseFilters(TooManyInvitesExceptionFilter)
+  @UseFilters(
+    TooManyInvitesExceptionFilter,
+    InviteEmailLimitExceededExceptionFilter,
+  )
   public async inviteUser(
     @Auth() authPayload: AuthPayload,
     @Param('spaceId', SpaceIdPipe) spaceId: number,
@@ -239,6 +243,7 @@ export class MembersController {
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
   @Post('/:spaceId/members/:userId/invite/renew')
   @UseGuards(AuthGuard, SpacesInviteRateLimitGuard)
+  @UseFilters(InviteEmailLimitExceededExceptionFilter)
   public async renewInvite(
     @Auth() authPayload: AuthPayload,
     @Param('spaceId', SpaceIdPipe) spaceId: number,

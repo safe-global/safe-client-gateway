@@ -133,9 +133,12 @@ export class CacheRouter {
     );
   }
 
-  static getInviteeInviteEmailsRateLimitCacheKey(userId: number): string {
+  static getSpaceInviteeInviteEmailsRateLimitCacheKey(args: {
+    spaceId: number;
+    userId: number;
+  }): string {
     return CacheRouter.getRateLimitCacheKey(
-      `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_invitee_${userId}`,
+      `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_invitee_${args.spaceId}_${args.userId}`,
     );
   }
 
