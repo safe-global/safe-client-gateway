@@ -5,8 +5,8 @@ import type { IConfigurationService } from '#/config/configuration.service.inter
 const AUTH0_LOGOUT_PATH = '/v2/logout';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const REDIRECT_PROTOCOLS = new Set(['http:', 'https:']);
-// The URL parser silently rewrites backslashes and drops or trims whitespace.
-const AMBIGUOUS_URL_CHARACTERS = /[\\\s]/;
+// The URL parser silently rewrites backslashes and strips control characters and whitespace.
+const AMBIGUOUS_URL_CHARACTERS = /[\\\s\p{Cc}]/u;
 /**
  * Builds the Auth0 {@link https://auth0.com/docs/api/authentication/logout/auth-0-logout}
  * base URL from {@link IConfigurationService}.
@@ -80,10 +80,10 @@ export function getRedirectConfig(
  *
  * - When {@link redirectUrl} is `undefined`, returns
  *   {@link RedirectConfig.postLoginRedirectUri} as-is.
- * - Otherwise, rejects {@link redirectUrl} if it contains a backslash or
- *   whitespace, resolves it against the post-login URI (supporting both
- *   absolute and relative paths) and validates the result via
- *   {@link isAllowedRedirectUrl}.
+ * - Otherwise, rejects {@link redirectUrl} if it contains a backslash, a
+ *   control character or whitespace, resolves it against the post-login
+ *   URI (supporting both absolute and relative paths) and validates the
+ *   result via {@link isAllowedRedirectUrl}.
  *
  * @param config - Pre-loaded redirect configuration (from {@link getRedirectConfig}).
  * @param redirectUrl - Optional redirect URL supplied by the client.

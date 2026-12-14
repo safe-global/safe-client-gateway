@@ -230,6 +230,15 @@ describe('Auth-redirect helper functions', () => {
           url: (allowedHost: string): string => ` https://${allowedHost}/`,
         },
         {
+          reason: 'leading control character',
+          url: (allowedHost: string): string => `\u0001https://${allowedHost}/`,
+        },
+        {
+          reason: 'control character inside the path',
+          url: (allowedHost: string): string =>
+            `https://${allowedHost}/${faker.word.noun()}\u007f`,
+        },
+        {
           reason: 'tab after the host',
           url: (allowedHost: string): string => `https://${allowedHost}\t/`,
         },
