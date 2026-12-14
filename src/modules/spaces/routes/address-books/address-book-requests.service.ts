@@ -3,6 +3,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import type { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
@@ -110,32 +111,44 @@ export class AddressBookRequestsService {
       spaceId,
     });
 
-    await this.postgresDatabaseService.transaction(async (entityManager) => {
-      const claimed = await this.requestsRepository.transitionFromPending({
-        id: requestId,
-        spaceId,
-        toStatus: 'APPROVED',
-        reviewedBy: userId,
-        entityManager,
-      });
-      if (!claimed) {
-        throw new BadRequestException('Only pending requests can be approved.');
-      }
+    try {
+      await this.postgresDatabaseService.transaction(async (entityManager) => {
+        const claimed = await this.requestsRepository.transitionFromPending({
+          id: requestId,
+          spaceId,
+          toStatus: 'APPROVED',
+          reviewedBy: userId,
+          entityManager,
+        });
+        if (!claimed) {
+          throw new BadRequestException(
+            'Only pending requests can be approved.',
+          );
+        }
 
-      await this.spaceAddressBookRepository.upsertMany({
-        userId,
-        spaceId,
-        addressBookItems: [
-          {
-            name: request.name,
-            address: request.address,
-            chainIds: request.chainIds,
-          },
-        ],
-        createdByOverride: request.requestedBy.id,
-        entityManager,
+        await this.spaceAddressBookRepository.upsertMany({
+          userId,
+          spaceId,
+          addressBookItems: [
+            {
+              name: request.name,
+              address: request.address,
+              chainIds: request.chainIds,
+            },
+          ],
+          createdByOverride: request.requestedBy.id,
+          entityManager,
+        });
       });
-    });
+    } catch (error) {
+      // The transaction rolled back, so the request is still pending
+      if (error instanceof UniqueConstraintError) {
+        throw new UniqueConstraintError(
+          'A contact with this address was added while this request was being approved. The request is still pending: review it again.',
+        );
+      }
+      throw error;
+    }
   }
 
   public async reject(

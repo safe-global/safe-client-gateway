@@ -2,11 +2,12 @@
 
 import { faker } from '@faker-js/faker';
 import { NotFoundException } from '@nestjs/common';
-import { type EntityManager, In, IsNull } from 'typeorm';
+import { type EntityManager, In, IsNull, QueryFailedError } from 'typeorm';
 import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { AddressBookItem as DbAddressBookItem } from '#/modules/spaces/datasources/address-books/entities/address-book-item.entity.db';
 import { Space as DbSpace } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
@@ -259,6 +260,49 @@ describe('AddressBookItemsRepository', () => {
         }),
       ).rejects.toThrow(new NotFoundException('Workspace not found.'));
       expect(itemRepository.insert).not.toHaveBeenCalled();
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('throws UniqueConstraintError when the insert hits the unique address index', async () => {
+      const { address, name, chainIds } = addressBookItemBuilder().build();
+      itemRepository.insert.mockRejectedValue(
+        new QueryFailedError(
+          'INSERT',
+          [],
+          Object.assign(new Error(), { code: '23505' }),
+        ),
+      );
+
+      await expect(
+        target.upsertMany({
+          userId,
+          spaceId,
+          addressBookItems: [{ address, name, chainIds }],
+        }),
+      ).rejects.toThrow(
+        new UniqueConstraintError(
+          'A contact with this address already exists in this Workspace.',
+        ),
+      );
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('rethrows any other insert failure unchanged', async () => {
+      const { address, name, chainIds } = addressBookItemBuilder().build();
+      const error = new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error(), { code: '23503' }),
+      );
+      itemRepository.insert.mockRejectedValue(error);
+
+      await expect(
+        target.upsertMany({
+          userId,
+          spaceId,
+          addressBookItems: [{ address, name, chainIds }],
+        }),
+      ).rejects.toBe(error);
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
   });
