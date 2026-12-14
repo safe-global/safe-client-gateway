@@ -195,8 +195,9 @@ describe('SafesV2Service', () => {
     mockChainsRepository.getChain.mockResolvedValue(
       buildChain('11155111', true),
     );
+    const testnetValue = fiat();
     mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
-      snapshotOf([{ chainId: '11155111', value: 5 }]),
+      snapshotOf([{ chainId: '11155111', value: testnetValue }]),
     );
 
     const result = await service.getSafeOverview({
@@ -205,7 +206,7 @@ describe('SafesV2Service', () => {
       trusted: false,
     });
 
-    expect(result[0].fiatTotal).toBe('5');
+    expect(Number(result[0].fiatTotal)).toBeCloseTo(testnetValue, 6);
     expect(
       mockZerionRepository.getChainIdToNetworkMapping,
     ).toHaveBeenCalledExactlyOnceWith(true);
@@ -221,11 +222,12 @@ describe('SafesV2Service', () => {
     mockChainsRepository.getChain.mockImplementation((chainId: string) =>
       Promise.resolve(chains[chainId]),
     );
+    const [snapshotValue, fallbackValue] = faker.helpers.uniqueArray(fiat, 2);
     mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
-      snapshotOf([{ chainId: '1', value: 100 }]),
+      snapshotOf([{ chainId: '1', value: snapshotValue }]),
     );
     mockBalancesRepository.getBalances.mockResolvedValue([
-      balanceBuilder().with('fiatBalance', '7').build(),
+      balanceBuilder().with('fiatBalance', String(fallbackValue)).build(),
     ]);
 
     const result = await service.getSafeOverview({
@@ -241,7 +243,12 @@ describe('SafesV2Service', () => {
     // getChain called once per unique chainId (1 and 10), not per entry.
     expect(mockChainsRepository.getChain).toHaveBeenCalledTimes(2);
     expect(mockBalancesRepository.getBalances).toHaveBeenCalledTimes(1);
-    expect(result.find((o) => o.chainId === '10')?.fiatTotal).toBe('7');
+    for (const overview of result.filter((o) => o.chainId === '1')) {
+      expect(Number(overview.fiatTotal)).toBeCloseTo(snapshotValue, 6);
+    }
+    expect(
+      Number(result.find((o) => o.chainId === '10')?.fiatTotal),
+    ).toBeCloseTo(fallbackValue, 6);
     expect(result).toHaveLength(3);
   });
 
