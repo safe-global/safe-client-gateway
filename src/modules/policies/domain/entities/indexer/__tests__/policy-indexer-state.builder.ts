@@ -30,6 +30,7 @@ export function rawPolicyIndexerResponse(
     SafeDelegate: Array<unknown>;
     GuardPolicyBinding: Array<unknown>;
     ConfigurationRoot: Array<unknown>;
+    RootRequest: Array<unknown>;
   }> = {},
 ): Record<string, Array<unknown>> {
   return {
@@ -38,6 +39,7 @@ export function rawPolicyIndexerResponse(
     SafeDelegate: [],
     GuardPolicyBinding: [],
     ConfigurationRoot: [],
+    RootRequest: [],
     ...overrides,
   };
 }
