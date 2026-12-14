@@ -5,7 +5,7 @@ import type { IConfigurationService } from '#/config/configuration.service.inter
 const AUTH0_LOGOUT_PATH = '/v2/logout';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const REDIRECT_PROTOCOLS = new Set(['http:', 'https:']);
-// The URL parser silently rewrites backslashes and strips control characters and whitespace.
+// The URL parser turns backslashes into slashes, trims control characters and spaces at the ends, and drops tabs and newlines.
 const AMBIGUOUS_URL_CHARACTERS = /[\\\s\p{Cc}]/u;
 /**
  * Builds the Auth0 {@link https://auth0.com/docs/api/authentication/logout/auth-0-logout}
