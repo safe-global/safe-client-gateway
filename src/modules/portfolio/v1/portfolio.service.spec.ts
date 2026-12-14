@@ -109,6 +109,7 @@ describe('PortfolioApiService', () => {
         isTestnet: false,
       });
 
+      // Verify that result is mapped (not the raw domain portfolio)
       expect(result).not.toBe(domainPortfolio);
       expect(result.totalBalanceFiat).toBe(domainPortfolio.totalBalanceFiat);
       expect(result.tokenBalances).toBeDefined();
@@ -136,6 +137,7 @@ describe('PortfolioApiService', () => {
         chainIds,
       });
 
+      // Verify mapper was used - check that structure matches mapped format
       expect(result.tokenBalances).toHaveLength(1);
       expect(result.positionBalances).toHaveLength(1);
       expect(result.positionBalances[0].appInfo).toBeDefined();
