@@ -12,8 +12,8 @@ import {
 import { RateLimitGuard } from '#/routes/common/guards/rate-limit.guard';
 
 /**
- * Rate limit for reading a portfolio. Each new address is a paid Zerion call on
- * a key the shared Zerion budget does not cover, so a client cannot crawl it.
+ * Rate limit for reading a portfolio. Each new address is a paid Zerion call,
+ * so a client cannot crawl it.
  */
 @Injectable()
 export class PortfolioRateLimitGuard extends RateLimitGuard {
