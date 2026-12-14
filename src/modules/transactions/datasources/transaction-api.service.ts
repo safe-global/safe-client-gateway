@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import get from 'lodash/get';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import type { CacheFirstDataSource } from '#/datasources/cache/cache.first.data.source';
 import { CacheRouter } from '#/datasources/cache/cache.router';
@@ -689,6 +689,7 @@ export class TransactionApi implements ITransactionApi {
     to?: Address;
     value?: string;
     nonce?: string;
+    transactionHash?: Hex;
     limit?: number;
     offset?: number;
   }): Promise<Raw<Page<MultisigTransaction>>> {
@@ -716,6 +717,7 @@ export class TransactionApi implements ITransactionApi {
             to: args.to,
             value: args.value,
             nonce: args.nonce,
+            transaction_hash: args.transactionHash,
             limit: args.limit,
             offset: args.offset,
           },

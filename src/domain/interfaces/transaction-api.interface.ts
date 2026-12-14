@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import type { Page } from '#/domain/entities/page.entity';
 import type { Backbone } from '#/modules/backbone/domain/entities/backbone.entity';
 import type { Singleton } from '#/modules/chains/domain/entities/singleton.entity';
@@ -157,6 +157,7 @@ export interface ITransactionApi {
     to?: Address;
     value?: string;
     nonce?: string;
+    transactionHash?: Hex;
     limit?: number;
     offset?: number;
   }): Promise<Raw<Page<MultisigTransaction>>>;

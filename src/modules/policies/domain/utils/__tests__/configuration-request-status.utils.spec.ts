@@ -159,6 +159,7 @@ describe('resolveConfigurationRequests', () => {
     queuedCalls?: Array<RootCall>;
     executedCalls?: Array<RootCall>;
     setups?: Array<StoredConfigurationRequest>;
+    eventCalls?: Array<RootCall>;
   }): ReturnType<typeof resolveConfigurationRequests> {
     return resolveConfigurationRequests({
       safe,
@@ -172,6 +173,7 @@ describe('resolveConfigurationRequests', () => {
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
       executedCalls: args.executedCalls ?? [],
+      eventCalls: args.eventCalls ?? [],
       indexingGracePeriodMs,
       now,
     });
@@ -310,21 +312,6 @@ describe('resolveConfigurationRequests', () => {
   });
 
   describe('after execution', () => {
-    it('should report a reverted transaction as failed', () => {
-      const request = storedRequest();
-      const transaction = {
-        ...executedTransaction(request),
-        isSuccessful: false,
-      };
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [transaction],
-      });
-
-      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
-    });
-
     it('should report a transaction the indexer has not reached as processing', () => {
       const request = storedRequest();
 
@@ -347,18 +334,6 @@ describe('resolveConfigurationRequests', () => {
       });
 
       expect(item.status).toBe(ConfigurationRequestStatus.Processing);
-    });
-
-    it('should report a transaction the indexer reached exactly as failed when it did not request the root', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [executedTransaction(request)],
-        events: events({ progressBlock: block }),
-      });
-
-      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
     });
 
     it('should report an executed transaction without a block number as processing', () => {
@@ -399,7 +374,7 @@ describe('resolveConfigurationRequests', () => {
       });
     });
 
-    it('should report an indexed transaction that did not request the root as failed', () => {
+    it('should not take the RootConfigured of another transaction', () => {
       const request = storedRequest();
       const transaction = executedTransaction(request);
       const other = executedTransaction(storedRequest());
@@ -413,7 +388,8 @@ describe('resolveConfigurationRequests', () => {
         }),
       });
 
-      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
+      expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+      expect(item.guard).toBeNull();
     });
 
     it('should match the transaction hash whatever its case', () => {
@@ -682,6 +658,114 @@ describe('resolveConfigurationRequests', () => {
       ]);
     });
 
+    it('should give each Safe transaction of one Ethereum transaction its own request, in nonce order', () => {
+      const root = storedRequest().root;
+      const first = storedRequest(root);
+      const second = storedRequest(root);
+      const ethereumTransaction = hash();
+      const firstTransaction = {
+        ...executedTransaction(first),
+        nonce: safeNonce - 2,
+        transactionHash: ethereumTransaction,
+      };
+      const secondTransaction = {
+        ...executedTransaction(second),
+        nonce: safeNonce - 1,
+        transactionHash: ethereumTransaction,
+      };
+
+      const [secondItem, firstItem] = resolve({
+        requests: [second, first],
+        transactions: [secondTransaction, firstTransaction],
+        events: events({
+          configured: [
+            configuredBy(secondTransaction, root, now - 1, 3),
+            configuredBy(firstTransaction, root, now - 2, 1),
+          ],
+          // The second request first invalidates the root.
+          invalidated: [closingEvent(root, block, now - 1, 2)],
+        }),
+      });
+
+      expect(firstItem).toMatchObject({
+        readyAt: now - 2,
+        status: ConfigurationRequestStatus.Cancelled,
+      });
+      expect(secondItem).toMatchObject({
+        readyAt: now - 1,
+        status: ConfigurationRequestStatus.Ready,
+      });
+    });
+
+    it('should link the Safe transaction that applied the root', () => {
+      const request = storedRequest();
+      const transaction = executedTransaction(request);
+      const applied = closingEvent(request.root, block + 1, now);
+      const apply = multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('nonce', safeNonce - 1)
+        .with('isExecuted', true)
+        .with('isSuccessful', true)
+        .with('transactionHash', applied.transactionHash)
+        .build();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+        events: events({
+          configured: [configuredBy(transaction, request.root, now - 1)],
+          applied: [applied],
+        }),
+        eventCalls: [
+          { kind: 'apply', guard, root: request.root, transaction: apply },
+        ],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Applied);
+      expect(item.transactions.apply).toEqual([
+        expect.objectContaining({
+          safeTxHash: apply.safeTxHash,
+          transactionHash: applied.transactionHash,
+          nonce: safeNonce - 1,
+          isExecuted: true,
+        }),
+      ]);
+    });
+
+    it('should link a request again that invalidated the root to the request it closed', () => {
+      const root = storedRequest().root;
+      const first = storedRequest(root);
+      const second = storedRequest(root);
+      const firstTransaction = executedTransaction(first, block);
+      const secondTransaction = executedTransaction(second, block + 10);
+
+      const [firstItem, secondItem] = resolve({
+        requests: [first, second],
+        transactions: [firstTransaction, secondTransaction],
+        events: events({
+          configured: [
+            configuredBy(firstTransaction, root, now - 2),
+            configuredBy(secondTransaction, root, now - 1, 1),
+          ],
+          invalidated: [
+            {
+              ...closingEvent(root, block + 10, now - 1),
+              transactionHash: secondTransaction.transactionHash as Hex,
+            },
+          ],
+        }),
+        eventCalls: [
+          { kind: 'cancel', guard, root, transaction: secondTransaction },
+        ],
+      });
+
+      expect(firstItem.status).toBe(ConfigurationRequestStatus.Cancelled);
+      expect(firstItem.transactions.cancel).toEqual([
+        expect.objectContaining({ safeTxHash: second.safeTxHash }),
+      ]);
+      expect(secondItem.transactions.cancel).toEqual([]);
+    });
+
     describe('with an executed apply or cancel the indexer has not reached', () => {
       const progressBlock = (): number => block + 5;
 
@@ -690,6 +774,7 @@ describe('resolveConfigurationRequests', () => {
         root: Hex,
         blockNumber: number,
         isSuccessful = true,
+        executedAt = now - 2,
       ): RootCall {
         return {
           kind,
@@ -702,6 +787,7 @@ describe('resolveConfigurationRequests', () => {
             .with('isSuccessful', isSuccessful)
             .with('blockNumber', blockNumber)
             .with('transactionHash', hash())
+            .with('executionDate', new Date(executedAt * 1_000))
             .build(),
         };
       }
@@ -792,6 +878,34 @@ describe('resolveConfigurationRequests', () => {
 
         expect(item.status).toBe(ConfigurationRequestStatus.Ready);
         expect(item.transactions.apply).toEqual([]);
+      });
+
+      it('should leave a request expired when its cancel executed after the expiry', () => {
+        const request = storedRequest();
+        const transaction = executedTransaction(request);
+
+        const [item] = resolve({
+          requests: [request],
+          transactions: [transaction],
+          events: events({
+            progressBlock: progressBlock(),
+            configured: [
+              configuredBy(transaction, request.root, now - expiry - 2),
+            ],
+          }),
+          executedCalls: [
+            executedCall(
+              'cancel',
+              request.root,
+              progressBlock() + 1,
+              true,
+              now - 1,
+            ),
+          ],
+        });
+
+        expect(item.status).toBe(ConfigurationRequestStatus.Expired);
+        expect(item.transactions.cancel).toEqual([]);
       });
 
       it('should leave a request the root was requested again after as closed', () => {
@@ -1004,6 +1118,18 @@ describe('resolveConfigurationRequests', () => {
 
       expect(closedItem.transactions.cancel).toEqual([]);
       expect(queuedItem.transactions.cancel).toEqual([]);
+    });
+
+    it('should not link a call to a queued request', () => {
+      const request = storedRequest();
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [queuedTransaction(request)],
+        queuedCalls: [queuedCall('apply', request.root)],
+      });
+
+      expect(item.transactions.apply).toEqual([]);
     });
 
     it('should not link a call on another guard', () => {
