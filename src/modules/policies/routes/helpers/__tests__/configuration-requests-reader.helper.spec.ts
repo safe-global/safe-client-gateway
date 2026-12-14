@@ -187,6 +187,15 @@ describe('ConfigurationRequestsReader', () => {
     );
   }
 
+  function withExecuted(executed: Array<MultisigTransaction>): void {
+    safeRepository.getMultisigTransactions.mockResolvedValue(
+      pageBuilder<MultisigTransaction>()
+        .with('results', executed)
+        .with('next', null)
+        .build(),
+    );
+  }
+
   function arrange(args: {
     requests: Array<StoredConfigurationRequest>;
     transactions: Array<MultisigTransaction>;
@@ -206,6 +215,7 @@ describe('ConfigurationRequestsReader', () => {
     );
     withTransactions(args.transactions);
     withQueue(args.queue ?? []);
+    withExecuted([]);
   }
 
   it('should read nothing upstream when no request is stored', async () => {
@@ -600,7 +610,7 @@ describe('ConfigurationRequestsReader', () => {
       expect(item.status).toBe(ConfigurationRequestStatus.Ready);
       expect(loggingService.debug).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: 'Could not decode a queued call to a SafePolicyGuard',
+          message: 'Could not decode a call to a SafePolicyGuard',
           chainId: safe.chainId,
         }),
       );
@@ -647,6 +657,161 @@ describe('ConfigurationRequestsReader', () => {
       expect(item.transactions.cancel).toEqual([
         expect.objectContaining({ safeTxHash: cancel.safeTxHash }),
       ]);
+    });
+
+    it('should link a queued apply to the executed request, not a queued one, while the indexer is down', async () => {
+      const safe = safeRef();
+      const configurations = [policyConfigurationBuilder().build()];
+      const root = configurationRoot(configurations);
+      const [executed, queued] = [storedRequest(safe), storedRequest(safe)].map(
+        (request) => ({ ...request, configurations, root }),
+      );
+      const apply = queuedCallTo(
+        GUARD,
+        applyConfigurationEncoder()
+          .with('configurations', configurations)
+          .encode(),
+      );
+      arrange({
+        requests: [executed, queued],
+        transactions: [
+          transactionOf(safe, executed.safeTxHash, {
+            nonce: safeNonce - 1,
+            isExecuted: true,
+            isSuccessful: true,
+            blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+            transactionHash: hash(),
+          }),
+          transactionOf(safe, queued.safeTxHash),
+        ],
+        queue: [apply],
+      });
+      policyIndexerRepository.getRootEvents.mockRejectedValue(
+        new Error('Indexer down'),
+      );
+
+      const [executedItem, queuedItem] = await reader.read({
+        spaceId,
+        safes: [safe],
+        now,
+      });
+
+      expect(executedItem.status).toBe(ConfigurationRequestStatus.Processing);
+      expect(executedItem.transactions.apply).toEqual([
+        expect.objectContaining({ safeTxHash: apply.safeTxHash }),
+      ]);
+      expect(queuedItem.status).toBe(ConfigurationRequestStatus.Queued);
+      expect(queuedItem.transactions.apply).toEqual([]);
+    });
+  });
+
+  describe('executed calls of a root the indexer has not reached', () => {
+    function arrangeIndexedRequest(): {
+      safe: SafeRef;
+      request: StoredConfigurationRequest;
+      progressBlock: number;
+    } {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      const blockNumber = faker.number.int({ min: 1, max: 1_000_000 });
+      const transaction = transactionOf(safe, request.safeTxHash, {
+        nonce: safeNonce - 2,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber,
+        transactionHash: hash(),
+      });
+      const configured = policyIndexerRootConfiguredBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', GUARD)
+        .with('root', request.root)
+        .with('blockNumber', blockNumber)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', now - 1)
+        .build();
+      const progressBlock = blockNumber + 5;
+      arrange({
+        requests: [request],
+        transactions: [transaction],
+        events: {
+          ...noEvents(),
+          meta: [
+            {
+              chainId: safe.chainId,
+              progressBlock,
+              sourceBlock: progressBlock + 10,
+              isReady: true,
+            },
+          ],
+          configured: [configured],
+        },
+      });
+      return { safe, request, progressBlock };
+    }
+
+    it('should keep the request processing, with the apply linked, until the indexer reaches it', async () => {
+      const { safe, request, progressBlock } = arrangeIndexedRequest();
+      const apply = transactionOf(safe, hash(), {
+        to: GUARD,
+        data: applyConfigurationEncoder()
+          .with('configurations', request.configurations)
+          .encode(),
+        operation: Operation.CALL,
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: progressBlock + 5,
+        transactionHash: hash(),
+      });
+      withExecuted([apply]);
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Processing);
+      expect(item.transactions.apply).toEqual([
+        expect.objectContaining({
+          safeTxHash: apply.safeTxHash,
+          isExecuted: true,
+        }),
+      ]);
+      expect(safeRepository.getMultisigTransactions).toHaveBeenCalledWith({
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+        limit: 20,
+      });
+    });
+
+    it('should resolve from the indexed events when the executed transactions cannot be read', async () => {
+      const { safe } = arrangeIndexedRequest();
+      safeRepository.getMultisigTransactions.mockRejectedValue(
+        new Error('Transaction Service down'),
+      );
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Ready);
+      expect(loggingService.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            'Could not read the executed transactions of a Safe, resolving its configuration requests from the indexed events alone',
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        }),
+      );
+    });
+
+    it('should not read the executed transactions of a Safe the indexer holds no request of', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [transactionOf(safe, request.safeTxHash)],
+      });
+
+      await reader.read({ spaceId, safes: [safe], now });
+
+      expect(safeRepository.getMultisigTransactions).not.toHaveBeenCalled();
     });
   });
 
