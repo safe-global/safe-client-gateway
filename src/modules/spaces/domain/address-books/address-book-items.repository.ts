@@ -363,7 +363,6 @@ export class AddressBookItemsRepository implements IAddressBookItemsRepository {
         })),
       );
     } catch (err) {
-      // A concurrent save after the lookup above, or a repeated address in the input
       if (isUniqueConstraintError(err)) {
         throw new AddressBookItemConflictError();
       }

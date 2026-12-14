@@ -13,7 +13,9 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import { createSpaceForSigner } from '#/__tests__/util/space-fixtures';
 import configuration from '#/config/entities/__tests__/configuration';
+import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -30,6 +32,7 @@ const LOCK_WAIT_TIMEOUT_MS = 10_000;
 describe('AddressBookRequestsController', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
+  let postgresDatabaseService: PostgresDatabaseService;
 
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
   const testDbFactory = new TestDbFactory();
@@ -77,6 +80,7 @@ describe('AddressBookRequestsController', () => {
     });
 
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
+    postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
   });
@@ -88,7 +92,11 @@ describe('AddressBookRequestsController', () => {
 
   describe('PUT /spaces/:spaceId/address-book/requests/:id/approve', () => {
     it('approves only one of two concurrent requests for the same new address and leaves the other pending', async () => {
-      const { spaceId, accessToken } = await createSpace();
+      const { spaceUuid: spaceId, accessToken } = await createSpaceForSigner({
+        app,
+        jwtService,
+        postgresDatabaseService,
+      });
       const address = getAddress(faker.finance.ethereumAddress());
       const requests = await Promise.all(
         [0, 1].map(async () => {
@@ -252,29 +260,6 @@ describe('AddressBookRequestsController', () => {
       })
       .expect(201);
     return body;
-  };
-
-  const createSpace = async (): Promise<{
-    spaceId: string;
-    accessToken: string;
-  }> => {
-    const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-    const walletToken = jwtService.sign(authPayloadDto);
-    const { body: user } = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [`access_token=${walletToken}`])
-      .expect(201);
-    // Sign as the user that was just created, so `sub` matches the database.
-    const accessToken = jwtService.sign({
-      ...authPayloadDto,
-      sub: user.id.toString(),
-    });
-    const { body: space } = await request(app.getHttpServer())
-      .post('/v1/spaces')
-      .set('Cookie', [`access_token=${accessToken}`])
-      .send({ name: nameBuilder() })
-      .expect(201);
-    return { spaceId: space.uuid, accessToken };
   };
 
   const createActiveMember = async (args: {

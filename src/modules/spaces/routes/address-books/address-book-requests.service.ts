@@ -21,6 +21,7 @@ import {
   AddressBookRequestItemDto,
   AddressBookRequestsDto,
 } from '#/modules/spaces/routes/address-books/entities/address-book-request.dto.entity';
+import type { User } from '#/modules/users/domain/entities/user.entity';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { UserIdentityResolverService } from '#/modules/users/domain/user-identity-resolver/user-identity-resolver.service';
 
@@ -117,11 +118,8 @@ export class AddressBookRequestsService {
         this.claimAndAddContact({ request, userId, spaceId, entityManager }),
       );
     } catch (error) {
-      // The transaction rolled back, so the request is still pending
       if (error instanceof AddressBookItemConflictError) {
-        throw new AddressBookItemConflictError(
-          'A contact with this address was added while this request was being approved. The request is still pending: review it again.',
-        );
+        throw AddressBookItemConflictError.duringApproval();
       }
       throw error;
     }
@@ -147,7 +145,7 @@ export class AddressBookRequestsService {
 
   private async claimAndAddContact(args: {
     request: AddressBookRequest;
-    userId: number;
+    userId: User['id'];
     spaceId: Space['id'];
     entityManager: EntityManager;
   }): Promise<void> {

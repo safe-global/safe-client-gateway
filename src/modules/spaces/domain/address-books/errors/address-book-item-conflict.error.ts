@@ -12,4 +12,11 @@ export class AddressBookItemConflictError extends ConflictException {
   ) {
     super(message);
   }
+
+  /** The approval's transaction rolled back, so its request is still pending. */
+  public static duringApproval(): AddressBookItemConflictError {
+    return new AddressBookItemConflictError(
+      'A contact with this address was added while this request was being approved. The request is still pending: review it again.',
+    );
+  }
 }
