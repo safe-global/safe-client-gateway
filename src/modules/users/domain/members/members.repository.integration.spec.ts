@@ -4,7 +4,7 @@ import { faker } from '@faker-js/faker';
 import { ForbiddenException, GoneException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource, In } from 'typeorm';
-import { getAddress } from 'viem';
+import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
@@ -44,6 +44,7 @@ import {
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
+import type { PendingInvitePolicy } from '#/modules/users/domain/members/members.repository.interface';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
@@ -940,57 +941,275 @@ describe('MembersRepository', () => {
       );
     });
 
-    it('should throw when reinviting a declined member to the same space', async () => {
-      // A declined invite cannot be renewed; re-inviting must be rejected.
-      const spaceName = nameBuilder();
-      const adminName = nameBuilder();
-      const { user: owner, authPayload } = await createSiweUser();
-      const { user: declinedMember } = await createSiweUser();
-      const declinedMemberAddress = getAddress(faker.finance.ethereumAddress());
-      await dbWalletRepo.insert({
-        user: declinedMember,
-        address: declinedMemberAddress,
-      });
-      const space = await dbSpacesRepository.insert({
-        name: spaceName,
-        status: 'ACTIVE',
-      });
-      const spaceId = space.generatedMaps[0].id;
-      await dbMembersRepository.insert({
-        user: owner,
-        space: space.generatedMaps[0],
-        name: adminName,
-        role: 'ADMIN',
-        status: 'ACTIVE',
-        invitedBy: faker.number.int({ max: DB_MAX_SAFE_INTEGER }),
-      });
-      await dbMembersRepository.insert({
-        user: declinedMember,
-        space: space.generatedMaps[0],
-        name: faker.person.firstName(),
-        role: 'MEMBER',
-        status: 'DECLINED',
-        invitedBy: faker.number.int({ max: DB_MAX_SAFE_INTEGER }),
-        inviteExpiresAt: null,
-      });
+    describe('re-inviting a declined member', () => {
+      async function createSpaceWithDeclinedMember(): Promise<{
+        ownerId: number;
+        spaceId: Space['id'];
+        spaceUuid: Space['uuid'];
+        declinedMemberId: Member['id'];
+        declined: Awaited<ReturnType<typeof createSiweUser>>;
+      }> {
+        const { user: owner, userId: ownerId } = await createSiweUser();
+        const declined = await createSiweUser();
+        const space = await dbSpacesRepository.insert({
+          name: nameBuilder(),
+          status: 'ACTIVE',
+        });
+        await dbMembersRepository.insert({
+          user: owner,
+          space: space.generatedMaps[0],
+          name: nameBuilder(),
+          role: 'ADMIN',
+          status: 'ACTIVE',
+          invitedBy: null,
+        });
+        const declinedMember = await dbMembersRepository.insert({
+          user: declined.user,
+          space: space.generatedMaps[0],
+          name: nameBuilder(),
+          role: 'MEMBER',
+          status: 'DECLINED',
+          invitedBy: faker.number.int({ max: DB_MAX_SAFE_INTEGER }),
+          inviteExpiresAt: null,
+        });
+        return {
+          ownerId,
+          spaceId: space.generatedMaps[0].id,
+          spaceUuid: space.generatedMaps[0].uuid,
+          declinedMemberId: declinedMember.identifiers[0].id as Member['id'],
+          declined,
+        };
+      }
 
-      await expect(
-        membersRepository.inviteUsers({
-          actorUserId: Number(authPayload.sub),
-          spaceId,
+      function reinvite(args: {
+        ownerId: number;
+        spaceId: Space['id'];
+        address: Address;
+        name?: string;
+        onPendingInvite?: PendingInvitePolicy;
+      }): ReturnType<MembersRepository['inviteUsers']> {
+        return membersRepository.inviteUsers({
+          actorUserId: args.ownerId,
+          spaceId: args.spaceId,
           users: [
             {
               type: InviteType.Wallet,
-              address: declinedMemberAddress,
+              address: args.address,
               role: 'ADMIN',
-              name: faker.person.firstName(),
+              name: args.name ?? nameBuilder(),
             },
           ],
           inviteExpiresAt: faker.date.future(),
-        }),
-      ).rejects.toThrow(
-        `${declinedMemberAddress} is already in this workspace or has a pending invite.`,
-      );
+          onPendingInvite: args.onPendingInvite,
+        });
+      }
+
+      // Resolves once another connection is waiting on a row lock.
+      async function waitForLockWait(): Promise<void> {
+        await vi.waitFor(
+          async () => {
+            const waiting: Array<unknown> = await dataSource.query(
+              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+            );
+            expect(waiting).not.toHaveLength(0);
+          },
+          { timeout: 5_000, interval: 20 },
+        );
+      }
+
+      it('should turn the declined row into a fresh invite the user can accept', async () => {
+        const { ownerId, spaceId, spaceUuid, declinedMemberId, declined } =
+          await createSpaceWithDeclinedMember();
+        const name = nameBuilder();
+        const inviteExpiresAt = faker.date.future();
+
+        await expect(
+          membersRepository.inviteUsers({
+            actorUserId: ownerId,
+            spaceId,
+            users: [
+              {
+                type: InviteType.Wallet,
+                address: declined.authPayloadDto.signer_address,
+                role: 'ADMIN',
+                name,
+              },
+            ],
+            inviteExpiresAt,
+          }),
+        ).resolves.toEqual([
+          {
+            userId: declined.userId,
+            spaceId,
+            spaceUuid,
+            name,
+            role: 'ADMIN',
+            status: 'INVITED',
+            invitedBy: ownerId,
+          },
+        ]);
+        await expect(
+          dbMembersRepository.find({
+            where: { user: { id: declined.userId }, space: { id: spaceId } },
+          }),
+        ).resolves.toEqual([
+          expect.objectContaining({
+            id: declinedMemberId,
+            name,
+            role: 'ADMIN',
+            status: 'INVITED',
+            invitedBy: ownerId,
+            inviteExpiresAt,
+          }),
+        ]);
+
+        await membersRepository.acceptInvite({
+          authPayload: declined.authPayload,
+          spaceId,
+          payload: { name },
+        });
+
+        await expect(
+          dbMembersRepository.findOneOrFail({
+            where: { id: declinedMemberId },
+          }),
+        ).resolves.toEqual(
+          expect.objectContaining({
+            status: 'ACTIVE',
+            role: 'ADMIN',
+            inviteExpiresAt: null,
+          }),
+        );
+      });
+
+      it('should refuse, and leave the declined row unchanged, when told not to renew', async () => {
+        const { ownerId, spaceId, declinedMemberId, declined } =
+          await createSpaceWithDeclinedMember();
+        const before = await dbMembersRepository.findOneOrFail({
+          where: { id: declinedMemberId },
+        });
+
+        await expect(
+          reinvite({
+            ownerId,
+            spaceId,
+            address: declined.authPayloadDto.signer_address,
+            onPendingInvite: 'refuse',
+          }),
+        ).rejects.toThrow(
+          `${declined.authPayloadDto.signer_address} is already in this workspace or has a pending invite.`,
+        );
+        await expect(
+          dbMembersRepository.findOneOrFail({
+            where: { id: declinedMemberId },
+          }),
+        ).resolves.toEqual(before);
+      });
+
+      it('should keep a single membership row when re-invites run concurrently', async () => {
+        const { ownerId, spaceId, declinedMemberId, declined } =
+          await createSpaceWithDeclinedMember();
+        const address = declined.authPayloadDto.signer_address;
+
+        const results = await Promise.allSettled([
+          reinvite({ ownerId, spaceId, address }),
+          reinvite({ ownerId, spaceId, address }),
+          reinvite({ ownerId, spaceId, address }),
+        ]);
+
+        expect(results.some(({ status }) => status === 'fulfilled')).toBe(true);
+        for (const result of results) {
+          if (result.status === 'rejected') {
+            expect(result.reason).toBeInstanceOf(UniqueConstraintError);
+          }
+        }
+        await expect(
+          dbMembersRepository.find({
+            where: { user: { id: declined.userId }, space: { id: spaceId } },
+          }),
+        ).resolves.toEqual([
+          expect.objectContaining({ id: declinedMemberId, status: 'INVITED' }),
+        ]);
+      });
+
+      it('should refuse a re-invite that loses the row to a concurrent re-invite', async () => {
+        const { ownerId, spaceId, declinedMemberId, declined } =
+          await createSpaceWithDeclinedMember();
+        const winnerName = nameBuilder();
+        const queryRunner = dataSource.createQueryRunner();
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        try {
+          await queryRunner.manager.update(Member, declinedMemberId, {
+            name: winnerName,
+            status: 'INVITED',
+            inviteExpiresAt: faker.date.future(),
+          });
+
+          const loser = reinvite({
+            ownerId,
+            spaceId,
+            address: declined.authPayloadDto.signer_address,
+          });
+          await waitForLockWait();
+          await queryRunner.commitTransaction();
+
+          await expect(loser).rejects.toBeInstanceOf(UniqueConstraintError);
+        } finally {
+          await queryRunner.release();
+        }
+        await expect(
+          dbMembersRepository.findOneOrFail({
+            where: { id: declinedMemberId },
+          }),
+        ).resolves.toEqual(
+          expect.objectContaining({ name: winnerName, status: 'INVITED' }),
+        );
+      });
+
+      it('should not overwrite an invite accepted while it was being renewed', async () => {
+        const { ownerId, spaceId, declinedMemberId, declined } =
+          await createSpaceWithDeclinedMember();
+        await dbMembersRepository.update(declinedMemberId, {
+          status: 'INVITED',
+          inviteExpiresAt: faker.date.future(),
+        });
+        const acceptedName = nameBuilder();
+        const queryRunner = dataSource.createQueryRunner();
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        try {
+          await queryRunner.manager.update(Member, declinedMemberId, {
+            name: acceptedName,
+            status: 'ACTIVE',
+            inviteExpiresAt: null,
+          });
+
+          const renewal = reinvite({
+            ownerId,
+            spaceId,
+            address: declined.authPayloadDto.signer_address,
+          });
+          await waitForLockWait();
+          await queryRunner.commitTransaction();
+
+          await expect(renewal).rejects.toBeInstanceOf(UniqueConstraintError);
+        } finally {
+          await queryRunner.release();
+        }
+        await expect(
+          dbMembersRepository.findOneOrFail({
+            where: { id: declinedMemberId },
+          }),
+        ).resolves.toEqual(
+          expect.objectContaining({
+            name: acceptedName,
+            role: 'MEMBER',
+            status: 'ACTIVE',
+            inviteExpiresAt: null,
+          }),
+        );
+      });
     });
 
     it('should invite by email, creating a PENDING placeholder user', async () => {
