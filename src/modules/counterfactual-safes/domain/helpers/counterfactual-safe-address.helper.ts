@@ -11,11 +11,13 @@ import {
   isAddressEqual,
   keccak256,
   pad,
-  parseAbi,
   slice,
   toHex,
   zeroAddress,
 } from 'viem';
+// setup() and setupToL2() have the same signature in every supported version
+import SafeAbi from '#/abis/safe/v1.4.1/Safe.abi';
+import SafeToL2SetupAbi from '#/abis/safe/v1.4.1/SafeToL2Setup.abi';
 import {
   type DeploymentType,
   getFallbackHandlerVersionDeployments,
@@ -27,14 +29,6 @@ import {
   type VersionDeploymentFilter,
 } from '#/domain/common/utils/deployments';
 import type { CounterfactualSafeCreation } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
-
-const SAFE_SETUP_ABI = parseAbi([
-  'function setup(address[] _owners, uint256 _threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)',
-]);
-
-const SAFE_TO_L2_SETUP_ABI = parseAbi([
-  'function setupToL2(address l2Singleton)',
-]);
 
 /**
  * `type(SafeProxy).creationCode` of the EVM proxy factory per Safe version,
@@ -158,7 +152,7 @@ function isOfficialSetupCall(
     getSafeL2SingletonVersionDeployments(filter).some(
       (l2Singleton) =>
         encodeFunctionData({
-          abi: SAFE_TO_L2_SETUP_ABI,
+          abi: SafeToL2SetupAbi,
           functionName: 'setupToL2',
           args: [l2Singleton],
         }) === setupData,
@@ -168,7 +162,7 @@ function isOfficialSetupCall(
 
 function encodeSetupCall(creation: CounterfactualSafeCreation): Hex {
   return encodeFunctionData({
-    abi: SAFE_SETUP_ABI,
+    abi: SafeAbi,
     functionName: 'setup',
     args: [
       creation.owners,

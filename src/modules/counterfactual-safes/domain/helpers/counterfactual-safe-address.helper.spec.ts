@@ -4,9 +4,9 @@ import {
   type Address,
   encodeFunctionData,
   getAddress,
-  parseAbi,
   zeroAddress,
 } from 'viem';
+import SafeToL2SetupAbi from '#/abis/safe/v1.4.1/SafeToL2Setup.abi';
 import {
   getProxyFactoryVersionDeployments,
   getSafeL2SingletonVersionDeployments,
@@ -250,8 +250,6 @@ function randomAddress(): Address {
   return getAddress(faker.finance.ethereumAddress());
 }
 
-const setupToL2Abi = parseAbi(['function setupToL2(address l2Singleton)']);
-
 describe('predictCounterfactualSafeAddress', () => {
   it.each(DEPLOYED_SAFES)(
     'predicts the address of a deployed Safe ($name)',
@@ -376,7 +374,7 @@ describe('predictCounterfactualSafeAddress', () => {
           deploymentTypes: ['canonical'],
         })[0],
         setupData: encodeFunctionData({
-          abi: setupToL2Abi,
+          abi: SafeToL2SetupAbi,
           functionName: 'setupToL2',
           args: [randomAddress()],
         }),
