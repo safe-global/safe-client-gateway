@@ -164,7 +164,7 @@ export class SafesV2Service {
   /**
    * Resolves and validates the Safe for each entry up front. Entries whose
    * chain or Safe cannot be resolved are logged and dropped here — before any
-   * Zerion call — so a non-Safe address never spends one.
+   * Zerion call — so a non-Safe address never triggers one.
    */
   private async resolveSafes(
     limitedSafes: ReadonlyArray<Caip10Address>,
