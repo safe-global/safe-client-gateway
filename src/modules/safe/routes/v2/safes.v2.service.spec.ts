@@ -5,8 +5,6 @@ import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import type { ILoggingService } from '#/logging/logging.interface';
-import type { ZerionWalletPortfolio } from '#/modules/balances/datasources/entities/zerion-wallet-portfolio.entity';
-import type { IZerionWalletPortfolioApi } from '#/modules/balances/datasources/zerion-wallet-portfolio-api.service';
 import type { IBalancesRepository } from '#/modules/balances/domain/balances.repository.interface';
 import { balanceBuilder } from '#/modules/balances/domain/entities/__tests__/balance.builder';
 import { DEFAULT_TOKEN_LIST_FEATURE } from '#/modules/balances/domain/trusted-token-list.helper';
@@ -39,10 +37,6 @@ const mockBalancesRepository = vi.mocked({
   getBalances: vi.fn(),
 } as MockedObject<IBalancesRepository>);
 
-const mockZerionWalletPortfolioApi = vi.mocked({
-  getPortfolio: vi.fn(),
-} as MockedObject<IZerionWalletPortfolioApi>);
-
 const mockPortfolioRepository = vi.mocked({
   getPortfolioSnapshot: vi.fn(),
 } as MockedObject<IPortfolioRepository>);
@@ -67,18 +61,37 @@ const zerionNetworks: Record<'mainnet' | 'testnet', Record<string, string>> = {
 const buildChain = (chainId: string, isTestnet = false): Chain =>
   chainBuilder().with('chainId', chainId).with('isTestnet', isTestnet).build();
 
-const buildPortfolio = (
-  byChain: Record<string, number>,
-): ZerionWalletPortfolio => ({
-  data: {
-    type: 'portfolio',
-    id: faker.string.uuid(),
-    attributes: {
-      total: { positions: Object.values(byChain).reduce((a, b) => a + b, 0) },
-      positions_distribution_by_chain: byChain,
-    },
-  },
-});
+const fiat = (): number => faker.number.int({ min: 1, max: 1_000_000 }) / 100;
+
+const token = (args: { chainId: string; value: number }) =>
+  tokenBalanceBuilder()
+    .with('tokenInfo', tokenInfoBuilder().with('chainId', args.chainId).build())
+    .with('balanceFiat', `${args.value}`)
+    .build();
+
+const deposit = (args: { chainId: string; value: number }) =>
+  appBalanceBuilder()
+    .with('groups', [
+      appPositionGroupBuilder()
+        .with('items', [
+          appPositionBuilder()
+            .with(
+              'tokenInfo',
+              tokenInfoBuilder().with('chainId', args.chainId).build(),
+            )
+            .with('type', PositionType.deposit)
+            .with('balanceFiat', `${args.value}`)
+            .build(),
+        ])
+        .build(),
+    ])
+    .build();
+
+const snapshotOf = (tokens: Array<{ chainId: string; value: number }>) =>
+  portfolioSnapshotBuilder()
+    .with('tokenBalances', tokens.map(token))
+    .with('positionBalances', [])
+    .build();
 
 describe('SafesV2Service', () => {
   let service: SafesV2Service;
@@ -90,7 +103,6 @@ describe('SafesV2Service', () => {
       mockSafeRepository,
       mockChainsRepository,
       mockBalancesRepository,
-      mockZerionWalletPortfolioApi,
       fakeConfigurationService,
       mockLoggingService,
       mockZerionRepository,
@@ -109,7 +121,6 @@ describe('SafesV2Service', () => {
     fakeConfigurationService.set('mappings.safe.maxOverviews', 10);
     fakeConfigurationService.set('features.zerion', true);
     fakeConfigurationService.set('features.zerionTestnets', false);
-    fakeConfigurationService.set('features.safesPortfolioSnapshot', false);
 
     service = buildService();
 
@@ -126,35 +137,9 @@ describe('SafesV2Service', () => {
       (isTestnet) =>
         Promise.resolve(zerionNetworks[isTestnet ? 'testnet' : 'mainnet']),
     );
-  });
-
-  it('fetches one portfolio for a multi-chain wallet and maps distinct per-chain values', async () => {
-    const address = getAddress(faker.finance.ethereumAddress());
-    const chains: Record<string, Chain> = {
-      '1': buildChain('1'),
-      '137': buildChain('137'),
-    };
     mockChainsRepository.getChain.mockImplementation((chainId: string) =>
-      Promise.resolve(chains[chainId]),
+      Promise.resolve(buildChain(chainId)),
     );
-    mockZerionWalletPortfolioApi.getPortfolio.mockResolvedValue(
-      buildPortfolio({ ethereum: 100, polygon: 50 }),
-    );
-
-    const result = await service.getSafeOverview({
-      currency: 'USD',
-      addresses: [
-        { chainId: '1', address },
-        { chainId: '137', address },
-      ],
-      trusted: false,
-    });
-
-    expect(mockZerionWalletPortfolioApi.getPortfolio).toHaveBeenCalledTimes(1);
-    expect(result).toHaveLength(2);
-    expect(result.find((o) => o.chainId === '1')?.fiatTotal).toBe('100');
-    expect(result.find((o) => o.chainId === '137')?.fiatTotal).toBe('50');
-    expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
   });
 
   it('serves a testnet chain from the balances repo without touching Zerion', async () => {
@@ -176,7 +161,7 @@ describe('SafesV2Service', () => {
     expect(
       mockZerionRepository.getChainIdToNetworkMapping,
     ).not.toHaveBeenCalled();
-    expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
+    expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -210,8 +195,9 @@ describe('SafesV2Service', () => {
     mockChainsRepository.getChain.mockResolvedValue(
       buildChain('11155111', true),
     );
-    mockZerionWalletPortfolioApi.getPortfolio.mockResolvedValue(
-      buildPortfolio({ sepolia: 5 }),
+    const testnetValue = fiat();
+    mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
+      snapshotOf([{ chainId: '11155111', value: testnetValue }]),
     );
 
     const result = await service.getSafeOverview({
@@ -220,41 +206,14 @@ describe('SafesV2Service', () => {
       trusted: false,
     });
 
-    expect(result[0].fiatTotal).toBe('5');
+    expect(Number(result[0].fiatTotal)).toBeCloseTo(testnetValue, 6);
     expect(
       mockZerionRepository.getChainIdToNetworkMapping,
     ).toHaveBeenCalledExactlyOnceWith(true);
     expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
   });
 
-  it('fetches two portfolios for the same address across mainnet and testnet', async () => {
-    enableZerionTestnets();
-    const address = getAddress(faker.finance.ethereumAddress());
-    const chains: Record<string, Chain> = {
-      '1': buildChain('1'),
-      '11155111': buildChain('11155111', true),
-    };
-    mockChainsRepository.getChain.mockImplementation((chainId: string) =>
-      Promise.resolve(chains[chainId]),
-    );
-    mockZerionWalletPortfolioApi.getPortfolio.mockResolvedValue(
-      buildPortfolio({ ethereum: 10, sepolia: 5 }),
-    );
-
-    const result = await service.getSafeOverview({
-      currency: 'USD',
-      addresses: [
-        { chainId: '1', address },
-        { chainId: '11155111', address },
-      ],
-      trusted: false,
-    });
-
-    expect(mockZerionWalletPortfolioApi.getPortfolio).toHaveBeenCalledTimes(2);
-    expect(result).toHaveLength(2);
-  });
-
-  it('uses the portfolio for Zerion-listed chains and the balances repo for others, deduping getChain', async () => {
+  it('uses the snapshot for Zerion-listed chains and the balances repo for others, deduping getChain', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
     const chains: Record<string, Chain> = {
       '1': buildChain('1'),
@@ -263,11 +222,12 @@ describe('SafesV2Service', () => {
     mockChainsRepository.getChain.mockImplementation((chainId: string) =>
       Promise.resolve(chains[chainId]),
     );
-    mockZerionWalletPortfolioApi.getPortfolio.mockResolvedValue(
-      buildPortfolio({ ethereum: 100 }),
+    const [snapshotValue, fallbackValue] = faker.helpers.uniqueArray(fiat, 2);
+    mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
+      snapshotOf([{ chainId: '1', value: snapshotValue }]),
     );
     mockBalancesRepository.getBalances.mockResolvedValue([
-      balanceBuilder().with('fiatBalance', '7').build(),
+      balanceBuilder().with('fiatBalance', String(fallbackValue)).build(),
     ]);
 
     const result = await service.getSafeOverview({
@@ -283,33 +243,16 @@ describe('SafesV2Service', () => {
     // getChain called once per unique chainId (1 and 10), not per entry.
     expect(mockChainsRepository.getChain).toHaveBeenCalledTimes(2);
     expect(mockBalancesRepository.getBalances).toHaveBeenCalledTimes(1);
-    expect(result.find((o) => o.chainId === '10')?.fiatTotal).toBe('7');
+    for (const overview of result.filter((o) => o.chainId === '1')) {
+      expect(Number(overview.fiatTotal)).toBeCloseTo(snapshotValue, 6);
+    }
+    expect(
+      Number(result.find((o) => o.chainId === '10')?.fiatTotal),
+    ).toBeCloseTo(fallbackValue, 6);
     expect(result).toHaveLength(3);
   });
 
-  it('degrades a failed portfolio to the balances repo without dropping the Safe or fabricating $0', async () => {
-    const address = getAddress(faker.finance.ethereumAddress());
-    mockChainsRepository.getChain.mockResolvedValue(buildChain('1'));
-    mockZerionWalletPortfolioApi.getPortfolio.mockRejectedValue(
-      new Error('429 Too Many Requests'),
-    );
-    mockBalancesRepository.getBalances.mockResolvedValue([
-      balanceBuilder().with('fiatBalance', '42').build(),
-      balanceBuilder().with('fiatBalance', '8').build(),
-    ]);
-
-    const result = await service.getSafeOverview({
-      currency: 'USD',
-      addresses: [{ chainId: '1', address }],
-      trusted: false,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0].fiatTotal).toBe('50');
-    expect(mockBalancesRepository.getBalances).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not fetch the portfolio for a non-Safe address and drops the entry', async () => {
+  it('does not fetch the snapshot for a non-Safe address and drops the entry', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
     mockChainsRepository.getChain.mockResolvedValue(buildChain('1'));
     // Address is not a Safe — getSafe rejects.
@@ -323,14 +266,14 @@ describe('SafesV2Service', () => {
 
     expect(result).toHaveLength(0);
     // The Safe is validated first, so a non-Safe never triggers a Zerion call.
-    expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
+    expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
   });
 
-  it('drops the Safe (never $0) when both the portfolio and the balances repo fail', async () => {
+  it('drops the Safe (never $0) when both the snapshot and the balances repo fail', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
     mockChainsRepository.getChain.mockResolvedValue(buildChain('1'));
-    mockZerionWalletPortfolioApi.getPortfolio.mockRejectedValue(
-      new Error('429'),
+    mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
+      new Error('Zerion down'),
     );
     mockBalancesRepository.getBalances.mockRejectedValue(
       new Error('balances upstream down'),
@@ -358,7 +301,7 @@ describe('SafesV2Service', () => {
       trusted: false,
     });
 
-    expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
+    expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
     expect(result[0].fiatTotal).toBe('15');
   });
 
@@ -378,7 +321,7 @@ describe('SafesV2Service', () => {
       trusted: false,
     });
 
-    expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
+    expect(mockPortfolioRepository.getPortfolioSnapshot).not.toHaveBeenCalled();
     expect(result[0].fiatTotal).toBe('12');
   });
 
@@ -416,192 +359,138 @@ describe('SafesV2Service', () => {
     expect(result[0].fiatTotal).toBe('0.3');
   });
 
-  it('returns a real $0 for an enabled chain absent from the portfolio distribution', async () => {
+  it('values each chain from one shared snapshot per wallet, with one snapshot read', async () => {
     const address = getAddress(faker.finance.ethereumAddress());
-    mockChainsRepository.getChain.mockResolvedValue(buildChain('1'));
-    // Wallet holds nothing on ethereum — chain key absent from distribution.
-    mockZerionWalletPortfolioApi.getPortfolio.mockResolvedValue(
-      buildPortfolio({ polygon: 30 }),
+    const currency = faker.finance.currencyCode();
+    const trusted = faker.datatype.boolean();
+    const [walletOnMainnet, depositOnMainnet, walletOnPolygon] = [
+      fiat(),
+      fiat(),
+      fiat(),
+    ];
+    mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
+      portfolioSnapshotBuilder()
+        .with('tokenBalances', [
+          token({ chainId: '1', value: walletOnMainnet }),
+          token({ chainId: '137', value: walletOnPolygon }),
+        ])
+        .with('positionBalances', [
+          deposit({ chainId: '1', value: depositOnMainnet }),
+        ])
+        .build(),
     );
 
     const result = await service.getSafeOverview({
-      currency: 'USD',
-      addresses: [{ chainId: '1', address }],
-      trusted: false,
+      currency,
+      addresses: [
+        { chainId: '1', address },
+        { chainId: '137', address },
+      ],
+      trusted,
     });
 
-    expect(result[0].fiatTotal).toBe('0');
+    expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledWith({
+      address,
+      fiatCode: currency,
+      trusted,
+      isTestnet: false,
+    });
+    expect(
+      Number(result.find(({ chainId }) => chainId === '1')?.fiatTotal),
+    ).toBeCloseTo(walletOnMainnet + depositOnMainnet, 6);
+    expect(
+      Number(result.find(({ chainId }) => chainId === '137')?.fiatTotal),
+    ).toBeCloseTo(walletOnPolygon, 6);
+  });
+
+  it('reads a separate snapshot for the same address on a testnet', async () => {
+    enableZerionTestnets();
+    mockChainsRepository.getChain.mockImplementation((chainId: string) =>
+      Promise.resolve(buildChain(chainId, chainId === '11155111')),
+    );
+    const address = getAddress(faker.finance.ethereumAddress());
+    const currency = faker.finance.currencyCode();
+    const trusted = faker.datatype.boolean();
+    const [onMainnet, onTestnet] = [fiat(), fiat()];
+    mockPortfolioRepository.getPortfolioSnapshot.mockImplementation(
+      ({ isTestnet }) =>
+        Promise.resolve(
+          portfolioSnapshotBuilder()
+            .with('tokenBalances', [
+              isTestnet
+                ? token({ chainId: '11155111', value: onTestnet })
+                : token({ chainId: '1', value: onMainnet }),
+            ])
+            .with('positionBalances', [])
+            .build(),
+        ),
+    );
+
+    const result = await service.getSafeOverview({
+      currency,
+      addresses: [
+        { chainId: '1', address },
+        { chainId: '11155111', address },
+      ],
+      trusted,
+    });
+
+    expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledTimes(
+      2,
+    );
+    expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledWith({
+      address,
+      fiatCode: currency,
+      trusted,
+      isTestnet: true,
+    });
+    expect(
+      Number(result.find(({ chainId }) => chainId === '1')?.fiatTotal),
+    ).toBeCloseTo(onMainnet, 6);
+    expect(
+      Number(result.find(({ chainId }) => chainId === '11155111')?.fiatTotal),
+    ).toBeCloseTo(onTestnet, 6);
+  });
+
+  it('returns a real $0 for a Zerion chain with no rows in the snapshot', async () => {
+    const address = getAddress(faker.finance.ethereumAddress());
+    mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
+      portfolioSnapshotBuilder()
+        .with('tokenBalances', [token({ chainId: '1', value: fiat() })])
+        .with('positionBalances', [])
+        .build(),
+    );
+
+    const [overview] = await service.getSafeOverview({
+      currency: faker.finance.currencyCode(),
+      addresses: [{ chainId: '137', address }],
+      trusted: faker.datatype.boolean(),
+    });
+
+    expect(overview.fiatTotal).toBe('0');
     expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
   });
-  describe('with features.safesPortfolioSnapshot', () => {
-    const fiat = (): number =>
-      faker.number.int({ min: 1, max: 1_000_000 }) / 100;
 
-    const token = (args: { chainId: string; value: number }) =>
-      tokenBalanceBuilder()
-        .with(
-          'tokenInfo',
-          tokenInfoBuilder().with('chainId', args.chainId).build(),
-        )
-        .with('balanceFiat', `${args.value}`)
-        .build();
+  it('falls back to the balances repo (not $0) when the snapshot fails', async () => {
+    const address = getAddress(faker.finance.ethereumAddress());
+    const fallbackValue = fiat();
+    mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
+      new Error('Zerion down'),
+    );
+    mockBalancesRepository.getBalances.mockResolvedValue([
+      balanceBuilder().with('fiatBalance', `${fallbackValue}`).build(),
+    ]);
 
-    const deposit = (args: { chainId: string; value: number }) =>
-      appBalanceBuilder()
-        .with('groups', [
-          appPositionGroupBuilder()
-            .with('items', [
-              appPositionBuilder()
-                .with(
-                  'tokenInfo',
-                  tokenInfoBuilder().with('chainId', args.chainId).build(),
-                )
-                .with('type', PositionType.deposit)
-                .with('balanceFiat', `${args.value}`)
-                .build(),
-            ])
-            .build(),
-        ])
-        .build();
-
-    beforeEach(() => {
-      fakeConfigurationService.set('features.safesPortfolioSnapshot', true);
-      service = buildService();
-      mockChainsRepository.getChain.mockImplementation((chainId: string) =>
-        Promise.resolve(buildChain(chainId)),
-      );
+    const [overview] = await service.getSafeOverview({
+      currency: faker.finance.currencyCode(),
+      addresses: [{ chainId: '1', address }],
+      trusted: faker.datatype.boolean(),
     });
 
-    it('values each chain from one shared snapshot per wallet, with no Zerion /portfolio call', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const currency = faker.finance.currencyCode();
-      const trusted = faker.datatype.boolean();
-      const [walletOnMainnet, depositOnMainnet, walletOnPolygon] = [
-        fiat(),
-        fiat(),
-        fiat(),
-      ];
-      mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
-        portfolioSnapshotBuilder()
-          .with('tokenBalances', [
-            token({ chainId: '1', value: walletOnMainnet }),
-            token({ chainId: '137', value: walletOnPolygon }),
-          ])
-          .with('positionBalances', [
-            deposit({ chainId: '1', value: depositOnMainnet }),
-          ])
-          .build(),
-      );
-
-      const result = await service.getSafeOverview({
-        currency,
-        addresses: [
-          { chainId: '1', address },
-          { chainId: '137', address },
-        ],
-        trusted,
-      });
-
-      expect(
-        mockPortfolioRepository.getPortfolioSnapshot,
-      ).toHaveBeenCalledTimes(1);
-      expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledWith(
-        { address, fiatCode: currency, trusted, isTestnet: false },
-      );
-      expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
-      expect(
-        Number(result.find(({ chainId }) => chainId === '1')?.fiatTotal),
-      ).toBeCloseTo(walletOnMainnet + depositOnMainnet, 6);
-      expect(
-        Number(result.find(({ chainId }) => chainId === '137')?.fiatTotal),
-      ).toBeCloseTo(walletOnPolygon, 6);
-    });
-
-    it('reads a separate snapshot for the same address on a testnet', async () => {
-      fakeConfigurationService.set('features.zerionTestnets', true);
-      service = buildService();
-      mockChainsRepository.getChain.mockImplementation((chainId: string) =>
-        Promise.resolve(buildChain(chainId, chainId === '11155111')),
-      );
-      const address = getAddress(faker.finance.ethereumAddress());
-      const currency = faker.finance.currencyCode();
-      const trusted = faker.datatype.boolean();
-      const [onMainnet, onTestnet] = [fiat(), fiat()];
-      mockPortfolioRepository.getPortfolioSnapshot.mockImplementation(
-        ({ isTestnet }) =>
-          Promise.resolve(
-            portfolioSnapshotBuilder()
-              .with('tokenBalances', [
-                isTestnet
-                  ? token({ chainId: '11155111', value: onTestnet })
-                  : token({ chainId: '1', value: onMainnet }),
-              ])
-              .with('positionBalances', [])
-              .build(),
-          ),
-      );
-
-      const result = await service.getSafeOverview({
-        currency,
-        addresses: [
-          { chainId: '1', address },
-          { chainId: '11155111', address },
-        ],
-        trusted,
-      });
-
-      expect(
-        mockPortfolioRepository.getPortfolioSnapshot,
-      ).toHaveBeenCalledTimes(2);
-      expect(mockPortfolioRepository.getPortfolioSnapshot).toHaveBeenCalledWith(
-        { address, fiatCode: currency, trusted, isTestnet: true },
-      );
-      expect(
-        Number(result.find(({ chainId }) => chainId === '1')?.fiatTotal),
-      ).toBeCloseTo(onMainnet, 6);
-      expect(
-        Number(result.find(({ chainId }) => chainId === '11155111')?.fiatTotal),
-      ).toBeCloseTo(onTestnet, 6);
-    });
-
-    it('returns a real $0 for a Zerion chain with no rows in the snapshot', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      mockPortfolioRepository.getPortfolioSnapshot.mockResolvedValue(
-        portfolioSnapshotBuilder()
-          .with('tokenBalances', [token({ chainId: '1', value: fiat() })])
-          .with('positionBalances', [])
-          .build(),
-      );
-
-      const [overview] = await service.getSafeOverview({
-        currency: faker.finance.currencyCode(),
-        addresses: [{ chainId: '137', address }],
-        trusted: faker.datatype.boolean(),
-      });
-
-      expect(overview.fiatTotal).toBe('0');
-      expect(mockBalancesRepository.getBalances).not.toHaveBeenCalled();
-    });
-
-    it('falls back to the balances repo (not $0) when the snapshot fails', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const fallbackValue = fiat();
-      mockPortfolioRepository.getPortfolioSnapshot.mockRejectedValue(
-        new Error('Zerion down'),
-      );
-      mockBalancesRepository.getBalances.mockResolvedValue([
-        balanceBuilder().with('fiatBalance', `${fallbackValue}`).build(),
-      ]);
-
-      const [overview] = await service.getSafeOverview({
-        currency: faker.finance.currencyCode(),
-        addresses: [{ chainId: '1', address }],
-        trusted: faker.datatype.boolean(),
-      });
-
-      expect(Number(overview.fiatTotal)).toBeCloseTo(fallbackValue, 6);
-      expect(mockBalancesRepository.getBalances).toHaveBeenCalledTimes(1);
-      expect(mockZerionWalletPortfolioApi.getPortfolio).not.toHaveBeenCalled();
-    });
+    expect(Number(overview.fiatTotal)).toBeCloseTo(fallbackValue, 6);
+    expect(mockBalancesRepository.getBalances).toHaveBeenCalledTimes(1);
   });
 });

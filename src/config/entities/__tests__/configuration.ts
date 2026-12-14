@@ -82,10 +82,6 @@ export default (): ReturnType<typeof configuration> => ({
             'USD',
           ]),
         ),
-        walletPortfolioTtlSeconds: faker.number.int({
-          min: 60,
-          max: 3600,
-        }),
       },
     },
   },
@@ -258,7 +254,6 @@ export default (): ReturnType<typeof configuration> => ({
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
-    safesPortfolioSnapshot: false,
     debugLogs: false,
     configHooksDebugLogs: false,
     auth: false,
