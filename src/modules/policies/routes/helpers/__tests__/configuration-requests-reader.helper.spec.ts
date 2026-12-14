@@ -25,6 +25,7 @@ import {
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import type {
   PolicyIndexerRootConfigured,
+  PolicyIndexerRootEvent,
   PolicyIndexerRootEvents,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
@@ -1203,6 +1204,113 @@ describe('ConfigurationRequestsReader', () => {
           error,
         );
       });
+    });
+  });
+
+  describe('Safe transactions of indexed applies and cancels', () => {
+    function arrangeAppliedRequest(appliedRoot?: Hex): {
+      safe: SafeRef;
+      request: StoredConfigurationRequest;
+      applied: PolicyIndexerRootEvent;
+    } {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      const blockNumber = faker.number.int({ min: 1, max: 1_000_000 });
+      const transaction = transactionOf(safe, request.safeTxHash, {
+        nonce: safeNonce - 2,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber,
+        transactionHash: hash(),
+      });
+      const configured = policyIndexerRootConfiguredBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', GUARD)
+        .with('root', request.root)
+        .with('blockNumber', blockNumber)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', now - 2)
+        .build();
+      const applied = policyIndexerRootEventBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', GUARD)
+        .with('root', appliedRoot ?? request.root)
+        .with('blockNumber', blockNumber + 1)
+        .with('executedAt', now - 1)
+        .build();
+      arrange({
+        requests: [request],
+        transactions: [transaction],
+        events: {
+          ...noEvents(),
+          meta: [
+            {
+              chainId: safe.chainId,
+              progressBlock: blockNumber + 10,
+              sourceBlock: blockNumber + 10,
+              isReady: true,
+            },
+          ],
+          configured: [configured],
+          applied: [applied],
+        },
+      });
+      return { safe, request, applied };
+    }
+
+    it('should link the Safe transaction of an applied root, found by its Ethereum transaction', async () => {
+      const { safe, request, applied } = arrangeAppliedRequest();
+      const apply = transactionOf(safe, hash(), {
+        to: GUARD,
+        data: applyConfigurationEncoder()
+          .with('configurations', request.configurations)
+          .encode(),
+        operation: Operation.CALL,
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: applied.blockNumber,
+        transactionHash: applied.transactionHash,
+      });
+      safeRepository.getMultisigTransactions.mockImplementation((args) =>
+        Promise.resolve(
+          pageBuilder<MultisigTransaction>()
+            .with(
+              'results',
+              args.transactionHash === applied.transactionHash ? [apply] : [],
+            )
+            .with('next', null)
+            .build(),
+        ),
+      );
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Applied);
+      expect(item.transactions.apply).toEqual([
+        expect.objectContaining({
+          safeTxHash: apply.safeTxHash,
+          nonce: safeNonce - 1,
+          transactionHash: applied.transactionHash,
+        }),
+      ]);
+      expect(safeRepository.getMultisigTransactions).toHaveBeenCalledWith({
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+        transactionHash: applied.transactionHash,
+      });
+    });
+
+    it('should not look up an event of a root no request holds', async () => {
+      const { safe } = arrangeAppliedRequest(hash());
+
+      await reader.read({ spaceId, safes: [safe], now });
+
+      expect(safeRepository.getMultisigTransactions).not.toHaveBeenCalledWith(
+        expect.objectContaining({ transactionHash: expect.anything() }),
+      );
     });
   });
 });

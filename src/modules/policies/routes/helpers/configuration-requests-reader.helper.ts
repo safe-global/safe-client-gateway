@@ -391,17 +391,19 @@ export class ConfigurationRequestsReader {
       chainId: args.safe.chainId,
       address: args.safe.address,
     });
-    const [queue, transactions, executed] = await Promise.all([
-      readTransactionQueue({
-        safeRepository: this.safeRepository,
-        loggingService: this.loggingService,
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        safe: safeInfo,
-      }),
-      this.requestTransactions(args.safe, args.requests),
-      this.lastExecutedTransactions(args),
-    ]);
+    const [queue, transactions, executed, eventTransactions] =
+      await Promise.all([
+        readTransactionQueue({
+          safeRepository: this.safeRepository,
+          loggingService: this.loggingService,
+          chainId: args.safe.chainId,
+          safeAddress: args.safe.address,
+          safe: safeInfo,
+        }),
+        this.requestTransactions(args.safe, args.requests),
+        this.lastExecutedTransactions(args),
+        this.eventTransactions(args),
+      ]);
     const rejectedNonces = await this.rejectedNonces({
       safe: args.safe,
       safeNonce: safeInfo.nonce,
@@ -428,6 +430,11 @@ export class ConfigurationRequestsReader {
       executedCalls: this.rootCalls({
         chainId: args.safe.chainId,
         transactions: executed,
+        events: args.events,
+      }),
+      eventCalls: this.rootCalls({
+        chainId: args.safe.chainId,
+        transactions: eventTransactions,
         events: args.events,
       }),
       indexingGracePeriodMs: this.indexingGracePeriodMs,
@@ -521,6 +528,39 @@ export class ConfigurationRequestsReader {
       limit: EXECUTED_TRANSACTIONS_TO_SCAN,
     });
     return page.results;
+  }
+
+  /**
+   * The Safe transactions of the Ethereum transactions that applied or
+   * invalidated a root of {@link requests}.
+   */
+  private async eventTransactions(args: {
+    safe: SafeRef;
+    requests: ReadonlyArray<StoredConfigurationRequest>;
+    events: PolicyIndexerRootEvents;
+  }): Promise<Array<MultisigTransaction>> {
+    const roots = new Set(args.requests.map((request) => request.root));
+    const hashes = [
+      ...new Set(
+        [...args.events.applied, ...args.events.invalidated]
+          .filter((event) => roots.has(event.root))
+          .map((event) => event.transactionHash),
+      ),
+    ];
+    const results = await batched(hashes, this.batchSize, (transactionHash) =>
+      this.safeRepository.getMultisigTransactions({
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        transactionHash,
+      }),
+    );
+
+    return results.flatMap((result) => {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+      return result.value.results;
+    });
   }
 
   /**
