@@ -333,27 +333,35 @@ function windowStatus(args: {
 }
 
 /**
- * The live request a queued apply or cancel of a root on a guard belongs to:
- * the one holding the root on the guard, else the latest executed one whose event is
- * not indexed yet. Never a queued request, on which the call would revert, nor
- * the request the call is part of, as when a request again first invalidates
- * the root.
+ * The request a queued apply or cancel of a root on a guard belongs to: the
+ * live one holding the root on the guard, else the latest executed one whose
+ * event is not indexed yet, else the latest expired one, whose queued apply or
+ * cancel stays in the Safe's queue until it is rejected. Never a queued
+ * request, on which the call would revert, nor the request the call is part
+ * of, as when a request again first invalidates the root.
  */
 function ownerOf(
   requests: ReadonlyArray<ConfigurationRequest>,
   call: RootCall,
 ): ConfigurationRequest | null {
-  const candidates = requests.filter(
+  const ofRoot = requests.filter(
     (request) =>
       request.root === call.root &&
       request.safeTxHash !== call.transaction.safeTxHash &&
-      request.status !== ConfigurationRequestStatus.Queued &&
-      ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status) &&
       sameRoot(request, call),
   );
+  const live = ofRoot.filter(
+    (request) =>
+      request.status !== ConfigurationRequestStatus.Queued &&
+      ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status),
+  );
+  const expired = ofRoot
+    .filter((request) => request.status === ConfigurationRequestStatus.Expired)
+    .sort((a, b) => (a.requestedAt ?? 0) - (b.requestedAt ?? 0));
   return (
-    candidates.find((request) => request.requestedAt !== null) ??
-    candidates.at(-1) ??
+    live.find((request) => request.requestedAt !== null) ??
+    live.at(-1) ??
+    expired.at(-1) ??
     null
   );
 }
