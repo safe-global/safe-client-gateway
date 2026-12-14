@@ -918,10 +918,9 @@ export default () => ({
     cgwServiceKey: process.env.SAFE_CONFIG_CGW_KEY || 'CGW',
   },
   policies: {
-    /** How many delayed configuration requests CGW stores per Safe and Space. */
-    maxConfigurationRequestsPerSpaceSafe: Number.parseInt(
-      process.env.POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE ??
-        `${100}`,
+    /** How many configuration requests CGW stores per Space, all Safes and statuses. */
+    maxConfigurationRequestsPerSpace: Number.parseInt(
+      process.env.POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE ?? `${10_000}`,
       10,
     ),
     /** How long after an execution the policy indexer may still lag behind it. */
