@@ -1838,6 +1838,7 @@ describe('Space Policies Controller', () => {
           safeTxHash: stored.transaction.safeTxHash.toLowerCase(),
           kind: 'request',
           guard: knownSafePolicyGuard,
+          isGuardEnabled: true,
           root: stored.root,
           configurations: stored.body.configurations,
           status: 'queued',

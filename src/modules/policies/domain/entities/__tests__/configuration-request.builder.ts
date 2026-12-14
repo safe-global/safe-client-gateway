@@ -45,6 +45,7 @@ export function configurationRequestBuilder(): IBuilder<ConfigurationRequest> {
     .with('safeTxHash', request.safeTxHash as Hex)
     .with('kind', ConfigurationRequestKind.Request)
     .with('guard', getAddress(faker.finance.ethereumAddress()))
+    .with('isGuardEnabled', true)
     .with('root', configuration.root)
     .with('configurations', configuration.configurations)
     .with('status', ConfigurationRequestStatus.Queued)

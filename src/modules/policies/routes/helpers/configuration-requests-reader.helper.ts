@@ -5,6 +5,7 @@ import {
   encodeFunctionData,
   type Hex,
   isAddressEqual,
+  zeroAddress,
 } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { batched } from '#/domain/common/utils/batch';
@@ -197,6 +198,10 @@ export class ConfigurationRequestsReader {
       }),
       transactions,
       rejectedNonces,
+      enabledGuards: [safeInfo.guard, safeInfo.moduleGuard].filter(
+        (guard): guard is Address =>
+          guard !== null && !isAddressEqual(guard, zeroAddress),
+      ),
       events: args.events,
       queuedCalls: this.rootCalls({
         chainId: args.safe.chainId,
