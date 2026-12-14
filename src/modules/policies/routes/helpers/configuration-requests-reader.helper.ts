@@ -3,7 +3,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type Address, type Hex, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { batched } from '#/domain/common/utils/batch';
-import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
   type ILoggingService,
   LoggingService,
@@ -11,16 +10,12 @@ import {
 import { asError } from '#/logging/utils';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
-import {
-  ACTIVE_CONFIGURATION_REQUEST_STATUSES,
-  type ConfigurationRequest,
-} from '#/modules/policies/domain/entities/configuration-request.entity';
+import type { ConfigurationRequest } from '#/modules/policies/domain/entities/configuration-request.entity';
 import type { PolicyIndexerRootEvents } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
-import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
   type RootCall,
@@ -60,8 +55,6 @@ export class ConfigurationRequestsReader {
     private readonly safeRepository: ISafeRepository,
     private readonly multiSendDecoder: MultiSendDecoder,
     private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
-    @Inject(ISafePolicyGuardRepository)
-    private readonly safePolicyGuardRepository: ISafePolicyGuardRepository,
     @Inject(IConfigurationService)
     configurationService: IConfigurationService,
     @Inject(LoggingService)
@@ -127,134 +120,6 @@ export class ConfigurationRequestsReader {
     });
   }
 
-  /**
-   * The number of active requests - queued, processing, in the delay or ready
-   * - of {@link safe} in the Space, what the per-Safe cap counts.
-   *
-   * Without the indexer, the Safe transactions alone decide: a queued one is
-   * active, and so is a successful one executed less than its guard's
-   * `DELAY + EXPIRY` ago. One whose guard or window cannot be read counts as
-   * active. Throws when a Safe transaction cannot be read.
-   *
-   * @param args.now Unix seconds.
-   */
-  public async countActive(args: {
-    spaceId: Space['id'];
-    safe: SafeRef;
-    now: number;
-  }): Promise<number> {
-    const requests =
-      await this.configurationRequestsRepository.findTransactionsBySafes({
-        spaceId: args.spaceId,
-        safes: [args.safe],
-      });
-    if (requests.length === 0) {
-      return 0;
-    }
-
-    let events: PolicyIndexerRootEvents;
-    try {
-      events = eventsOf(
-        await this.policyIndexerRepository.getRootEvents({
-          safes: [args.safe],
-        }),
-        args.safe,
-      );
-    } catch (error) {
-      this.loggingService.warn({
-        message:
-          'Could not read the root events of a Safe, counting its active configuration requests from its transactions',
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        error: asError(error).message,
-      });
-      return await this.countActiveWithoutIndexer({ ...args, requests });
-    }
-
-    const items = await this.readSafe({ ...args, requests, events });
-    return items.filter((item) =>
-      ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(item.status),
-    ).length;
-  }
-
-  private async countActiveWithoutIndexer(args: {
-    safe: SafeRef;
-    requests: ReadonlyArray<StoredConfigurationRequest>;
-    now: number;
-  }): Promise<number> {
-    const [safeInfo, transactions] = await Promise.all([
-      this.safeRepository.getSafe({
-        chainId: args.safe.chainId,
-        address: args.safe.address,
-      }),
-      this.requestTransactions(args.safe.chainId, args.requests),
-    ]);
-    const isActive = await Promise.all(
-      args.requests.map(async (request) => {
-        const transaction = transactions.get(request.safeTxHash);
-        if (!transaction) {
-          return false;
-        }
-        if (!transaction.isExecuted) {
-          return transaction.nonce >= safeInfo.nonce;
-        }
-        if (transaction.isSuccessful === false) {
-          return false;
-        }
-        // A setup is applied as it executes.
-        if (
-          this.setupGuardOf({
-            chainId: args.safe.chainId,
-            root: request.root,
-            transaction,
-          })
-        ) {
-          return false;
-        }
-        const closesAt = await this.windowEndOf({
-          chainId: args.safe.chainId,
-          root: request.root,
-          transaction,
-        });
-        return closesAt === null || args.now < closesAt;
-      }),
-    );
-    return isActive.filter(Boolean).length;
-  }
-
-  /**
-   * Unix seconds a request executed by {@link transaction} stops being
-   * applicable: its execution plus the guard's `DELAY + EXPIRY`. `null` when
-   * the guard or its window cannot be read.
-   */
-  private async windowEndOf(args: {
-    chainId: string;
-    root: Hex;
-    transaction: MultisigTransaction;
-  }): Promise<number | null> {
-    const guard = this.requestedGuardOf(args);
-    if (!(guard && args.transaction.executionDate)) {
-      return null;
-    }
-    try {
-      const { delay, expiry } = await this.safePolicyGuardRepository.getWindow({
-        chainId: args.chainId,
-        guard,
-      });
-      return (
-        toSecondsTimestamp(args.transaction.executionDate) + delay + expiry
-      );
-    } catch (error) {
-      this.loggingService.warn({
-        message: 'Could not read the window of a SafePolicyGuard',
-        chainId: args.chainId,
-        guard,
-        error: asError(error).message,
-      });
-      return null;
-    }
-  }
-
   /** The guard of each setup request, by safeTxHash. */
   private setupsOf(args: {
     chainId: string;
@@ -298,26 +163,6 @@ export class ConfigurationRequestsReader {
         return (
           configurations !== null &&
           configurationRoot(configurations) === args.root
-        );
-      },
-    });
-  }
-
-  /** The known guard {@link transaction} requests {@link root} on. */
-  private requestedGuardOf(args: {
-    chainId: string;
-    root: Hex;
-    transaction: MultisigTransaction;
-  }): Address | null {
-    return this.guardCallOf({
-      ...args,
-      matches: (data) => {
-        const decoded = this.safePolicyGuardDecoder.decodeFunctionData({
-          data,
-        });
-        return (
-          decoded.functionName === 'requestConfiguration' &&
-          decoded.args[0].toLowerCase() === args.root
         );
       },
     });

@@ -794,6 +794,28 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
+  describe('countBySpace', () => {
+    it('should count every request of the Space, across its Safes and transactions', async () => {
+      const first = storableRequest();
+      for (const request of [
+        first,
+        { ...first, safeTxHash: randomHash() },
+        storableRequest(),
+        storableRequest({ spaceId: await insertSpace() }),
+      ]) {
+        await repository.create(request);
+      }
+
+      await expect(repository.countBySpace(spaceId)).resolves.toBe(3);
+    });
+
+    it('should count nothing for a Space without requests', async () => {
+      await expect(repository.countBySpace(await insertSpace())).resolves.toBe(
+        0,
+      );
+    });
+  });
+
   describe('findRootsBySafe', () => {
     it('should return the stored roots of the given Safe only', async () => {
       const first = storableRequest();

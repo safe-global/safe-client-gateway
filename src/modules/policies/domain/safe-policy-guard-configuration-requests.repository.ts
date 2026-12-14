@@ -97,6 +97,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
     );
   }
 
+  public async countBySpace(spaceId: number): Promise<number> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    return await repository.countBy({ spaceId });
+  }
+
   /** The distinct roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;

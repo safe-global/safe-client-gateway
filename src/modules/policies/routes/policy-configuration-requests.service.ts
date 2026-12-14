@@ -3,7 +3,6 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { type Hex, isAddressEqual, zeroAddress } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
-import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
@@ -18,7 +17,6 @@ import type {
   CreatePolicyConfigurationRequestPayload,
   CreatePolicyConfigurationRequestResponse,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
-import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -30,7 +28,7 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
 
 @Injectable()
 export class PolicyConfigurationRequestsService {
-  private readonly maxPerSpaceSafe: number;
+  private readonly maxPerSpace: number;
 
   public constructor(
     @Inject(ISafePolicyGuardConfigurationRequestsRepository)
@@ -45,11 +43,9 @@ export class PolicyConfigurationRequestsService {
     private readonly verifier: PolicyConfigurationRequestVerifier,
     @Inject(IEntitlementEnforcement)
     private readonly entitlements: IEntitlementEnforcement,
-    @Inject(ConfigurationRequestsReader)
-    private readonly configurationRequestsReader: ConfigurationRequestsReader,
   ) {
-    this.maxPerSpaceSafe = this.configurationService.getOrThrow<number>(
-      'policies.maxConfigurationRequestsPerSpaceSafe',
+    this.maxPerSpace = this.configurationService.getOrThrow<number>(
+      'policies.maxConfigurationRequestsPerSpace',
     );
   }
 
@@ -101,7 +97,7 @@ export class PolicyConfigurationRequestsService {
       root,
       safeTxHash: args.payload.safeTxHash,
     });
-    await this.assertBelowCap({ spaceId: args.spaceId, safe: args.safe });
+    await this.assertBelowCap(args.spaceId);
 
     await this.configurationRequestsRepository.create({
       spaceId: args.spaceId,
@@ -181,22 +177,15 @@ export class PolicyConfigurationRequestsService {
   }
 
   /**
-   * Rejects a new request once the Safe holds the maximum number of active
-   * ones in the Space: queued, processing, in the delay or ready to apply.
-   * Closed requests stay stored but never count.
+   * Rejects a new request once the Space stores the maximum number of
+   * requests, across all its Safes and statuses.
    */
-  private async assertBelowCap(args: {
-    spaceId: Space['id'];
-    safe: SafeRef;
-  }): Promise<void> {
-    const active = await this.configurationRequestsReader.countActive({
-      spaceId: args.spaceId,
-      safe: args.safe,
-      now: toSecondsTimestamp(new Date()),
-    });
-    if (active >= this.maxPerSpaceSafe) {
+  private async assertBelowCap(spaceId: Space['id']): Promise<void> {
+    const stored =
+      await this.configurationRequestsRepository.countBySpace(spaceId);
+    if (stored >= this.maxPerSpace) {
       throw new HttpExceptionNoLog(
-        `This Safe only allows a maximum of ${this.maxPerSpaceSafe} active policy configuration requests in this space.`,
+        `This Workspace only allows a maximum of ${this.maxPerSpace} stored policy configuration requests.`,
         HttpStatus.BAD_REQUEST,
       );
     }
