@@ -78,6 +78,8 @@ export type ConfigurationRequest = {
   kind: ConfigurationRequestKind;
   /** The guard the request's Safe transaction calls `requestConfiguration` on. */
   guard: Address;
+  /** Whether {@link guard} is the Safe's guard or module guard now. */
+  isGuardEnabled: boolean;
   root: Hex;
   configurations: Array<PolicyConfiguration>;
   status: ConfigurationRequestStatus;

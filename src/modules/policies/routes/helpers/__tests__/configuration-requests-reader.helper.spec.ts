@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import { getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, zeroAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { getAllMultiSendDeployments } from '#/domain/common/utils/deployments';
@@ -219,6 +219,7 @@ describe('ConfigurationRequestsReader', () => {
     transactions: Array<MultisigTransaction>;
     queue?: Array<MultisigTransaction>;
     events?: PolicyIndexerRootEvents;
+    guard?: Address;
   }): void {
     configurationRequestsRepository.findTransactionsBySafes.mockResolvedValue(
       args.requests,
@@ -228,7 +229,12 @@ describe('ConfigurationRequestsReader', () => {
     );
     safeRepository.getSafe.mockImplementation(({ address }) =>
       Promise.resolve(
-        safeBuilder().with('address', address).with('nonce', safeNonce).build(),
+        safeBuilder()
+          .with('address', address)
+          .with('nonce', safeNonce)
+          .with('guard', args.guard ?? GUARD)
+          .with('moduleGuard', null)
+          .build(),
       ),
     );
     withTransactions(
@@ -341,6 +347,61 @@ describe('ConfigurationRequestsReader', () => {
     const [item] = await reader.read({ spaceId, safes: [safe], now });
 
     expect(item.guard).toBe(GUARD);
+  });
+
+  describe('the guard of a request', () => {
+    function withSafeGuards(args: {
+      guard: Address;
+      moduleGuard: Address | null;
+    }): void {
+      safeRepository.getSafe.mockImplementation(({ address }) =>
+        Promise.resolve(
+          safeBuilder()
+            .with('address', address)
+            .with('nonce', safeNonce)
+            .with('guard', args.guard)
+            .with('moduleGuard', args.moduleGuard)
+            .build(),
+        ),
+      );
+    }
+
+    it.each([
+      ['guard', { guard: GUARD, moduleGuard: null }],
+      ['module guard', { guard: zeroAddress, moduleGuard: GUARD }],
+    ])(
+      'should report a request on the Safe’s %s as enabled',
+      async (_, guards) => {
+        const safe = safeRef();
+        const request = storedRequest(safe);
+        arrange({
+          requests: [request],
+          transactions: [transactionOf(safe, request.safeTxHash)],
+        });
+        withSafeGuards(guards);
+
+        const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+        expect(item).toMatchObject({ guard: GUARD, isGuardEnabled: true });
+      },
+    );
+
+    it('should report a request on a guard the Safe no longer has as not enabled', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [transactionOf(safe, request.safeTxHash)],
+      });
+      withSafeGuards({
+        guard: getAddress(faker.finance.ethereumAddress()),
+        moduleGuard: zeroAddress,
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item).toMatchObject({ guard: GUARD, isGuardEnabled: false });
+    });
   });
 
   it('should leave out the Safe whose transactions could not be read, and report the others', async () => {
@@ -725,6 +786,7 @@ describe('ConfigurationRequestsReader', () => {
         transactions: [transaction],
         queue: [cancel],
         events: { ...noEvents(), roots: [root], configured: [configured] },
+        guard,
       });
 
       const [item] = await reader.read({ spaceId, safes: [safe], now });

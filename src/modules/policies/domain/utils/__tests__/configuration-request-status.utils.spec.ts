@@ -159,6 +159,7 @@ describe('resolveConfigurationRequests', () => {
     rejectedNonces?: Array<number>;
     queuedCalls?: Array<RootCall>;
     executedCalls?: Array<RootCall>;
+    enabledGuards?: Array<Address>;
   }): ReturnType<typeof resolveConfigurationRequests> {
     return resolveConfigurationRequests({
       safe,
@@ -166,6 +167,7 @@ describe('resolveConfigurationRequests', () => {
       requests: args.requests,
       transactions: new Map(args.transactions.map((tx) => [tx.safeTxHash, tx])),
       rejectedNonces: new Set(args.rejectedNonces ?? []),
+      enabledGuards: args.enabledGuards ?? [guard],
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
       executedCalls: args.executedCalls ?? [],
@@ -189,6 +191,7 @@ describe('resolveConfigurationRequests', () => {
         safeTxHash: request.safeTxHash,
         kind: 'request',
         guard,
+        isGuardEnabled: true,
         root: request.root,
         configurations: request.configurations,
         status: ConfigurationRequestStatus.Queued,
@@ -487,6 +490,28 @@ describe('resolveConfigurationRequests', () => {
       });
 
       expect(item.status).toBe(ConfigurationRequestStatus.Expired);
+    });
+
+    it('should keep the status of a request on a guard the Safe no longer has', () => {
+      const request = storedRequest();
+      const transaction = executedTransaction(request);
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+        events: events({
+          configured: [configuredBy(transaction, request.root, now - 1)],
+          applied: [closingEvent(request.root, block + 1, now)],
+        }),
+        enabledGuards: [],
+      });
+
+      expect(item).toMatchObject({
+        guard,
+        isGuardEnabled: false,
+        status: ConfigurationRequestStatus.Applied,
+      });
+      expect(item.transactions.apply).toHaveLength(1);
     });
 
     it('should report an applied root as applied, linking the apply', () => {
@@ -942,6 +967,30 @@ describe('resolveConfigurationRequests', () => {
           queuedCalls: [call],
         });
 
+        expect(item.transactions[kind]).toEqual([]);
+      },
+    );
+
+    it.each(['apply', 'cancel'] as const)(
+      'should not link a queued %s to a request on a guard the Safe no longer has',
+      (kind) => {
+        const request = storedRequest();
+        const transaction = executedTransaction(request);
+
+        const [item] = resolve({
+          requests: [request],
+          transactions: [transaction],
+          events: events({
+            configured: [configuredBy(transaction, request.root, now - 1)],
+          }),
+          queuedCalls: [queuedCall(kind, request.root)],
+          enabledGuards: [getAddress(faker.finance.ethereumAddress())],
+        });
+
+        expect(item).toMatchObject({
+          isGuardEnabled: false,
+          status: ConfigurationRequestStatus.Ready,
+        });
         expect(item.transactions[kind]).toEqual([]);
       },
     );

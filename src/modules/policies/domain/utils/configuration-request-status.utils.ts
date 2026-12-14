@@ -48,8 +48,12 @@ export type GuardRequest = StoredConfigurationRequest & { guard: Address };
  * Safe transactions of the Safe in one Ethereum transaction ran in nonce
  * order, so the last of them emitted the last of its events.
  *
+ * A request on a guard the Safe no longer has keeps its status, but no queued
+ * apply or cancel is linked to it: the Safe cannot act on that guard any more.
+ *
  * @param args.transactions The Safe transaction of each request, by safeTxHash.
  * @param args.rejectedNonces The nonces at which a rejection was executed.
+ * @param args.enabledGuards The Safe's guard and module guard, those set.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
  * @param args.executedCalls The applies and cancels the Safe executed last.
@@ -64,6 +68,7 @@ export function resolveConfigurationRequests(args: {
   requests: ReadonlyArray<GuardRequest>;
   transactions: ReadonlyMap<Hex, MultisigTransaction>;
   rejectedNonces: ReadonlySet<number>;
+  enabledGuards: ReadonlyArray<Address>;
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<RootCall>;
   executedCalls: ReadonlyArray<RootCall>;
@@ -102,6 +107,9 @@ export function resolveConfigurationRequests(args: {
       safeTxHash: request.safeTxHash,
       kind: ConfigurationRequestKind.Request,
       guard: request.guard,
+      isGuardEnabled: args.enabledGuards.some((guard) =>
+        isAddressEqual(guard, request.guard),
+      ),
       root: request.root,
       configurations: request.configurations,
       status: ConfigurationRequestStatus.Queued,
@@ -337,7 +345,7 @@ function windowStatus(args: {
  * the one holding the root on the guard, else the latest executed one whose event is
  * not indexed yet. Never a queued request, on which the call would revert, nor
  * the request the call is part of, as when a request again first invalidates
- * the root.
+ * the root, nor a request on a guard the Safe no longer has.
  */
 function ownerOf(
   requests: ReadonlyArray<ConfigurationRequest>,
@@ -347,6 +355,7 @@ function ownerOf(
     (request) =>
       request.root === call.root &&
       request.safeTxHash !== call.transaction.safeTxHash &&
+      request.isGuardEnabled &&
       request.status !== ConfigurationRequestStatus.Queued &&
       ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status) &&
       sameRoot(request, call),

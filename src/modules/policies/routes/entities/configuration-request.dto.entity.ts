@@ -89,6 +89,12 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
       'The guard the Safe transaction calls requestConfiguration on, directly or in a MultiSend batch',
   })
   public readonly guard!: Address;
+  @ApiProperty({
+    type: Boolean,
+    description:
+      "Whether the guard is the Safe's guard or module guard now. When false the request keeps its status, but no apply or cancel is linked to it and none can be made.",
+  })
+  public readonly isGuardEnabled!: boolean;
   @ApiProperty({ type: String })
   public readonly root!: Hex;
   @ApiProperty({ type: PolicyConfigurationDto, isArray: true })
