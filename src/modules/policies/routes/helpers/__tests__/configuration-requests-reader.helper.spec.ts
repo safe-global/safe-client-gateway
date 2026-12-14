@@ -63,6 +63,11 @@ const GUARD = faker.helpers.arrayElement(
   getSafePolicyGuardDeployments(CHAIN_ID),
 );
 
+const ALLOW_POLICY = getPolicyContracts(CHAIN_ID).find(
+  (contract) =>
+    getPolicyTypeOfContract(CHAIN_ID, contract) === PolicyType.Allow,
+) as Address;
+
 const configurationRequestsRepository = {
   findTransactionsBySafes: vi.fn(),
   deleteByTransaction: vi.fn(),
@@ -149,6 +154,22 @@ describe('ConfigurationRequestsReader', () => {
       .with('chainId', safe.chainId)
       .with('safeAddress', safe.address)
       .build();
+  }
+
+  /** A request allowing the Safe's own guard setters: a removal. */
+  function removalRequest(safe: SafeRef): StoredConfigurationRequest {
+    return {
+      ...storedRequest(safe),
+      configurations: ['setGuard(address)', 'setModuleGuard(address)'].map(
+        (signature) =>
+          policyConfigurationBuilder()
+            .with('target', safe.address)
+            .with('selector', toFunctionSelector(`function ${signature}`))
+            .with('operation', Operation.CALL)
+            .with('policy', ALLOW_POLICY)
+            .build(),
+      ),
+    };
   }
 
   function transactionOf(
@@ -889,11 +910,6 @@ describe('ConfigurationRequestsReader', () => {
   });
 
   describe('guard removal', () => {
-    const allowPolicy = getPolicyContracts(CHAIN_ID).find(
-      (contract) =>
-        getPolicyTypeOfContract(CHAIN_ID, contract) === PolicyType.Allow,
-    ) as Address;
-
     function setGuardOf(guard: Address): Hex {
       return encodeFunctionData({
         abi: SafeGuardManagerAbi,
@@ -910,18 +926,7 @@ describe('ConfigurationRequestsReader', () => {
       },
     ): { safe: SafeRef; appliedAt: number } {
       const safe = safeRef();
-      const request = {
-        ...storedRequest(safe),
-        configurations: ['setGuard(address)', 'setModuleGuard(address)'].map(
-          (signature) =>
-            policyConfigurationBuilder()
-              .with('target', safe.address)
-              .with('selector', toFunctionSelector(`function ${signature}`))
-              .with('operation', Operation.CALL)
-              .with('policy', allowPolicy)
-              .build(),
-        ),
-      };
+      const request = removalRequest(safe);
       const blockNumber = faker.number.int({ min: 1, max: 1_000_000 });
       const appliedAt = now - 10;
       const transaction = transactionOf(safe, request.safeTxHash, {
@@ -1365,6 +1370,55 @@ describe('ConfigurationRequestsReader', () => {
           1,
         );
         expect(safePolicyGuardRepository.getWindow).not.toHaveBeenCalled();
+      });
+
+      describe('an executed removal', () => {
+        function arrangeRemoval(slots: {
+          guard: Address;
+          moduleGuard: Address | null;
+        }): void {
+          const request = removalRequest(safe);
+          arrangeWithoutIndexer({
+            requests: [request],
+            transactions: [executedRequest(safe, request, now - 10 ** 9)],
+          });
+          safeRepository.getSafe.mockResolvedValue(
+            safeBuilder()
+              .with('address', safe.address)
+              .with('nonce', safeNonce)
+              .with('guard', slots.guard)
+              .with('moduleGuard', slots.moduleGuard)
+              .build(),
+          );
+        }
+
+        it('should count it, past its window, while its guard is the guard', async () => {
+          arrangeRemoval({ guard: GUARD, moduleGuard: null });
+
+          await expect(
+            reader.countActive({ spaceId, safe, now }),
+          ).resolves.toBe(1);
+          expect(safePolicyGuardRepository.getWindow).not.toHaveBeenCalled();
+        });
+
+        it('should count it while its guard is only the module guard', async () => {
+          arrangeRemoval({ guard: zeroAddress, moduleGuard: GUARD });
+
+          await expect(
+            reader.countActive({ spaceId, safe, now }),
+          ).resolves.toBe(1);
+        });
+
+        it('should not count it once its guard is off the Safe', async () => {
+          arrangeRemoval({
+            guard: getAddress(faker.finance.ethereumAddress()),
+            moduleGuard: null,
+          });
+
+          await expect(
+            reader.countActive({ spaceId, safe, now }),
+          ).resolves.toBe(0);
+        });
       });
 
       it('should fail when a Safe transaction cannot be read', async () => {

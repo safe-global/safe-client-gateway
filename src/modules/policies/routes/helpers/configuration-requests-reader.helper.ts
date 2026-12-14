@@ -24,6 +24,7 @@ import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-index
 import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
+  isGuardRemoval,
   type RootCall,
   resolveConfigurationRequests,
 } from '#/modules/policies/domain/utils/configuration-request-status.utils';
@@ -35,6 +36,7 @@ import {
 import { readTransactionQueue } from '#/modules/policies/routes/helpers/transaction-queue.helper';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { isTransactionNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
@@ -213,6 +215,14 @@ export class ConfigurationRequestsReader {
         ) {
           return false;
         }
+        if (isGuardRemoval(request.configurations, args.safe)) {
+          return this.isGuardOn({
+            safe: args.safe,
+            safeInfo,
+            request,
+            transaction,
+          });
+        }
         const closesAt = await this.windowEndOf({
           chainId: args.safe.chainId,
           root: request.root,
@@ -222,6 +232,30 @@ export class ConfigurationRequestsReader {
       }),
     );
     return isActive.filter(Boolean).length;
+  }
+
+  /**
+   * Whether the guard {@link args.transaction} requested its removal on is
+   * still on the Safe. An unknown guard counts as on, as an unknown window
+   * counts as open.
+   */
+  private isGuardOn(args: {
+    safe: SafeRef;
+    safeInfo: Pick<Safe, 'guard' | 'moduleGuard'>;
+    request: StoredConfigurationRequest;
+    transaction: MultisigTransaction;
+  }): boolean {
+    const guard = this.requestedGuardOf({
+      chainId: args.safe.chainId,
+      root: args.request.root,
+      transaction: args.transaction,
+    });
+    return (
+      guard === null ||
+      [args.safeInfo.guard, args.safeInfo.moduleGuard].some(
+        (slot) => slot !== null && isAddressEqual(slot, guard),
+      )
+    );
   }
 
   /**

@@ -224,7 +224,7 @@ function kindOf(
   if (args.setups.has(request.safeTxHash)) {
     return ConfigurationRequestKind.Setup;
   }
-  return isRemoval(request.configurations, args.safe)
+  return isGuardRemoval(request.configurations, args.safe)
     ? ConfigurationRequestKind.Removal
     : ConfigurationRequestKind.Request;
 }
@@ -233,7 +233,7 @@ function kindOf(
  * Whether {@link configurations} let the guard be taken off {@link safe}: they
  * allow its `setGuard` and `setModuleGuard`, which the guard otherwise blocks.
  */
-function isRemoval(
+export function isGuardRemoval(
   configurations: ReadonlyArray<PolicyConfiguration>,
   safe: SafeRef,
 ): boolean {
