@@ -80,7 +80,7 @@ if (!response.sent) {
 
 **Why:** `ValidationPipe` is generic over the schema (`ValidationPipe<T extends ZodType>` returning `z.infer<T>`), so one pipe covers every input shape in the repo and the schema stays the single source of truth. It throws `ZodErrorWithCode`, which `ZodErrorFilter` turns into a 422 — a hand-rolled pipe throwing something else bypasses that funnel and produces a different status code for the same class of failure.
 
-**Canonical example:** exactly two pipes exist. `src/validation/pipes/validation.pipe.ts` is the generic one, defaulting to `HttpStatus.UNPROCESSABLE_ENTITY` with the code overridable per call site. `src/modules/spaces/routes/pipes/space-id.pipe.ts` is the sanctioned custom case: it needs `ISpacesRepository` injected to resolve a Space UUID to its numeric primary key, so it is `@Injectable()`, rejects malformed input with a `BadRequestException` before touching the repository, and is referenced as `SpaceIdPipe` (the class) so Nest constructs it with its dependency.
+**Canonical example:** `src/validation/pipes/validation.pipe.ts` is the generic one, defaulting to `HttpStatus.UNPROCESSABLE_ENTITY` with the code overridable per call site. `src/routes/common/pipes/space-id.pipe.ts` is the sanctioned custom case: it needs `ISpacesRepository` injected to resolve a Space UUID to its numeric primary key, so it is `@Injectable()`, rejects malformed input with a `BadRequestException` before touching the repository, and is referenced as `SpaceIdPipe` (the class) so Nest constructs it with its dependency.
 
 ```ts
 // Don't — bare param access; nothing validates it

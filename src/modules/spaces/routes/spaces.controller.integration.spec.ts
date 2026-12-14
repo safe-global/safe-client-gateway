@@ -252,7 +252,9 @@ describe('SpacesController GET /v1/spaces/:id access', () => {
         const accessToken = sign(userId());
 
         const denied = await getSpace(spaceUuid, accessToken).expect(403);
-        const unknown = await getSpace(randomUUID(), accessToken).expect(403);
+        const unknown = await getSpace(faker.string.uuid(), accessToken).expect(
+          403,
+        );
 
         expect(denied.body).toEqual({
           statusCode: 403,

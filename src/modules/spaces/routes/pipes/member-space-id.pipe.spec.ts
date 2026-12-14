@@ -35,7 +35,7 @@ describe('MemberSpaceIdPipe', () => {
 
   it('should answer a UUID with no space as the caller not being a member', async () => {
     spacesRepositoryMock.findIdByUuid.mockRejectedValue(
-      new NotFoundException('Workspace not found.'),
+      new NotFoundException(faker.lorem.sentence()),
     );
 
     await expect(pipe.transform(faker.string.uuid())).rejects.toThrow(
