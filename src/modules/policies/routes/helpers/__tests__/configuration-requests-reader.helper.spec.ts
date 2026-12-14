@@ -420,22 +420,17 @@ describe('ConfigurationRequestsReader', () => {
       expect(safePolicyGuardRepository.getExpiry).not.toHaveBeenCalled();
     });
 
-    it('should leave the Safe out when it cannot be read', async () => {
+    it('should fail the read when it cannot be read', async () => {
       const safe = safeRef();
       const { request, transaction, events } = executedRequest(safe);
       arrange({ requests: [request], transactions: [transaction], events });
-      safePolicyGuardRepository.getExpiry.mockRejectedValue(
-        new Error('execution reverted'),
-      );
+      const error = new Error(faker.lorem.sentence());
+      safePolicyGuardRepository.getExpiry.mockRejectedValue(error);
 
       await expect(
         reader.read({ spaceId, safes: [safe], now }),
-      ).resolves.toEqual([]);
-      expect(loggingService.warn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: 'Could not read the configuration requests of a Safe',
-        }),
-      );
+      ).rejects.toThrow(error);
+      expect(loggingService.warn).not.toHaveBeenCalled();
     });
   });
 

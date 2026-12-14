@@ -51,6 +51,11 @@ const EXECUTED_TRANSACTIONS_TO_SCAN = 20;
  * Safe transaction, the Safe's nonce and queue, and the guard's root events -
  * and resolves it.
  */
+type SafeReading = Omit<
+  Parameters<typeof resolveConfigurationRequests>[0],
+  'expiries' | 'indexingGracePeriodMs' | 'now'
+>;
+
 @Injectable()
 export class ConfigurationRequestsReader {
   private readonly batchSize: number;
@@ -81,7 +86,8 @@ export class ConfigurationRequestsReader {
 
   /**
    * One item per stored request of {@link safes} that has a Safe transaction.
-   * A Safe whose transactions could not be read is left out and logged.
+   * A Safe whose transactions could not be read is left out and logged; a
+   * failed read of a guard's `EXPIRY()` fails the whole read.
    *
    * The Safes are read one after another, so that the upstream calls of each,
    * batched by `policies.batchSize`, stay within that cap.
@@ -114,22 +120,35 @@ export class ConfigurationRequestsReader {
         safe,
         requests: requests.filter((request) => isOfSafe(request, safe)),
         events: eventsOf(events, safe),
-        now: args.now,
       }),
     );
 
-    return results.flatMap((result, index) => {
-      if (result.status === 'fulfilled') {
-        return result.value;
+    const items: Array<ConfigurationRequest> = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        this.loggingService.warn({
+          message: 'Could not read the configuration requests of a Safe',
+          chainId: safes[index].chainId,
+          safeAddress: safes[index].address,
+          error: asError(result.reason).message,
+        });
+        continue;
       }
-      this.loggingService.warn({
-        message: 'Could not read the configuration requests of a Safe',
+      const expiries = await this.expiries({
         chainId: safes[index].chainId,
-        safeAddress: safes[index].address,
-        error: asError(result.reason).message,
+        requests: result.value.requests,
+        transactions: result.value.transactions,
       });
-      return [];
-    });
+      items.push(
+        ...resolveConfigurationRequests({
+          ...result.value,
+          expiries,
+          indexingGracePeriodMs: this.indexingGracePeriodMs,
+          now: args.now,
+        }),
+      );
+    }
+    return items;
   }
 
   /**
@@ -162,12 +181,12 @@ export class ConfigurationRequestsReader {
     }
   }
 
+  /** Everything an item of the Safe is resolved from, but its guards' expiries. */
   private async readSafe(args: {
     safe: SafeRef;
     requests: ReadonlyArray<StoredConfigurationRequest>;
     events: PolicyIndexerRootEvents;
-    now: number;
-  }): Promise<Array<ConfigurationRequest>> {
+  }): Promise<SafeReading> {
     const safeInfo = await this.safeRepository.getSafe({
       chainId: args.safe.chainId,
       address: args.safe.address,
@@ -189,20 +208,16 @@ export class ConfigurationRequestsReader {
       transactions,
       events: args.events,
     });
-    const [rejectedNonces, expiries] = await Promise.all([
-      this.rejectedNonces({
-        safe: args.safe,
-        safeNonce: safeInfo.nonce,
-        transactions: [...transactions.values()],
-      }),
-      this.expiries({ chainId: args.safe.chainId, requests, transactions }),
-    ]);
+    const rejectedNonces = await this.rejectedNonces({
+      safe: args.safe,
+      safeNonce: safeInfo.nonce,
+      transactions: [...transactions.values()],
+    });
 
-    return resolveConfigurationRequests({
+    return {
       safe: args.safe,
       safeNonce: safeInfo.nonce,
       requests,
-      expiries,
       transactions,
       rejectedNonces,
       events: args.events,
@@ -216,9 +231,7 @@ export class ConfigurationRequestsReader {
         transactions: executed,
         events: args.events,
       }),
-      indexingGracePeriodMs: this.indexingGracePeriodMs,
-      now: args.now,
-    });
+    };
   }
 
   /**
