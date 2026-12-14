@@ -13,6 +13,7 @@ import {
   type PendingImmediateGuardPolicies,
   PendingImmediateGuardPoliciesStatus,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import type { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
@@ -90,7 +91,7 @@ export class ImmediateGuardPoliciesMapper {
       return null;
     }
 
-    let configurations: PendingImmediateGuardPolicies['configurations'] | null;
+    let configurations: Array<PolicyConfiguration> | null;
     try {
       configurations = decodeConfigurations({
         decoder: this.safePolicyGuardDecoder,
@@ -120,7 +121,12 @@ export class ImmediateGuardPoliciesMapper {
           : PendingImmediateGuardPoliciesStatus.InSigning,
       safe: args.safe,
       guard: args.call.to,
-      configurations,
+      // Token metadata is filled in once every Safe is read, so all tokens are
+      // read at once.
+      configurations: configurations.map((configuration) => ({
+        ...configuration,
+        tokenMetadata: null,
+      })),
       transaction,
     };
   }
