@@ -506,8 +506,7 @@ export class ConfigurationRequestsReader {
 
   /**
    * The Safe's last executed transactions, when the indexer holds a request of
-   * it, whose apply or cancel it may not have reached yet. None when they
-   * cannot be read: the request then resolves from the indexed events alone.
+   * it, whose apply or cancel it may not have reached yet.
    */
   private async lastExecutedTransactions(args: {
     safe: SafeRef;
@@ -516,23 +515,12 @@ export class ConfigurationRequestsReader {
     if (args.events.configured.length === 0) {
       return [];
     }
-    try {
-      const page = await this.safeRepository.getMultisigTransactions({
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        limit: EXECUTED_TRANSACTIONS_TO_SCAN,
-      });
-      return page.results;
-    } catch (error) {
-      this.loggingService.warn({
-        message:
-          'Could not read the executed transactions of a Safe, resolving its configuration requests from the indexed events alone',
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        error: asError(error).message,
-      });
-      return [];
-    }
+    const page = await this.safeRepository.getMultisigTransactions({
+      chainId: args.safe.chainId,
+      safeAddress: args.safe.address,
+      limit: EXECUTED_TRANSACTIONS_TO_SCAN,
+    });
+    return page.results;
   }
 
   /**
