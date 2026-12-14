@@ -8,11 +8,9 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
 import type { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
-import { LimitReachedError } from '#/datasources/network/entities/errors/limit-reached.error';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { ZerionWalletPortfolioApi } from '#/modules/balances/datasources/zerion-wallet-portfolio-api.service';
-import type { ZerionRateLimiter } from '#/modules/zerion/datasources/zerion-rate-limiter.service';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const mockNetworkService = vi.mocked({
@@ -34,10 +32,6 @@ const mockLoggingService = {
 const mockHttpErrorFactory = vi.mocked({
   from: vi.fn(),
 } as MockedObject<HttpErrorFactory>);
-
-const mockZerionRateLimiter = vi.mocked({
-  assertWithinBudget: vi.fn(),
-} as unknown as MockedObject<ZerionRateLimiter>);
 
 const buildPortfolioResponse = (
   byChain: Record<string, number>,
@@ -81,11 +75,10 @@ describe('ZerionWalletPortfolioApi', () => {
       mockHttpErrorFactory,
       mockCacheService,
       mockLoggingService,
-      mockZerionRateLimiter,
     );
   });
 
-  it('returns the cached portfolio without a network call or budget check', async () => {
+  it('returns the cached portfolio without a network call', async () => {
     const cached = buildPortfolioResponse({ ethereum: 100 });
     mockCacheService.hGet.mockResolvedValue(JSON.stringify(cached));
 
@@ -98,7 +91,6 @@ describe('ZerionWalletPortfolioApi', () => {
     expect(
       result.data.attributes.positions_distribution_by_chain.ethereum,
     ).toBe(100);
-    expect(mockZerionRateLimiter.assertWithinBudget).not.toHaveBeenCalled();
     expect(mockNetworkService.get).not.toHaveBeenCalled();
   });
 
@@ -116,10 +108,6 @@ describe('ZerionWalletPortfolioApi', () => {
       isTestnet: false,
     });
 
-    expect(mockZerionRateLimiter.assertWithinBudget).toHaveBeenCalledWith({
-      datasource: 'wallet_portfolio',
-      address,
-    });
     expect(mockNetworkService.get).toHaveBeenCalledWith({
       url: `${zerionBaseUri}/v1/wallets/${address}/portfolio`,
       networkRequest: {
@@ -136,19 +124,6 @@ describe('ZerionWalletPortfolioApi', () => {
       ethereum: 42,
       polygon: 8,
     });
-  });
-
-  it('does not hit the network when over budget (degrade upstream)', async () => {
-    mockCacheService.hGet.mockResolvedValue(null);
-    mockZerionRateLimiter.assertWithinBudget.mockRejectedValue(
-      new LimitReachedError(),
-    );
-
-    await expect(
-      service.getPortfolio({ address, currency: 'usd', isTestnet: false }),
-    ).rejects.toThrow(LimitReachedError);
-    expect(mockNetworkService.get).not.toHaveBeenCalled();
-    expect(mockCacheService.hSet).not.toHaveBeenCalled();
   });
 
   it('throws ZodError on a malformed fresh 200 (never cached)', async () => {

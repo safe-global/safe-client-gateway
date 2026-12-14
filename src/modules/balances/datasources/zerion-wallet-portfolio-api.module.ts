@@ -5,10 +5,8 @@ import {
   IZerionWalletPortfolioApi,
   ZerionWalletPortfolioApi,
 } from '#/modules/balances/datasources/zerion-wallet-portfolio-api.service';
-import { ZerionModule } from '#/modules/zerion/zerion.module';
 
 @Module({
-  imports: [ZerionModule],
   providers: [
     HttpErrorFactory,
     { provide: IZerionWalletPortfolioApi, useClass: ZerionWalletPortfolioApi },
