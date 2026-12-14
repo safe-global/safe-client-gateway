@@ -3,7 +3,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
 import { IBridgeRepository } from '#/modules/bridge/domain/bridge.repository.interface';
 import { LiFiDecoder } from '#/modules/bridge/domain/contracts/decoders/lifi-decoder.helper';
-import type { BridgeStatus } from '#/modules/bridge/domain/entities/bridge-status.entity';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Token } from '#/modules/tokens/domain/entities/token.entity';
 import { ITokenRepository } from '#/modules/tokens/domain/token.repository.interface';
@@ -37,8 +36,14 @@ export class BridgeTransactionMapper {
   }): Promise<SwapTransactionInfo> {
     const decoded = this.liFiDecoder.decodeSwap(args.data);
 
-    const [recipient, fromToken, toToken] = await Promise.all([
-      args.addressLookups.getOrDefault(decoded.toAddress, ['CONTRACT']),
+    const [status, fromToken, toToken] = await Promise.all([
+      args.executionDate
+        ? this.bridgeRepository.getStatus({
+            fromChain: args.chainId,
+            txHash: decoded.transactionId,
+            toChain: args.chainId,
+          })
+        : null,
       this._getTokenInfo({
         tokenAddress: decoded.fromToken,
         chainId: args.chainId,
@@ -49,13 +54,11 @@ export class BridgeTransactionMapper {
       }),
     ]);
 
-    const executedSwapInfos = args.executionDate
-      ? await this.getExecutedSwapInfo({
-          chainId: args.chainId,
-          safeAddress: args.safeAddress,
-          decoded,
-        })
-      : null;
+    const recipient = await args.addressLookups.getOrDefault(
+      status?.toAddress ?? decoded.toAddress,
+      ['CONTRACT'],
+    );
+    const done = status?.status === 'DONE' ? status : null;
 
     return new SwapTransactionInfo({
       recipient,
@@ -69,8 +72,10 @@ export class BridgeTransactionMapper {
       fromToken,
       fromAmount: decoded.fromAmount.toString(),
       toToken,
-      toAmount: executedSwapInfos?.toAmount ?? decoded.toAmount.toString(),
-      lifiExplorerUrl: executedSwapInfos?.lifiExplorerUrl ?? null,
+      toAmount: done
+        ? (done.receiving.amount ?? '0')
+        : decoded.toAmount.toString(),
+      lifiExplorerUrl: done?.lifiExplorerLink ?? null,
     });
   }
 
@@ -83,17 +88,23 @@ export class BridgeTransactionMapper {
   }): Promise<BridgeAndSwapTransactionInfo | null> {
     const decoded = this.liFiDecoder.decodeBridgeAndMaybeSwap(args.data);
 
-    const [fromToken, recipient, info] = await Promise.all([
+    const [fromToken, status] = await Promise.all([
       this._getTokenInfo({
         tokenAddress: decoded.fromToken,
         chainId: args.chainId,
       }),
-      args.addressLookups.getOrDefault(decoded.toAddress, ['CONTRACT']),
-      this.getSwapAndBridgeInfo({
-        ...args,
-        decoded,
-      }),
+      args.executionDate
+        ? this.bridgeRepository.getStatus({
+            txHash: decoded.transactionId,
+            fromChain: args.chainId,
+          })
+        : null,
     ]);
+    const recipient = await args.addressLookups
+      .forChain(decoded.toChain.toString())
+      .getOrDefault(status?.toAddress ?? decoded.toAddress, ['CONTRACT']);
+    const done = status?.status === 'DONE' ? status : null;
+    const token = done?.receiving.token;
 
     return new BridgeAndSwapTransactionInfo({
       fromToken: new TokenInfo({
@@ -103,7 +114,27 @@ export class BridgeTransactionMapper {
       recipient,
       fromAmount: decoded.fromAmount.toString(),
       toChain: decoded.toChain.toString(),
-      ...info,
+      status: status?.status ?? 'AWAITING_EXECUTION',
+      substatus: status?.substatus ?? 'AWAITING_EXECUTION',
+      explorerUrl: done?.lifiExplorerLink ?? null,
+      toAmount: done ? (done.receiving.amount ?? '0') : null,
+      fees: decoded.fees
+        ? new BridgeFee({
+            tokenAddress: decoded.fees.tokenAddress,
+            integratorFee: decoded.fees.integratorFee.toString(),
+            lifiFee: decoded.fees.lifiFee.toString(),
+          })
+        : null,
+      toToken: token
+        ? new TokenInfo({
+            address: token.address,
+            decimals: token.decimals,
+            logoUri: token.logoURI,
+            name: token.name,
+            symbol: token.symbol,
+            trusted: true,
+          })
+        : null,
     });
   }
 
@@ -130,132 +161,5 @@ export class BridgeTransactionMapper {
       chainId: args.chainId,
       address: args.tokenAddress,
     });
-  }
-
-  private async getExecutedSwapInfo(args: {
-    chainId: string;
-    safeAddress: Address;
-    decoded: ReturnType<LiFiDecoder['decodeSwap']>;
-  }): Promise<{
-    toAmount: string;
-    lifiExplorerUrl: string;
-  } | null> {
-    const status = await this.bridgeRepository.getStatus({
-      fromChain: args.chainId,
-      txHash: args.decoded.transactionId,
-      toChain: args.chainId,
-    });
-
-    switch (status.status) {
-      case 'DONE':
-        return {
-          toAmount: status.receiving.amount ?? '0',
-          lifiExplorerUrl: status.lifiExplorerLink,
-        };
-      case 'FAILED':
-      case 'INVALID':
-      case 'NOT_FOUND':
-      case 'PENDING':
-        return null;
-    }
-  }
-
-  private async getSwapAndBridgeInfo(args: {
-    executionDate: Date | null;
-    chainId: string;
-    safeAddress: Address;
-    decoded: ReturnType<LiFiDecoder['decodeBridgeAndMaybeSwap']>;
-  }): Promise<{
-    toAmount: string | null;
-    fees: {
-      tokenAddress: Address;
-      integratorFee: string;
-      lifiFee: string;
-    } | null;
-    status: BridgeStatus['status'] | 'AWAITING_EXECUTION';
-    substatus: BridgeStatus['substatus'] | 'AWAITING_EXECUTION';
-    toToken: TokenInfo | null;
-    explorerUrl: string | null;
-  }> {
-    if (!args.executionDate) {
-      return Promise.resolve({
-        toAmount: null,
-        fees: args.decoded.fees
-          ? {
-              tokenAddress: args.decoded.fees.tokenAddress,
-              integratorFee: args.decoded.fees.integratorFee.toString(),
-              lifiFee: args.decoded.fees.lifiFee.toString(),
-            }
-          : null,
-        explorerUrl: null,
-        toToken: null,
-        status: 'AWAITING_EXECUTION',
-        substatus: 'AWAITING_EXECUTION',
-      });
-    }
-
-    const status = await this.bridgeRepository.getStatus({
-      txHash: args.decoded.transactionId,
-      fromChain: args.chainId,
-    });
-
-    switch (status.status) {
-      case 'DONE':
-        return {
-          toAmount: status.receiving.amount ?? '0',
-          fees: args.decoded.fees
-            ? {
-                integratorFee: args.decoded.fees.integratorFee.toString(),
-                lifiFee: args.decoded.fees.lifiFee.toString(),
-                tokenAddress: args.decoded.fees.tokenAddress,
-              }
-            : null,
-          status: status.status,
-          toToken: status.receiving.token
-            ? new TokenInfo({
-                address: status.receiving.token.address,
-                decimals: status.receiving.token.decimals,
-                logoUri: status.receiving.token.logoURI,
-                name: status.receiving.token.name,
-                symbol: status.receiving.token.symbol,
-                trusted: true,
-              })
-            : null,
-          explorerUrl: status.lifiExplorerLink,
-          substatus: status.substatus,
-        };
-      case 'FAILED':
-      case 'INVALID':
-      case 'NOT_FOUND':
-        return {
-          toAmount: null,
-          toToken: null,
-          fees: args.decoded.fees
-            ? {
-                integratorFee: args.decoded.fees.integratorFee.toString(),
-                lifiFee: args.decoded.fees.lifiFee.toString(),
-                tokenAddress: args.decoded.fees.tokenAddress,
-              }
-            : null,
-          explorerUrl: null,
-          status: status.status,
-          substatus: status.substatus,
-        };
-      case 'PENDING':
-        return {
-          toAmount: null,
-          toToken: null,
-          fees: args.decoded.fees
-            ? {
-                integratorFee: args.decoded.fees.integratorFee.toString(),
-                lifiFee: args.decoded.fees.lifiFee.toString(),
-                tokenAddress: args.decoded.fees.tokenAddress,
-              }
-            : null,
-          explorerUrl: null,
-          status: status.status,
-          substatus: status.substatus,
-        };
-    }
   }
 }

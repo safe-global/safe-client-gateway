@@ -75,6 +75,7 @@ export const BaseStatusDataSchema = z.object({
     ])
     .catch('UNKNOWN'),
   substatusMessage: NullableStringSchema,
+  toAddress: AddressSchema.nullish(),
 });
 
 export const BaseTransactionInfoSchema = z.object({
@@ -121,7 +122,6 @@ export const SuccessStatusDataSchema = BaseStatusDataSchema.extend({
   metadata: TransferMetadataSchema,
   bridgeExplorerLink: NullableStringSchema,
   fromAddress: AddressSchema,
-  toAddress: AddressSchema,
 });
 
 export const PendingStatusDataSchema = BaseStatusDataSchema.extend({
