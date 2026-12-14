@@ -24,7 +24,7 @@ export class FakeCacheService implements ICacheService, ICacheReadiness {
   }
 
   async deleteByKey(key: string): Promise<number> {
-    const deletedCount = key in this.cache ? 1 : 0;
+    const deletedCount = Object.hasOwn(this.cache, key) ? 1 : 0;
     delete this.cache[key];
     await this.hSet(
       FakeCacheService.invalidationTimeMsCacheDir(key),

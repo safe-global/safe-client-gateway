@@ -4,6 +4,7 @@ import type { MockedObject } from 'vitest';
 import { redisClientFactory } from '#/__tests__/redis-client.factory';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { RedisCacheService } from '#/datasources/cache/redis.cache.service';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { SiweApi } from '#/modules/siwe/datasources/siwe-api.service';
@@ -50,7 +51,7 @@ describe('SiweApi with Redis', () => {
   });
 
   function nonceKey(nonce: string): string {
-    return `auth_nonce_${nonce}`;
+    return CacheRouter.getAuthNonceCacheDir(nonce).key;
   }
 
   it('should store the nonce with the configured TTL', async () => {

@@ -6,7 +6,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage, type SiweMessage } from 'viem/siwe';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
-import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { SiweApi } from '#/modules/siwe/datasources/siwe-api.service';
 import { siweMessageBuilder } from '#/modules/siwe/domain/entities/__tests__/siwe-message.builder';
 import { SiweRepository } from '#/modules/siwe/domain/siwe.repository';
@@ -31,10 +31,6 @@ describe('SiweRepository', () => {
       fakeConfigurationService,
     );
   });
-
-  function nonceCacheDir(nonce: string): CacheDir {
-    return new CacheDir(`auth_nonce_${nonce}`, '');
-  }
 
   function buildMessage(nonce: string): SiweMessage {
     return siweMessageBuilder()
@@ -62,7 +58,7 @@ describe('SiweRepository', () => {
       );
 
       await expect(
-        fakeCacheService.hGet(nonceCacheDir(nonce)),
+        fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
       ).resolves.toBeNull();
     });
 
@@ -87,7 +83,7 @@ describe('SiweRepository', () => {
       ).rejects.toThrow(new UnauthorizedException('Invalid signature'));
 
       await expect(
-        fakeCacheService.hGet(nonceCacheDir(nonce)),
+        fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
       ).resolves.toBeNull();
     });
 
@@ -133,7 +129,7 @@ describe('SiweRepository', () => {
         ).rejects.toThrow(new UnauthorizedException('Invalid message'));
 
         await expect(
-          fakeCacheService.hGet(nonceCacheDir(nonce)),
+          fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
         ).resolves.toBeNull();
         // A valid message cannot reuse the nonce of the rejected one
         await expect(
@@ -151,9 +147,9 @@ describe('SiweRepository', () => {
         target.getValidatedSiweMessage({ message, signature }),
       ).rejects.toThrow(new UnauthorizedException('Invalid message'));
 
-      await expect(fakeCacheService.hGet(nonceCacheDir(nonce))).resolves.toBe(
-        nonce,
-      );
+      await expect(
+        fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
+      ).resolves.toBe(nonce);
     });
 
     it('should reject an unknown nonce', async () => {
@@ -163,6 +159,19 @@ describe('SiweRepository', () => {
 
       await expect(target.getValidatedSiweMessage(args)).rejects.toThrow(
         new UnauthorizedException('Invalid nonce'),
+      );
+
+      expect(fakeCacheService.keyCount()).toBe(0);
+    });
+
+    it('should reject a message the schema rejects as invalid, even with an unknown nonce', async () => {
+      const args = await sign({
+        ...buildMessage(faker.string.alphanumeric({ length: 17 })),
+        domain: faker.internet.domainName(),
+      });
+
+      await expect(target.getValidatedSiweMessage(args)).rejects.toThrow(
+        new UnauthorizedException('Invalid message'),
       );
 
       expect(fakeCacheService.keyCount()).toBe(0);

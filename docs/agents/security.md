@@ -81,7 +81,7 @@ The recovered-signature variant in the Rule: `src/modules/notifications/routes/v
 
 ### Replay protection on signed payloads
 
-**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server clears the moment it is read for verification, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
+**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server consumes before any other check, where only the caller whose delete removed the nonce may proceed, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
 
 **Why:** PR #2192 — device registration was replayable: a captured registration request could be resent indefinitely because nothing on the server side expired or single-used it.
 
