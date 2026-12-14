@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import type { Hex } from 'viem';
+import { getAddress, type Hex } from 'viem';
 import { Builder, type IBuilder } from '#/__tests__/builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import {
@@ -44,7 +44,7 @@ export function configurationRequestBuilder(): IBuilder<ConfigurationRequest> {
     })
     .with('safeTxHash', request.safeTxHash as Hex)
     .with('kind', ConfigurationRequestKind.Request)
-    .with('guard', null)
+    .with('guard', getAddress(faker.finance.ethereumAddress()))
     .with('root', configuration.root)
     .with('configurations', configuration.configurations)
     .with('status', ConfigurationRequestStatus.Queued)
