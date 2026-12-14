@@ -47,12 +47,10 @@ describe('ZerionCacheService', () => {
   });
 
   describe('invalidate', () => {
-    it('clears the wallet-portfolio, portfolio, and positions caches', async () => {
+    it('clears the portfolio and positions caches', async () => {
       await service.invalidate(address, TransactionEventType.INCOMING_TOKEN);
 
-      expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
-        CacheRouter.getZerionWalletPortfolioCacheKey({ address }),
-      );
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(2);
       expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
         CacheRouter.getPortfolioCacheKey({ address }),
       );
@@ -80,7 +78,7 @@ describe('ZerionCacheService', () => {
 
       await service.invalidate(address, 'refresh');
 
-      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(3);
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(2);
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         expect.stringContaining('redis down'),
       );
@@ -105,7 +103,7 @@ describe('ZerionCacheService', () => {
         service.invalidate(address, 'refresh'),
       ).resolves.toBeUndefined();
 
-      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(3);
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(2);
       expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         expect.stringContaining('redis down'),

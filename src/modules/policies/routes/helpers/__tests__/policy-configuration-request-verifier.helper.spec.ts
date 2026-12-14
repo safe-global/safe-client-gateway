@@ -5,6 +5,10 @@ import { getAddress, type Hex, keccak256, toHex, zeroAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import {
+  SAFE_QUEUE_SERVICE_MAX_LIMIT,
+  SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+} from '#/domain/common/constants';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSignature } from '#/domain/common/utils/__tests__/signatures.builder';
@@ -54,10 +58,18 @@ type Call = { operation: Operation; to: `0x${string}`; data: Hex };
 
 describe('PolicyConfigurationRequestVerifier', () => {
   const safeRepository: MockedObject<
-    Pick<ISafeRepository, 'getSafe' | 'getMultiSigTransaction'>
+    Pick<
+      ISafeRepository,
+      | 'getSafe'
+      | 'getMultiSigTransaction'
+      | 'getTransactionQueue'
+      | 'getMultisigTransactions'
+    >
   > = {
     getSafe: vi.fn(),
     getMultiSigTransaction: vi.fn(),
+    getTransactionQueue: vi.fn(),
+    getMultisigTransactions: vi.fn(),
   };
   const policyIndexerRepository: MockedObject<
     Pick<IPolicyIndexerRepository, 'getState' | 'clearState'>
@@ -213,13 +225,11 @@ describe('PolicyConfigurationRequestVerifier', () => {
 
   function rejection(
     message: `${PolicyConfigurationRequestErrorMessage}`,
+    status = HttpStatus.UNPROCESSABLE_ENTITY,
   ): HttpExceptionNoLog {
-    return new HttpExceptionNoLog(
-      message,
-      HttpStatus.UNPROCESSABLE_ENTITY,
-      undefined,
-      { code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message] },
-    );
+    return new HttpExceptionNoLog(message, status, undefined, {
+      code: POLICY_CONFIGURATION_REQUEST_ERROR_CODES[message],
+    });
   }
 
   const notSigned = rejection(
@@ -826,6 +836,293 @@ describe('PolicyConfigurationRequestVerifier', () => {
       policyIndexerRepository.getState.mockRejectedValue(error);
 
       await expect(verify({ safe, transaction })).rejects.toBe(error);
+    });
+  });
+
+  describe('assertDiscardable', () => {
+    const nowSeconds = faker.number.int({
+      min: 1_800_000_000,
+      max: 1_900_000_000,
+    });
+    const onChain = rejection(
+      'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+      HttpStatus.CONFLICT,
+    );
+    const queued = rejection(
+      "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
+      HttpStatus.CONFLICT,
+    );
+
+    function aRootOnChain(args: {
+      status: PolicyIndexerConfigurationRoot['status'];
+      expiresIn: number;
+    }): PolicyIndexerConfigurationRoot {
+      return policyIndexerConfigurationRootBuilder()
+        .with('chainId', CHAIN_ID)
+        .with('guard', GUARD)
+        .with('root', root)
+        .with('status', args.status)
+        .with('expiresAt', nowSeconds + args.expiresIn)
+        .build();
+    }
+
+    function stateWith(
+      roots: Array<PolicyIndexerConfigurationRoot>,
+    ): ReturnType<ReturnType<typeof policyIndexerResponseBuilder>['build']> {
+      return policyIndexerResponseBuilder().with('roots', roots).build();
+    }
+
+    function pageOf(
+      results: Array<MultisigTransaction>,
+    ): ReturnType<
+      ReturnType<typeof pageBuilder<MultisigTransaction>>['build']
+    > {
+      return pageBuilder<MultisigTransaction>()
+        .with('results', results)
+        .with('next', null)
+        .build();
+    }
+
+    function mockState(args: {
+      safe: Safe;
+      roots?: Array<PolicyIndexerConfigurationRoot>;
+      queue?: Array<MultisigTransaction>;
+      executed?: Array<MultisigTransaction>;
+    }): void {
+      safeRepository.getSafe.mockResolvedValue(args.safe);
+      policyIndexerRepository.clearState.mockResolvedValue();
+      policyIndexerRepository.getState.mockResolvedValue(
+        stateWith(args.roots ?? []),
+      );
+      safeRepository.getTransactionQueue.mockResolvedValue(
+        pageOf(args.queue ?? []),
+      );
+      safeRepository.getMultisigTransactions.mockResolvedValue(
+        pageOf(args.executed ?? []),
+      );
+    }
+
+    function assertDiscardable(safe: Safe): Promise<void> {
+      return verifierWith().assertDiscardable({
+        safe: { chainId: CHAIN_ID, address: safe.address },
+        root,
+      });
+    }
+
+    beforeEach(() => {
+      vi.resetAllMocks();
+      vi.useFakeTimers({ now: nowSeconds * 1_000 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should accept a root nothing requests, after reading the indexer again uncached', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+      expect(policyIndexerRepository.clearState).toHaveBeenCalledWith({
+        chainId: CHAIN_ID,
+        safeAddress: safe.address,
+      });
+      expect(policyIndexerRepository.getState).toHaveBeenCalledTimes(2);
+    });
+
+    it('should refuse a root the uncached state shows pending', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+      policyIndexerRepository.getState
+        .mockResolvedValueOnce(stateWith([]))
+        .mockResolvedValueOnce(
+          stateWith([
+            aRootOnChain({
+              status: 'PENDING',
+              expiresIn: faker.number.int({ min: 1, max: 86_400 }),
+            }),
+          ]),
+        );
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+    });
+
+    it.each([
+      [
+        'pending inside its window',
+        'PENDING',
+        faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['applied', 'APPLIED', -faker.number.int({ min: 1, max: 86_400 })],
+    ] as const)(
+      'should refuse a root %s on the guard, from the cached state',
+      async (_, status, expiresIn) => {
+        const safe = aSafe();
+        mockState({ safe, roots: [aRootOnChain({ status, expiresIn })] });
+
+        await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+        expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'pending past its window',
+        'PENDING',
+        -faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['invalidated', 'INVALIDATED', faker.number.int({ min: 1, max: 86_400 })],
+    ] as const)(
+      'should accept a root %s on the guard, from the cached state',
+      async (_, status, expiresIn) => {
+        const safe = aSafe();
+        mockState({ safe, roots: [aRootOnChain({ status, expiresIn })] });
+
+        await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+        expect(policyIndexerRepository.clearState).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should refuse a root a queued transaction requests, reading one page of the queue', async () => {
+      const safe = aSafe();
+      mockState({ safe, queue: [await aQueuedRequest(safe)] });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(queued);
+      expect(safeRepository.getTransactionQueue).toHaveBeenCalledTimes(1);
+      expect(safeRepository.getTransactionQueue).toHaveBeenCalledWith({
+        chainId: CHAIN_ID,
+        safe,
+        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+      });
+    });
+
+    it('should refuse a root both live on the guard and queued as on-chain', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        roots: [
+          aRootOnChain({
+            status: 'PENDING',
+            expiresIn: faker.number.int({ min: 1, max: 86_400 }),
+          }),
+        ],
+        queue: [await aQueuedRequest(safe)],
+      });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+    });
+
+    it('should refuse a root a queued MultiSend batch requests', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        queue: [
+          await aBatchedRequest({
+            safe,
+            calls: [anUnrelatedCall(), aRequestCall()],
+          }),
+        ],
+      });
+
+      await expect(assertDiscardable(safe)).rejects.toThrow(queued);
+    });
+
+    it.each([
+      [
+        'targets no policy guard',
+        async (safe: Safe): Promise<MultisigTransaction> =>
+          await aQueuedRequest(safe, {
+            call: aRequestCall(getAddress(faker.finance.ethereumAddress())),
+          }),
+      ],
+      [
+        'was replaced by an executed nonce',
+        async (safe: Safe): Promise<MultisigTransaction> => ({
+          ...(await aQueuedRequest(safe)),
+          nonce: safe.nonce - 1,
+        }),
+      ],
+    ])('should accept a root whose queued request %s', async (_, build) => {
+      const safe = { ...aSafe(), nonce: faker.number.int({ min: 1, max: 99 }) };
+      mockState({ safe, queue: [await build(safe)] });
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['succeeded', true],
+      ['has no known outcome', null],
+    ])(
+      'should refuse a root whose request executed within the indexer lag and %s',
+      async (_, isSuccessful) => {
+        const safe = aSafe();
+        mockState({
+          safe,
+          executed: [
+            { ...(await aQueuedRequest(safe)), isExecuted: true, isSuccessful },
+          ],
+        });
+
+        await expect(assertDiscardable(safe)).rejects.toThrow(onChain);
+      },
+    );
+
+    it('should accept a root whose request executed within the indexer lag but reverted', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        executed: [
+          {
+            ...(await aQueuedRequest(safe)),
+            isExecuted: true,
+            isSuccessful: false,
+          },
+        ],
+      });
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+    });
+
+    it('should read the executions within the indexer lag', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+
+      await assertDiscardable(safe);
+      expect(safeRepository.getMultisigTransactions).toHaveBeenCalledWith({
+        chainId: CHAIN_ID,
+        safeAddress: safe.address,
+        executionDateGte: new Date(
+          (nowSeconds - indexerLagSeconds) * 1_000,
+        ).toISOString(),
+        limit: SAFE_TRANSACTION_SERVICE_MAX_LIMIT,
+      });
+    });
+
+    it('should accept a root whose recent executions do not request it', async () => {
+      const safe = aSafe();
+      mockState({
+        safe,
+        executed: [
+          {
+            ...(await aQueuedRequest(safe, { call: anUnrelatedCall() })),
+            isExecuted: true,
+          },
+        ],
+      });
+
+      await expect(assertDiscardable(safe)).resolves.toBeUndefined();
+    });
+
+    it('should forward a policy indexer failure', async () => {
+      const safe = aSafe();
+      mockState({ safe });
+      const error = new DataSourceError(
+        faker.lorem.sentence(),
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      policyIndexerRepository.getState.mockRejectedValue(error);
+
+      await expect(assertDiscardable(safe)).rejects.toBe(error);
     });
   });
 });

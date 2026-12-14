@@ -19,13 +19,14 @@ import type { TransactionEventType } from '#/modules/hooks/routes/entities/event
 export type ZerionCacheInvalidationSource = TransactionEventType | 'refresh';
 
 /**
- * Owns invalidation of the three Zerion-backed portfolio caches for a Safe:
- * wallet-portfolio (`/v2/safes` overview), the portfolio route, and positions.
+ * Owns invalidation of the two Zerion-backed portfolio caches for a Safe: the
+ * portfolio snapshot (read by GET /v1/portfolio, `/v2/safes` and the portfolio
+ * summaries) and positions.
  *
- * All three serve views of the same Zerion aggregation, so a state change for
- * the Safe (an on-chain event, or a manual refresh) must clear them together —
- * clearing only one would leave the others serving the stale snapshot until
- * their TTLs expire.
+ * Both serve views of the same Zerion aggregation, so a state change for the
+ * Safe (an on-chain event, or a manual refresh) must clear them together —
+ * clearing only one would leave the other serving the stale snapshot until
+ * its TTL expires.
  */
 @Injectable()
 export class ZerionCacheService {
@@ -63,7 +64,6 @@ export class ZerionCacheService {
     // Recorded before the deletes, so a refetch racing them still sees it.
     await this.recordClearedAt(address, source);
     const keys = [
-      CacheRouter.getZerionWalletPortfolioCacheKey({ address }),
       CacheRouter.getPortfolioCacheKey({ address }),
       CacheRouter.getZerionPositionsCacheKey({ safeAddress: address }),
     ];
