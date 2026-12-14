@@ -19,6 +19,7 @@ import { portfolioSnapshotBuilder } from '#/modules/portfolio/domain/entities/__
 import { tokenBalanceBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-balance.builder';
 import { tokenInfoBuilder } from '#/modules/portfolio/domain/entities/__tests__/token-info.builder';
 import type { PortfolioSnapshot } from '#/modules/portfolio/domain/entities/portfolio-snapshot.entity';
+import { SafeValuationHelper } from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
 import type { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
 import { sumDecimalStrings } from '#/modules/portfolio/domain/portfolio-totals';
 import { PortfolioSummariesV2Service } from '#/modules/portfolio/routes/v2/portfolio-summaries.v2.service';
@@ -115,14 +116,17 @@ describe('PortfolioSummariesV2Service', () => {
 
   const buildService = (): PortfolioSummariesV2Service =>
     new PortfolioSummariesV2Service(
-      mockChainsRepository,
-      mockSafeRepository,
-      mockZerionRepository,
-      mockPortfolioRepository,
-      mockBalancesRepository,
+      new SafeValuationHelper(
+        mockChainsRepository,
+        mockSafeRepository,
+        mockZerionRepository,
+        mockPortfolioRepository,
+        mockBalancesRepository,
+        fakeConfigurationService,
+        mockLoggingService,
+      ),
       new PortfolioSummaryMapper(),
       fakeConfigurationService,
-      mockLoggingService,
     );
 
   beforeEach(() => {
@@ -338,6 +342,7 @@ describe('PortfolioSummariesV2Service', () => {
     expect(mockLoggingService.warn).toHaveBeenCalledWith(
       expect.objectContaining({
         type: LogType.PortfolioDegradedServe,
+        source: 'PortfolioSummariesV2Service',
         safeAddress: address,
         balanceSource: 'balances_repo',
       }),
