@@ -70,6 +70,7 @@ export function pendingDelayedGuardPoliciesBuilder(): IBuilder<PendingDelayedGua
     .with('guard', getAddress(faker.finance.ethereumAddress()))
     .with('root', configurationRoot(configurations))
     .with('configurations', withNullTokenMetadata(configurations))
+    .with('requestedAt', readyAt - faker.number.int({ min: 60, max: 86_400 }))
     .with('readyAt', readyAt)
     .with('expiresAt', readyAt + faker.number.int({ min: 60, max: 86_400 }))
     .with('transaction', null)

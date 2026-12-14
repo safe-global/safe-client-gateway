@@ -256,6 +256,7 @@ describe('applicationWindowOf', () => {
 
     expect(applicationWindowOf(onChain)).toStrictEqual({
       guard: onChain.guard,
+      requestedAt: onChain.requestedAt,
       readyAt: onChain.readyAt,
       expiresAt: onChain.expiresAt,
     });
@@ -315,6 +316,7 @@ describe('delayed changes', () => {
   describe('queuedApplyStatus', () => {
     const window: ApplicationWindow = {
       guard,
+      requestedAt: now - 3_540,
       readyAt: now + 60,
       expiresAt: now + 3_660,
     };

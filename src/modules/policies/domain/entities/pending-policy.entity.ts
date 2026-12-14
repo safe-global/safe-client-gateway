@@ -143,6 +143,11 @@ export type PendingDelayedGuardPolicies = {
   root: Hex;
   /** `null` when CGW does not know the configurations behind the root. */
   configurations: Array<PendingPolicyConfiguration> | null;
+  /**
+   * Unix seconds of the block `requestConfiguration` executed in; `null` until
+   * requested, or when the request was not indexed.
+   */
+  requestedAt: number | null;
   /** Unix seconds `applyConfiguration` is valid from; `null` until requested. */
   readyAt: number | null;
   /** Unix seconds the application window closes; `null` until requested. */
