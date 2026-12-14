@@ -417,6 +417,31 @@ describe('PolicyConfigurationRequestsService', () => {
     });
   });
 
+  describe('getUsage', () => {
+    it('should return the stored count and the limit of the space', async () => {
+      const stored = faker.number.int({ min: 0, max: maxPerSpace });
+      configurationRequestsRepository.countBySpace.mockResolvedValue(stored);
+
+      await expect(
+        target.getUsage({ spaceId, authPayload: request.authPayload }),
+      ).resolves.toStrictEqual({ stored, limit: maxPerSpace });
+      expect(configurationRequestsRepository.countBySpace).toHaveBeenCalledWith(
+        spaceId,
+      );
+    });
+
+    it('should reject a caller who is not a member of the space', async () => {
+      membersRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        target.getUsage({ spaceId, authPayload: request.authPayload }),
+      ).rejects.toThrow('User is not a member of this workspace');
+      expect(
+        configurationRequestsRepository.countBySpace,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
   describe('delete', () => {
     const root = configurationRoot([policyConfigurationBuilder().build()]);
 

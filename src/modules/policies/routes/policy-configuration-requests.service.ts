@@ -13,6 +13,7 @@ import {
 } from '#/modules/policies/domain/policy-deployments.constants';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
+import type { ConfigurationRequestsUsageDto } from '#/modules/policies/routes/entities/configuration-requests-usage.dto.entity';
 import type {
   CreatePolicyConfigurationRequestPayload,
   CreatePolicyConfigurationRequestResponse,
@@ -47,6 +48,25 @@ export class PolicyConfigurationRequestsService {
     this.maxPerSpace = this.configurationService.getOrThrow<number>(
       'policies.maxConfigurationRequestsPerSpace',
     );
+  }
+
+  /**
+   * How many configuration requests the Space stores, and the most it may
+   * store, so a client can refuse a change before it is signed.
+   */
+  public async getUsage(args: {
+    spaceId: Space['id'];
+    authPayload: AuthPayload;
+  }): Promise<ConfigurationRequestsUsageDto> {
+    const userId = getAuthenticatedUserIdOrFail(args.authPayload);
+    await assertMember(this.membersRepository, args.spaceId, userId);
+
+    return {
+      stored: await this.configurationRequestsRepository.countBySpace(
+        args.spaceId,
+      ),
+      limit: this.maxPerSpace,
+    };
   }
 
   /**
