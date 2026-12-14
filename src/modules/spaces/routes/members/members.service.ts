@@ -5,11 +5,11 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
+import type { InviteEmailRecipient } from '#/modules/spaces/domain/entities/invite-email-recipient.entity';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { assertAdmin } from '#/modules/spaces/domain/space-assert.utils';
 import type { AcceptInviteDto } from '#/modules/spaces/routes/members/entities/accept-invite.dto.entity';
 import type { Invitation } from '#/modules/spaces/routes/members/entities/invitation.entity';
-import type { InviteEmailRecipient } from '#/modules/spaces/routes/members/entities/invite-email-recipient.entity';
 import type { InviteUsersDto } from '#/modules/spaces/routes/members/entities/invite-users.dto.entity';
 import type {
   MemberDto,
@@ -26,7 +26,6 @@ import {
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import {
   assertWithinInviteLimit,
-  INVITE_RESEND_COOLDOWN_MS,
   uniqueInvitees,
 } from '#/modules/users/domain/members/invite-limit.rules';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
@@ -38,6 +37,7 @@ import {
 export class MembersService {
   private readonly maxInvites: number;
   private readonly inviteTtlMs: number;
+  private readonly inviteCooldownMs: number;
 
   public constructor(
     @Inject(IMembersRepository)
@@ -53,6 +53,10 @@ export class MembersService {
     this.inviteTtlMs = this.configurationService.getOrThrow<number>(
       'spaces.invite.ttlMs',
     );
+    this.inviteCooldownMs =
+      this.configurationService.getOrThrow<number>(
+        'spaces.invite.emails.cooldownSeconds',
+      ) * 1_000;
   }
 
   /**
@@ -172,7 +176,7 @@ export class MembersService {
     const renewed = await this.membersRepository.renewInvite({
       memberId: id,
       inviteExpiresAt: new Date(Date.now() + this.inviteTtlMs),
-      notRenewedSince: new Date(Date.now() - INVITE_RESEND_COOLDOWN_MS),
+      notRenewedSince: new Date(Date.now() - this.inviteCooldownMs),
       spaceId: args.spaceId,
       spaceUuid: space.uuid,
       targetUserId: args.userId,

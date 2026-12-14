@@ -1076,6 +1076,11 @@ export default () => ({
           process.env.SPACES_INVITE_EMAILS_MAX_PER_WORKSPACE ?? `${100}`,
           10,
         ),
+        /** How long after an invitation email the same invitee is not emailed again. */
+        cooldownSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_COOLDOWN_SECONDS ?? `${60}`,
+          10,
+        ),
         /** Invitation emails one invitee may receive from one Workspace per window. */
         maxPerInvitee: Number.parseInt(
           process.env.SPACES_INVITE_EMAILS_MAX_PER_INVITEE ?? `${5}`,

@@ -38,6 +38,7 @@ import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
 const MAX_INVITES = 10;
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const INVITE_COOLDOWN_SECONDS = faker.number.int({ min: 30, max: 120 });
 
 const membersRepositoryMock = {
   findOne: vi.fn(),
@@ -80,6 +81,8 @@ describe('MembersService', () => {
           return MAX_INVITES;
         case 'spaces.invite.ttlMs':
           return INVITE_TTL_MS;
+        case 'spaces.invite.emails.cooldownSeconds':
+          return INVITE_COOLDOWN_SECONDS;
         default:
           throw new Error(`Unexpected config key: ${key}`);
       }
@@ -703,7 +706,9 @@ describe('MembersService', () => {
         expect(membersRepositoryMock.renewInvite).toHaveBeenCalledWith({
           memberId: targetMember.id,
           inviteExpiresAt: new Date(now.getTime() + INVITE_TTL_MS),
-          notRenewedSince: new Date(now.getTime() - 60_000),
+          notRenewedSince: new Date(
+            now.getTime() - INVITE_COOLDOWN_SECONDS * 1_000,
+          ),
           spaceId,
           spaceUuid,
           targetUserId: userId,

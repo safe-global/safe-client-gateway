@@ -9,12 +9,11 @@ import { nameBuilder } from '#/domain/common/entities/name.builder';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { SesEmailQueueService } from '#/modules/email/ses/ses-email-queue.service';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
+import { inviteEmailRecipientBuilder } from '#/modules/spaces/domain/entities/__tests__/invite-email-recipient.builder';
 import { spaceBuilder } from '#/modules/spaces/domain/entities/__tests__/space.entity.db.builder';
 import type { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
-import { inviteEmailRecipientBuilder } from '#/modules/spaces/routes/members/entities/__tests__/invite-email-recipient.builder';
 import { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
 import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
-import { INVITE_RESEND_COOLDOWN_SECONDS } from '#/modules/users/domain/members/invite-limit.rules';
 
 const BASE_URI = 'https://app.safe.global';
 const INVITE_URL = 'https://app.safe.global/welcome/spaces';
@@ -37,6 +36,7 @@ describe('SpaceInviteEmailService', () => {
   let workspaceName: string;
   let maxEmailsPerWorkspace: number;
   let maxEmailsPerInvitee: number;
+  let cooldownSeconds: number;
   let emailWindowSeconds: number;
   let fakeConfigurationService: FakeConfigurationService;
   let fakeCacheService: FakeCacheService;
@@ -62,12 +62,17 @@ describe('SpaceInviteEmailService', () => {
     spaceEncryptionServiceMock = createMockSpaceEncryptionService();
     maxEmailsPerWorkspace = faker.number.int({ min: 5, max: 10 });
     maxEmailsPerInvitee = faker.number.int({ min: 2, max: 4 });
+    cooldownSeconds = faker.number.int({ min: 30, max: 120 });
     emailWindowSeconds = faker.number.int({ min: 3_600, max: 86_400 });
     fakeConfigurationService = new FakeConfigurationService();
     fakeConfigurationService.set('safeWebApp.baseUri', BASE_URI);
     fakeConfigurationService.set(
       'spaces.invite.emails.maxPerWorkspace',
       maxEmailsPerWorkspace,
+    );
+    fakeConfigurationService.set(
+      'spaces.invite.emails.cooldownSeconds',
+      cooldownSeconds,
     );
     fakeConfigurationService.set(
       'spaces.invite.emails.maxPerInvitee',
@@ -147,7 +152,7 @@ describe('SpaceInviteEmailService', () => {
           spaceId,
           userId: recipient.userId,
         }),
-        INVITE_RESEND_COOLDOWN_SECONDS,
+        cooldownSeconds,
         0,
       );
       expect(loggingServiceMock.info).toHaveBeenCalledWith(

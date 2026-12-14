@@ -12,10 +12,10 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import { SesEmailQueueService } from '#/modules/email/ses/ses-email-queue.service';
+import type { InviteEmailRecipient } from '#/modules/spaces/domain/entities/invite-email-recipient.entity';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
-import type { InviteEmailRecipient } from '#/modules/spaces/routes/members/entities/invite-email-recipient.entity';
 import {
   renderSpaceInviteEmailHtml,
   renderSpaceInviteEmailText,
@@ -23,7 +23,6 @@ import {
   SPACE_INVITE_PATH,
 } from '#/modules/spaces/routes/members/templates/space-invite-email.template';
 import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
-import { INVITE_RESEND_COOLDOWN_SECONDS } from '#/modules/users/domain/members/invite-limit.rules';
 
 /**
  * Builds and enqueues space invite emails from a Workspace: per invitee at
@@ -35,6 +34,7 @@ export class SpaceInviteEmailService {
   private readonly inviteUrl: string;
   private readonly maxEmailsPerWorkspace: number;
   private readonly maxEmailsPerInvitee: number;
+  private readonly cooldownSeconds: number;
   private readonly emailWindowSeconds: number;
 
   constructor(
@@ -56,6 +56,9 @@ export class SpaceInviteEmailService {
     this.inviteUrl = new URL(SPACE_INVITE_PATH, baseUri).toString();
     this.maxEmailsPerWorkspace = this.configurationService.getOrThrow<number>(
       'spaces.invite.emails.maxPerWorkspace',
+    );
+    this.cooldownSeconds = this.configurationService.getOrThrow<number>(
+      'spaces.invite.emails.cooldownSeconds',
     );
     this.maxEmailsPerInvitee = this.configurationService.getOrThrow<number>(
       'spaces.invite.emails.maxPerInvitee',
@@ -145,7 +148,7 @@ export class SpaceInviteEmailService {
           spaceId: args.spaceId,
           userId,
         }),
-      ttlSeconds: INVITE_RESEND_COOLDOWN_SECONDS,
+      ttlSeconds: this.cooldownSeconds,
       max: 1,
     });
     const withinInviteeLimit = await this.claimEach({

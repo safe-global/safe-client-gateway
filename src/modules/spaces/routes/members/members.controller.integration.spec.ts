@@ -13,6 +13,11 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { createSpaceForSigner } from '#/__tests__/util/space-fixtures';
 import configuration from '#/config/entities/__tests__/configuration';
+import { CacheRouter } from '#/datasources/cache/cache.router';
+import {
+  CacheService,
+  type ICacheService,
+} from '#/datasources/cache/cache.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { DB_MAX_SAFE_INTEGER } from '#/domain/common/constants';
@@ -28,11 +33,14 @@ import type { InviteUserInput } from '#/modules/users/domain/entities/invite-use
 
 const INVITE_RATE_LIMIT_MAX = 2;
 const MAX_EMAILS_PER_WORKSPACE = 1;
+const EMAIL_LIMIT_MESSAGE =
+  'This workspace has reached its limit of invitation emails. Try again later.';
 
 describe('MembersController invitation limits', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
   let postgresDatabaseService: PostgresDatabaseService;
+  let cacheService: ICacheService;
 
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
   const testDbFactory = new TestDbFactory();
@@ -70,7 +78,10 @@ describe('MembersController invitation limits', () => {
           },
           rateLimit: {
             ...defaultConfiguration.spaces.rateLimit,
-            invites: { max: INVITE_RATE_LIMIT_MAX, windowSeconds: 60 },
+            invites: {
+              max: INVITE_RATE_LIMIT_MAX,
+              windowSeconds: faker.number.int({ min: 60, max: 600 }),
+            },
           },
         },
       }),
@@ -91,6 +102,7 @@ describe('MembersController invitation limits', () => {
     });
     jwtService = moduleFixture.get(IJwtService);
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+    cacheService = moduleFixture.get(CacheService);
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
   });
@@ -190,12 +202,30 @@ describe('MembersController invitation limits', () => {
       ),
     })
       .expect(HttpStatus.TOO_MANY_REQUESTS)
-      .expect(({ body }) =>
-        expect(body.message).toBe(
-          'This workspace has reached its limit of invitation emails. Try again later.',
-        ),
-      );
+      .expect(({ body }) => expect(body.message).toBe(EMAIL_LIMIT_MESSAGE));
 
     await expect(memberCount({ spaceUuid, accessToken })).resolves.toBe(1);
+  });
+
+  it('refuses to renew an email invite once the Workspace reached its invitation email limit', async () => {
+    const { accessToken, spaceUuid, spaceId } = await createSpace();
+    const invitation = await invite({
+      spaceUuid,
+      accessToken,
+      users: [emailInviteUserDtoBuilder().build()],
+    }).expect(HttpStatus.CREATED);
+    await cacheService.setCounter(
+      CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(spaceId),
+      MAX_EMAILS_PER_WORKSPACE,
+      faker.number.int({ min: 60, max: 600 }),
+    );
+
+    await request(app.getHttpServer())
+      .post(
+        `/v1/spaces/${spaceUuid}/members/${invitation.body[0].userId}/invite/renew`,
+      )
+      .set('Cookie', [`access_token=${accessToken}`])
+      .expect(HttpStatus.TOO_MANY_REQUESTS)
+      .expect(({ body }) => expect(body.message).toBe(EMAIL_LIMIT_MESSAGE));
   });
 });
