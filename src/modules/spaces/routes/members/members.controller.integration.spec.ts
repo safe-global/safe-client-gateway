@@ -15,6 +15,7 @@ import { createSpaceForSigner } from '#/__tests__/util/space-fixtures';
 import configuration from '#/config/entities/__tests__/configuration';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
+import { DB_MAX_SAFE_INTEGER } from '#/domain/common/constants';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
@@ -166,7 +167,7 @@ describe('MembersController invitation limits', () => {
     const renew = (): request.Test =>
       request(app.getHttpServer())
         .post(
-          `/v1/spaces/${spaceUuid}/members/${faker.number.int({ min: 1_000_000 })}/invite/renew`,
+          `/v1/spaces/${spaceUuid}/members/${faker.number.int({ min: 1_000_000, max: DB_MAX_SAFE_INTEGER })}/invite/renew`,
         )
         .set('Cookie', [`access_token=${accessToken}`]);
 
