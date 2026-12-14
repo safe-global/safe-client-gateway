@@ -46,7 +46,7 @@ function decodeParams(data: unknown): DecodedParams {
 
 **Why:** a wrong assertion doesn't fail where it's written — it fails later, as a raw `TypeError`, at whatever line first dereferences the value, far from the place that actually got it wrong.
 
-**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts`'s `getValidatedSiweMessage` narrows instead of asserting — `const cachedNonce = await this.siweApi.getNonce(...); if (!cachedNonce) { throw new UnauthorizedException('Invalid nonce'); }`. Biome's `noNonNullAssertion` already warns on `!` in production code today (the same test override above turns it off there). Zero non-null assertions (`!.`) exist in prod `src/` today — freeze it. See api-dtos-and-validation.md's "One error funnel per layer" rule for which error type a given layer throws instead of asserting.
+**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts`'s `getValidatedSiweMessage` narrows instead of asserting — `const result = this.siweMessageSchema.safeParse(args.message); if (!result.success) { throw new UnauthorizedException('Invalid message'); }`, then reads `result.data`. Biome's `noNonNullAssertion` already warns on `!` in production code today (the same test override above turns it off there). Zero non-null assertions (`!.`) exist in prod `src/` today — freeze it. See api-dtos-and-validation.md's "One error funnel per layer" rule for which error type a given layer throws instead of asserting.
 
 ```ts
 // Don't — asserts presence instead of proving it

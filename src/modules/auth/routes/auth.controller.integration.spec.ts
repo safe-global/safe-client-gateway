@@ -288,6 +288,37 @@ describe('AuthController', () => {
       await expect(cacheService.hGet(cacheDir)).resolves.toBeNull();
     });
 
+    it('should issue at most one access token for concurrent verifications of a nonce', async () => {
+      const signer = privateKeyToAccount(generatePrivateKey());
+      const nonceResponse = await request(app.getHttpServer()).get(
+        '/v1/auth/nonce',
+      );
+      const message = createSiweMessage(
+        siweMessageBuilder()
+          .with('address', signer.address)
+          .with('nonce', nonceResponse.body.nonce)
+          .with('expirationTime', getAcceptedExpirationTime())
+          .build(),
+      );
+      const signature = await signer.signMessage({ message });
+
+      const responses = await Promise.all(
+        Array.from({ length: faker.number.int({ min: 2, max: 5 }) }, () =>
+          request(app.getHttpServer())
+            .post('/v1/auth/verify')
+            .send({ message, signature }),
+        ),
+      );
+
+      expect(responses.map(({ status }) => status).sort()).toStrictEqual([
+        200,
+        ...Array.from({ length: responses.length - 1 }, () => 401),
+      ]);
+      expect(
+        responses.filter(({ headers }) => headers['set-cookie']),
+      ).toHaveLength(1);
+    });
+
     it('should not verify a signer if using an unsigned nonce', async () => {
       const privateKey = generatePrivateKey();
       const signer = privateKeyToAccount(privateKey);
@@ -454,8 +485,8 @@ describe('AuthController', () => {
             statusCode: 401,
           });
         });
-      // Nonce remains as SiWe message is expired, not the nonce
-      await expect(cacheService.hGet(cacheDir)).resolves.toBe(nonce);
+      // Nonce deleted
+      await expect(cacheService.hGet(cacheDir)).resolves.toBeNull();
     });
 
     it('should not verify a signer if the message expired within the clock-skew tolerance', async () => {
