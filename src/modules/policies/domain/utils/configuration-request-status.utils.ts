@@ -50,6 +50,8 @@ export type GuardRequest = StoredConfigurationRequest & { guard: Address };
  *
  * @param args.transactions The Safe transaction of each request, by safeTxHash.
  * @param args.rejectedNonces The nonces at which a rejection was executed.
+ * @param args.expiries The `EXPIRY()` of the guard of each executed request,
+ * by guard.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
  * @param args.executedCalls The applies and cancels the Safe executed last.
@@ -64,6 +66,7 @@ export function resolveConfigurationRequests(args: {
   requests: ReadonlyArray<GuardRequest>;
   transactions: ReadonlyMap<Hex, MultisigTransaction>;
   rejectedNonces: ReadonlySet<number>;
+  expiries: ReadonlyMap<Address, number>;
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<RootCall>;
   executedCalls: ReadonlyArray<RootCall>;
@@ -84,13 +87,6 @@ export function resolveConfigurationRequests(args: {
   const indexedBlock =
     args.events.meta.find((meta) => meta.chainId === args.safe.chainId)
       ?.progressBlock ?? null;
-  // EXPIRY is a constant of each guard.
-  const expiryOf = (guard: Address): number | null => {
-    const root = args.events.roots.find((root) =>
-      isAddressEqual(root.guard, guard),
-    );
-    return root ? root.expiresAt - root.readyAt : null;
-  };
 
   const resolved = args.requests.flatMap((request) => {
     const transaction = args.transactions.get(request.safeTxHash);
@@ -132,10 +128,10 @@ export function resolveConfigurationRequests(args: {
       return [item];
     }
 
-    const expiry = expiryOf(requested.guard);
+    const expiry = args.expiries.get(request.guard);
     item.requestedAt = requested.executedAt;
     item.readyAt = requested.readyAt;
-    item.expiresAt = expiry === null ? null : requested.readyAt + expiry;
+    item.expiresAt = expiry === undefined ? null : requested.readyAt + expiry;
 
     const next = configured.find(
       (event) => sameRoot(event, requested) && isAfter(event, requested),

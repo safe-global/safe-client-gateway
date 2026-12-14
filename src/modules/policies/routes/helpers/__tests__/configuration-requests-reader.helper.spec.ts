@@ -35,6 +35,7 @@ import {
   POLICY_ENGINE_CHAIN_IDS,
 } from '#/modules/policies/domain/policy-deployments.constants';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import type { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
@@ -74,6 +75,9 @@ const safeRepository = {
     | 'getMultisigTransactions'
   >
 >;
+const safePolicyGuardRepository = {
+  getExpiry: vi.fn(),
+} as MockedObject<ISafePolicyGuardRepository>;
 const loggingService = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -90,6 +94,7 @@ describe('ConfigurationRequestsReader', () => {
   let reader: ConfigurationRequestsReader;
   let spaceId: number;
   let safeNonce: number;
+  let expiry: number;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -106,6 +111,7 @@ describe('ConfigurationRequestsReader', () => {
       configurationRequestsRepository as MockedObject<ISafePolicyGuardConfigurationRequestsRepository>,
       policyIndexerRepository as MockedObject<IPolicyIndexerRepository>,
       safeRepository as MockedObject<ISafeRepository>,
+      safePolicyGuardRepository,
       new MultiSendDecoder(loggingService),
       new SafePolicyGuardDecoder(),
       configurationService,
@@ -113,6 +119,7 @@ describe('ConfigurationRequestsReader', () => {
     );
     spaceId = faker.number.int({ min: 1 });
     safeNonce = faker.number.int({ min: 10, max: 1_000 });
+    expiry = faker.number.int({ min: 60, max: 604_800 });
   });
 
   function safeRef(): SafeRef {
@@ -231,6 +238,7 @@ describe('ConfigurationRequestsReader', () => {
         safeBuilder().with('address', address).with('nonce', safeNonce).build(),
       ),
     );
+    safePolicyGuardRepository.getExpiry.mockResolvedValue(expiry);
     withTransactions(
       args.transactions.map((transaction) => {
         const request = args.requests.find(
@@ -341,6 +349,89 @@ describe('ConfigurationRequestsReader', () => {
     const [item] = await reader.read({ spaceId, safes: [safe], now });
 
     expect(item.guard).toBe(GUARD);
+  });
+
+  describe("the guard's EXPIRY", () => {
+    function executedRequest(safe: SafeRef): {
+      request: StoredConfigurationRequest;
+      transaction: MultisigTransaction;
+      events: PolicyIndexerRootEvents;
+    } {
+      const request = storedRequest(safe);
+      const transaction = transactionOf(safe, request.safeTxHash, {
+        nonce: safeNonce - 1,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber: faker.number.int({ min: 1, max: 1_000_000 }),
+        transactionHash: hash(),
+      });
+      const configured = policyIndexerRootConfiguredBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', GUARD)
+        .with('root', request.root)
+        .with('blockNumber', transaction.blockNumber as number)
+        .with('transactionHash', transaction.transactionHash as Hex)
+        .with('readyAt', now - 1)
+        .build();
+      return {
+        request,
+        transaction,
+        events: { ...noEvents(), configured: [configured] },
+      };
+    }
+
+    it('should end the window EXPIRY seconds after readyAt, reading it once per guard', async () => {
+      const safe = safeRef();
+      const first = executedRequest(safe);
+      const second = executedRequest(safe);
+      arrange({
+        requests: [first.request, second.request],
+        transactions: [first.transaction, second.transaction],
+        events: {
+          ...noEvents(),
+          configured: [...first.events.configured, ...second.events.configured],
+        },
+      });
+
+      const items = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(items.map((item) => item.expiresAt)).toEqual([
+        now - 1 + expiry,
+        now - 1 + expiry,
+      ]);
+      expect(safePolicyGuardRepository.getExpiry).toHaveBeenCalledTimes(1);
+      expect(safePolicyGuardRepository.getExpiry).toHaveBeenCalledWith({
+        chainId: safe.chainId,
+        guard: GUARD,
+      });
+    });
+
+    it('should not read it when no request is executed', async () => {
+      const safe = safeRef();
+      const request = storedRequest(safe);
+      arrange({
+        requests: [request],
+        transactions: [transactionOf(safe, request.safeTxHash)],
+      });
+
+      await reader.read({ spaceId, safes: [safe], now });
+
+      expect(safePolicyGuardRepository.getExpiry).not.toHaveBeenCalled();
+    });
+
+    it('should fail the read when it cannot be read', async () => {
+      const safe = safeRef();
+      const { request, transaction, events } = executedRequest(safe);
+      arrange({ requests: [request], transactions: [transaction], events });
+      const error = new Error(faker.lorem.sentence());
+      safePolicyGuardRepository.getExpiry.mockRejectedValue(error);
+
+      await expect(
+        reader.read({ spaceId, safes: [safe], now }),
+      ).rejects.toThrow(error);
+      expect(loggingService.warn).not.toHaveBeenCalled();
+    });
   });
 
   it('should leave out the Safe whose transactions could not be read, and report the others', async () => {

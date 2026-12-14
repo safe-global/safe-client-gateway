@@ -24,6 +24,7 @@ import type { StoredConfigurationRequest } from '#/modules/policies/domain/entit
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
   type GuardRequest,
@@ -50,6 +51,11 @@ const EXECUTED_TRANSACTIONS_TO_SCAN = 20;
  * Safe transaction, the Safe's nonce and queue, and the guard's root events -
  * and resolves it.
  */
+type SafeReading = Omit<
+  Parameters<typeof resolveConfigurationRequests>[0],
+  'expiries' | 'indexingGracePeriodMs' | 'now'
+>;
+
 @Injectable()
 export class ConfigurationRequestsReader {
   private readonly batchSize: number;
@@ -62,6 +68,8 @@ export class ConfigurationRequestsReader {
     private readonly policyIndexerRepository: IPolicyIndexerRepository,
     @Inject(ISafeRepository)
     private readonly safeRepository: ISafeRepository,
+    @Inject(ISafePolicyGuardRepository)
+    private readonly safePolicyGuardRepository: ISafePolicyGuardRepository,
     private readonly multiSendDecoder: MultiSendDecoder,
     private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
     @Inject(IConfigurationService)
@@ -78,7 +86,8 @@ export class ConfigurationRequestsReader {
 
   /**
    * One item per stored request of {@link safes} that has a Safe transaction.
-   * A Safe whose transactions could not be read is left out and logged.
+   * A Safe whose transactions could not be read is left out and logged; a
+   * failed read of a guard's `EXPIRY()` fails the whole read.
    *
    * The Safes are read one after another, so that the upstream calls of each,
    * batched by `policies.batchSize`, stay within that cap.
@@ -111,22 +120,35 @@ export class ConfigurationRequestsReader {
         safe,
         requests: requests.filter((request) => isOfSafe(request, safe)),
         events: eventsOf(events, safe),
-        now: args.now,
       }),
     );
 
-    return results.flatMap((result, index) => {
-      if (result.status === 'fulfilled') {
-        return result.value;
+    const items: Array<ConfigurationRequest> = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        this.loggingService.warn({
+          message: 'Could not read the configuration requests of a Safe',
+          chainId: safes[index].chainId,
+          safeAddress: safes[index].address,
+          error: asError(result.reason).message,
+        });
+        continue;
       }
-      this.loggingService.warn({
-        message: 'Could not read the configuration requests of a Safe',
+      const expiries = await this.expiries({
         chainId: safes[index].chainId,
-        safeAddress: safes[index].address,
-        error: asError(result.reason).message,
+        requests: result.value.requests,
+        transactions: result.value.transactions,
       });
-      return [];
-    });
+      items.push(
+        ...resolveConfigurationRequests({
+          ...result.value,
+          expiries,
+          indexingGracePeriodMs: this.indexingGracePeriodMs,
+          now: args.now,
+        }),
+      );
+    }
+    return items;
   }
 
   /**
@@ -159,12 +181,12 @@ export class ConfigurationRequestsReader {
     }
   }
 
+  /** Everything an item of the Safe is resolved from, but its guards' expiries. */
   private async readSafe(args: {
     safe: SafeRef;
     requests: ReadonlyArray<StoredConfigurationRequest>;
     events: PolicyIndexerRootEvents;
-    now: number;
-  }): Promise<Array<ConfigurationRequest>> {
+  }): Promise<SafeReading> {
     const safeInfo = await this.safeRepository.getSafe({
       chainId: args.safe.chainId,
       address: args.safe.address,
@@ -180,21 +202,22 @@ export class ConfigurationRequestsReader {
       this.requestTransactions(args.safe.chainId, args.requests),
       this.lastExecutedTransactions(args),
     ]);
+    const requests = this.guardRequests({
+      chainId: args.safe.chainId,
+      requests: args.requests,
+      transactions,
+      events: args.events,
+    });
     const rejectedNonces = await this.rejectedNonces({
       safe: args.safe,
       safeNonce: safeInfo.nonce,
       transactions: [...transactions.values()],
     });
 
-    return resolveConfigurationRequests({
+    return {
       safe: args.safe,
       safeNonce: safeInfo.nonce,
-      requests: this.guardRequests({
-        chainId: args.safe.chainId,
-        requests: args.requests,
-        transactions,
-        events: args.events,
-      }),
+      requests,
       transactions,
       rejectedNonces,
       events: args.events,
@@ -208,9 +231,7 @@ export class ConfigurationRequestsReader {
         transactions: executed,
         events: args.events,
       }),
-      indexingGracePeriodMs: this.indexingGracePeriodMs,
-      now: args.now,
-    });
+    };
   }
 
   /**
@@ -265,6 +286,32 @@ export class ConfigurationRequestsReader {
       limit: EXECUTED_TRANSACTIONS_TO_SCAN,
     });
     return page.results;
+  }
+
+  /** The `EXPIRY()` of the guard of each executed request, by guard. */
+  private async expiries(args: {
+    chainId: string;
+    requests: ReadonlyArray<GuardRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  }): Promise<Map<Address, number>> {
+    const guards = [
+      ...new Set(
+        args.requests
+          .filter(
+            (request) => args.transactions.get(request.safeTxHash)?.isExecuted,
+          )
+          .map((request) => request.guard),
+      ),
+    ];
+    const expiries = await Promise.all(
+      guards.map((guard) =>
+        this.safePolicyGuardRepository.getExpiry({
+          chainId: args.chainId,
+          guard,
+        }),
+      ),
+    );
+    return new Map(guards.map((guard, index) => [guard, expiries[index]]));
   }
 
   /**

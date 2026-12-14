@@ -166,6 +166,7 @@ describe('resolveConfigurationRequests', () => {
       requests: args.requests,
       transactions: new Map(args.transactions.map((tx) => [tx.safeTxHash, tx])),
       rejectedNonces: new Set(args.rejectedNonces ?? []),
+      expiries: new Map([[guard, expiry]]),
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
       executedCalls: args.executedCalls ?? [],
@@ -346,9 +347,17 @@ describe('resolveConfigurationRequests', () => {
       expect(item.status).toBe(ConfigurationRequestStatus.Processing);
     });
 
-    it('should report no expiry when the guard has no root row', () => {
+    it("should take the expiry from the guard's EXPIRY, not from the latest root row", () => {
       const request = storedRequest();
       const transaction = executedTransaction(request);
+      const latest = policyIndexerConfigurationRootBuilder()
+        .with('chainId', safe.chainId)
+        .with('safe', safe.address)
+        .with('guard', guard)
+        .with('root', request.root)
+        .with('readyAt', now + 1_000)
+        .with('expiresAt', now + 1_000 + expiry + 1)
+        .build();
 
       const [item] = resolve({
         requests: [request],
@@ -357,14 +366,13 @@ describe('resolveConfigurationRequests', () => {
           ...events({
             configured: [configuredBy(transaction, request.root, now - 1)],
           }),
-          roots: [],
+          roots: [latest],
         },
       });
 
       expect(item).toMatchObject({
-        guard,
         readyAt: now - 1,
-        expiresAt: null,
+        expiresAt: now - 1 + expiry,
         status: ConfigurationRequestStatus.Ready,
       });
     });
