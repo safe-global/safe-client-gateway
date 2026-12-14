@@ -18,7 +18,7 @@ import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
-  type QueuedRootCall,
+  type RootCall,
   resolveConfigurationRequests,
 } from '#/modules/policies/domain/utils/configuration-request-status.utils';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
@@ -32,6 +32,9 @@ import { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import { isTransactionNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
+
+/** How many of a Safe's last executed transactions to check for unindexed applies and cancels. */
+const EXECUTED_TRANSACTIONS_TO_SCAN = 20;
 
 /**
  * Reads what the status of each stored configuration request depends on - its
@@ -157,7 +160,7 @@ export class ConfigurationRequestsReader {
       chainId: args.safe.chainId,
       address: args.safe.address,
     });
-    const [queue, transactions] = await Promise.all([
+    const [queue, transactions, executed] = await Promise.all([
       readTransactionQueue({
         safeRepository: this.safeRepository,
         loggingService: this.loggingService,
@@ -166,6 +169,7 @@ export class ConfigurationRequestsReader {
         safe: safeInfo,
       }),
       this.requestTransactions(args.safe.chainId, args.requests),
+      this.lastExecutedTransactions(args),
     ]);
     const rejectedNonces = await this.rejectedNonces({
       safe: args.safe,
@@ -180,9 +184,14 @@ export class ConfigurationRequestsReader {
       transactions,
       rejectedNonces,
       events: args.events,
-      queuedCalls: this.queuedRootCalls({
+      queuedCalls: this.rootCalls({
         chainId: args.safe.chainId,
-        queue,
+        transactions: queue,
+        events: args.events,
+      }),
+      executedCalls: this.rootCalls({
+        chainId: args.safe.chainId,
+        transactions: executed,
         events: args.events,
       }),
       indexingGracePeriodMs: this.indexingGracePeriodMs,
@@ -226,6 +235,37 @@ export class ConfigurationRequestsReader {
   }
 
   /**
+   * The Safe's last executed transactions, when the indexer holds a request of
+   * it, whose apply or cancel it may not have reached yet. None when they
+   * cannot be read: the request then resolves from the indexed events alone.
+   */
+  private async lastExecutedTransactions(args: {
+    safe: SafeRef;
+    events: PolicyIndexerRootEvents;
+  }): Promise<ReadonlyArray<MultisigTransaction>> {
+    if (args.events.configured.length === 0) {
+      return [];
+    }
+    try {
+      const page = await this.safeRepository.getMultisigTransactions({
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        limit: EXECUTED_TRANSACTIONS_TO_SCAN,
+      });
+      return page.results;
+    } catch (error) {
+      this.loggingService.warn({
+        message:
+          'Could not read the executed transactions of a Safe, resolving its configuration requests from the indexed events alone',
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        error: asError(error).message,
+      });
+      return [];
+    }
+  }
+
+  /**
    * The nonces, among those of {@link transactions} the Safe has moved past
    * without executing them, at which a rejection was executed.
    */
@@ -263,25 +303,25 @@ export class ConfigurationRequestsReader {
   }
 
   /**
-   * The `applyConfiguration` and `invalidateRoot` calls the queue makes on a
-   * known `SafePolicyGuard`. A call that does not decode is skipped.
+   * The `applyConfiguration` and `invalidateRoot` calls {@link transactions}
+   * make on a known `SafePolicyGuard`. A call that does not decode is skipped.
    */
-  private queuedRootCalls(args: {
+  private rootCalls(args: {
     chainId: string;
-    queue: ReadonlyArray<MultisigTransaction>;
+    transactions: ReadonlyArray<MultisigTransaction>;
     events: PolicyIndexerRootEvents;
-  }): Array<QueuedRootCall> {
+  }): Array<RootCall> {
     const guards = [
       ...getSafePolicyGuardDeployments(args.chainId),
       ...args.events.roots.map((root) => root.guard),
     ];
 
-    return args.queue.flatMap((transaction) =>
+    return args.transactions.flatMap((transaction) =>
       queuedCalls({
         chainId: args.chainId,
         transaction,
         multiSendDecoder: this.multiSendDecoder,
-      }).flatMap((call): Array<QueuedRootCall> => {
+      }).flatMap((call): Array<RootCall> => {
         if (!guards.some((guard) => isAddressEqual(guard, call.to))) {
           return [];
         }
@@ -299,7 +339,7 @@ export class ConfigurationRequestsReader {
     chainId: string;
     safeTxHash: Hex;
     data: Hex;
-  }): Pick<QueuedRootCall, 'kind' | 'root'> | null {
+  }): Pick<RootCall, 'kind' | 'root'> | null {
     const { data } = args;
     try {
       const decoded = this.safePolicyGuardDecoder.decodeFunctionData({ data });
@@ -316,7 +356,7 @@ export class ConfigurationRequestsReader {
         : null;
     } catch (error) {
       this.loggingService.debug({
-        message: 'Could not decode a queued call to a SafePolicyGuard',
+        message: 'Could not decode a call to a SafePolicyGuard',
         chainId: args.chainId,
         safeTxHash: args.safeTxHash,
         error: asError(error).message,
