@@ -67,6 +67,13 @@ export class ConfigurationRequestTransactionsDto {
       "`invalidateRoot` calls of the root: queued ones while the request is active, then the executed ones in the request's window",
   })
   public readonly cancel!: Array<LinkedTransaction>;
+  @ApiProperty({
+    type: LinkedTransactionDto,
+    isArray: true,
+    description:
+      '`setGuard(0)` calls on the Safe after its latest removal applied, queued or executed; empty on any other request',
+  })
+  public readonly guardRemoval!: Array<LinkedTransaction>;
 }
 
 export class ConfigurationRequestDto implements ConfigurationRequest {
@@ -80,7 +87,7 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
   @ApiProperty({
     enum: Object.values(ConfigurationRequestKind),
     description:
-      '`request`: `requestConfiguration`, then `applyConfiguration` after the delay. `setup`: `configureImmediately`, applied as it executes.',
+      "`request`: `requestConfiguration`, then `applyConfiguration` after the delay. `setup`: `configureImmediately`, applied as it executes. `removal`: a request allowing the Safe's `setGuard` and `setModuleGuard`, to take the guard off.",
   })
   public readonly kind!: ConfigurationRequestKind;
   @ApiProperty({
@@ -104,6 +111,9 @@ export class ConfigurationRequestDto implements ConfigurationRequest {
       '`cancelled`: the root was invalidated, or requested again, before it expired.',
       '`expired`: `expiresAt` passed first.',
       '`failed`: a setup executed without success.',
+      "`guard-removal`: the Safe's latest removal applied, and the guard still on the Safe.",
+      '`guard-removal-pending`: as `guard-removal`, with a `setGuard(0)` transaction queued.',
+      '`removed`: the guard came off the Safe after this removal applied.',
       '`replaced`: another transaction executed at its nonce.',
       '`rejected`: a rejection executed at its nonce.',
     ].join(' '),

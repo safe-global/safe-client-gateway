@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { type Address, getAddress, type Hex } from 'viem';
+import { type Address, getAddress, type Hex, toFunctionSelector } from 'viem';
 import { storedConfigurationRequestBuilder } from '#/modules/policies/domain/entities/__tests__/stored-configuration-request.builder';
 import { ConfigurationRequestStatus } from '#/modules/policies/domain/entities/configuration-request.entity';
 import {
@@ -14,7 +14,13 @@ import type {
   PolicyIndexerRootEvents,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+import {
+  getPolicyContracts,
+  getPolicyTypeOfContract,
+  POLICY_ENGINE_CHAIN_IDS,
+} from '#/modules/policies/domain/policy-deployments.constants';
 import {
   type RootCall,
   resolveConfigurationRequests,
@@ -159,6 +165,8 @@ describe('resolveConfigurationRequests', () => {
     queuedCalls?: Array<RootCall>;
     executedCalls?: Array<RootCall>;
     setups?: Array<StoredConfigurationRequest>;
+    guardSlots?: { guard: Address | null; moduleGuard: Address | null };
+    guardRemovals?: Array<MultisigTransaction>;
   }): ReturnType<typeof resolveConfigurationRequests> {
     return resolveConfigurationRequests({
       safe,
@@ -172,6 +180,8 @@ describe('resolveConfigurationRequests', () => {
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
       executedCalls: args.executedCalls ?? [],
+      guardSlots: args.guardSlots ?? { guard, moduleGuard: null },
+      guardRemovals: args.guardRemovals ?? [],
       indexingGracePeriodMs,
       now,
     });
@@ -212,6 +222,7 @@ describe('resolveConfigurationRequests', () => {
           },
           apply: [],
           cancel: [],
+          guardRemoval: [],
         },
       });
     });
@@ -1080,6 +1091,242 @@ describe('resolveConfigurationRequests', () => {
       });
 
       expect(item.transactions.apply).toEqual([]);
+    });
+  });
+
+  describe('guard removal', () => {
+    let allowPolicy: Address;
+
+    beforeEach(() => {
+      safe = {
+        ...safe,
+        chainId: faker.helpers.arrayElement([...POLICY_ENGINE_CHAIN_IDS]),
+      };
+      allowPolicy = getPolicyContracts(safe.chainId).find(
+        (contract) =>
+          getPolicyTypeOfContract(safe.chainId, contract) === PolicyType.Allow,
+      ) as Address;
+    });
+
+    function removalRequest(
+      selectors = ['setGuard(address)', 'setModuleGuard(address)'],
+    ): StoredConfigurationRequest {
+      const request = storedRequest();
+      const [configuration] = request.configurations;
+      return {
+        ...request,
+        configurations: selectors.map((selector) => ({
+          ...configuration,
+          target: safe.address,
+          selector: toFunctionSelector(`function ${selector}`),
+          policy: allowPolicy,
+        })),
+      };
+    }
+
+    /** {@link request} executed, and its root applied at {@link appliedAt}. */
+    function appliedRemoval(
+      request: StoredConfigurationRequest,
+      appliedAt: number,
+      blockNumber = block,
+    ): {
+      transaction: MultisigTransaction;
+      configured: PolicyIndexerRootConfigured;
+      applied: PolicyIndexerRootEvent;
+    } {
+      const transaction = executedTransaction(request, blockNumber);
+      return {
+        transaction,
+        configured: configuredBy(transaction, request.root, appliedAt - 1),
+        applied: closingEvent(request.root, blockNumber + 1, appliedAt),
+      };
+    }
+
+    function guardRemovalTransaction(
+      args: { executedAt: number } | { queued: true },
+    ): MultisigTransaction {
+      const builder = multisigTransactionBuilder().with('safe', safe.address);
+      return 'queued' in args
+        ? builder
+            .with('nonce', safeNonce)
+            .with('isExecuted', false)
+            .with('isSuccessful', null)
+            .with('blockNumber', null)
+            .with('transactionHash', null)
+            .with('executionDate', null)
+            .build()
+        : builder
+            .with('nonce', safeNonce - 1)
+            .with('isExecuted', true)
+            .with('isSuccessful', true)
+            .with('transactionHash', hash())
+            .with('executionDate', new Date(args.executedAt * 1_000))
+            .build();
+    }
+
+    function resolveRemoval(
+      args: Partial<Parameters<typeof resolve>[0]> = {},
+    ): ReturnType<typeof resolve> {
+      const request = removalRequest();
+      const { transaction, configured, applied } = appliedRemoval(
+        request,
+        now - 10,
+      );
+      return resolve({
+        requests: [request],
+        transactions: [transaction],
+        events: events({ configured: [configured], applied: [applied] }),
+        ...args,
+      });
+    }
+
+    it('should report an applied removal with the guard still on as guard-removal', () => {
+      const [item] = resolveRemoval();
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'removal',
+          status: ConfigurationRequestStatus.GuardRemoval,
+        }),
+      );
+      expect(item.transactions.guardRemoval).toEqual([]);
+    });
+
+    it('should report a removal with a queued setGuard(0) as guard-removal-pending, linking it', () => {
+      const removal = guardRemovalTransaction({ queued: true });
+
+      const [item] = resolveRemoval({ guardRemovals: [removal] });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemovalPending);
+      expect(item.transactions.guardRemoval).toEqual([
+        expect.objectContaining({
+          safeTxHash: removal.safeTxHash,
+          isExecuted: false,
+          canRunNow: true,
+        }),
+      ]);
+    });
+
+    it('should report a removal as removed once a setGuard(0) executed after it applied', () => {
+      const removal = guardRemovalTransaction({ executedAt: now - 5 });
+
+      const [item] = resolveRemoval({ guardRemovals: [removal] });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Removed);
+      expect(item.transactions.guardRemoval).toEqual([
+        expect.objectContaining({
+          safeTxHash: removal.safeTxHash,
+          isExecuted: true,
+          executedAt: now - 5,
+        }),
+      ]);
+    });
+
+    it('should not link a setGuard(0) that executed before the removal applied', () => {
+      const [item] = resolveRemoval({
+        guardRemovals: [guardRemovalTransaction({ executedAt: now - 20 })],
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemoval);
+      expect(item.transactions.guardRemoval).toEqual([]);
+    });
+
+    it('should report a removal as removed when the guard is in neither slot', () => {
+      const [item] = resolveRemoval({
+        guardSlots: { guard: null, moduleGuard: null },
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Removed);
+    });
+
+    it('should report a removal as guard-removal while the guard is only the module guard', () => {
+      const [item] = resolveRemoval({
+        guardSlots: { guard: null, moduleGuard: guard },
+      });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemoval);
+    });
+
+    it('should report a removal as removed when a setup executed after it applied', () => {
+      const request = removalRequest();
+      const { transaction, configured, applied } = appliedRemoval(
+        request,
+        now - 10,
+      );
+      const setup = storedRequest();
+      const setupTransaction = multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('safeTxHash', setup.safeTxHash)
+        .with('nonce', safeNonce - 1)
+        .with('isExecuted', true)
+        .with('isSuccessful', true)
+        .with('blockNumber', block + 2)
+        .with('transactionHash', hash())
+        .with('executionDate', new Date((now - 5) * 1_000))
+        .build();
+
+      const items = resolve({
+        requests: [request, setup],
+        transactions: [transaction, setupTransaction],
+        setups: [setup],
+        events: events({ configured: [configured], applied: [applied] }),
+      });
+
+      expect(
+        items.find((item) => item.safeTxHash === request.safeTxHash)?.status,
+      ).toBe(ConfigurationRequestStatus.Removed);
+    });
+
+    it('should leave an older applied removal applied', () => {
+      const older = removalRequest();
+      const latest = removalRequest();
+      const first = appliedRemoval(older, now - 100, block);
+      const second = appliedRemoval(latest, now - 10, block + 10);
+
+      const items = resolve({
+        requests: [older, latest],
+        transactions: [first.transaction, second.transaction],
+        events: events({
+          configured: [first.configured, second.configured],
+          applied: [first.applied, second.applied],
+        }),
+      });
+
+      expect(
+        items.map(({ safeTxHash, status }) => ({ safeTxHash, status })),
+      ).toEqual(
+        expect.arrayContaining([
+          {
+            safeTxHash: older.safeTxHash,
+            status: ConfigurationRequestStatus.Applied,
+          },
+          {
+            safeTxHash: latest.safeTxHash,
+            status: ConfigurationRequestStatus.GuardRemoval,
+          },
+        ]),
+      );
+    });
+
+    it('should not take a request allowing only setGuard as a removal', () => {
+      const request = removalRequest(['setGuard(address)']);
+      const { transaction, configured, applied } = appliedRemoval(
+        request,
+        now - 10,
+      );
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+        events: events({ configured: [configured], applied: [applied] }),
+      });
+
+      expect(item).toEqual(
+        expect.objectContaining({
+          kind: 'request',
+          status: ConfigurationRequestStatus.Applied,
+        }),
+      );
     });
   });
 });

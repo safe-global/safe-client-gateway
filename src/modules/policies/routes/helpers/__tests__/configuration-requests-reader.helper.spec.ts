@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import { getAddress, type Hex } from 'viem';
+import {
+  type Address,
+  encodeFunctionData,
+  getAddress,
+  type Hex,
+  toFunctionSelector,
+  zeroAddress,
+} from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
@@ -14,6 +21,10 @@ import {
   invalidateRootEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import {
+  SafeGuardManagerAbi,
+  SafeGuardManagerDecoder,
+} from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { storedConfigurationRequestBuilder } from '#/modules/policies/domain/entities/__tests__/stored-configuration-request.builder';
@@ -28,8 +39,11 @@ import type {
   PolicyIndexerRootEvents,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import {
+  getPolicyContracts,
+  getPolicyTypeOfContract,
   getSafePolicyGuardDeployments,
   POLICY_ENGINE_CHAIN_IDS,
 } from '#/modules/policies/domain/policy-deployments.constants';
@@ -114,6 +128,7 @@ describe('ConfigurationRequestsReader', () => {
       safeRepository as MockedObject<ISafeRepository>,
       new MultiSendDecoder(loggingService),
       new SafePolicyGuardDecoder(),
+      new SafeGuardManagerDecoder(),
       safePolicyGuardRepository,
       configurationService,
       loggingService,
@@ -870,6 +885,168 @@ describe('ConfigurationRequestsReader', () => {
       await reader.read({ spaceId, safes: [safe], now });
 
       expect(safeRepository.getMultisigTransactions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('guard removal', () => {
+    const allowPolicy = getPolicyContracts(CHAIN_ID).find(
+      (contract) =>
+        getPolicyTypeOfContract(CHAIN_ID, contract) === PolicyType.Allow,
+    ) as Address;
+
+    function setGuardOf(guard: Address): Hex {
+      return encodeFunctionData({
+        abi: SafeGuardManagerAbi,
+        functionName: 'setGuard',
+        args: [guard],
+      });
+    }
+
+    /** An applied removal of the guard on a Safe holding {@link slots}. */
+    function arrangeAppliedRemoval(
+      slots: { guard: Address; moduleGuard: Address | null } = {
+        guard: GUARD,
+        moduleGuard: null,
+      },
+    ): { safe: SafeRef; appliedAt: number } {
+      const safe = safeRef();
+      const request = {
+        ...storedRequest(safe),
+        configurations: ['setGuard(address)', 'setModuleGuard(address)'].map(
+          (signature) =>
+            policyConfigurationBuilder()
+              .with('target', safe.address)
+              .with('selector', toFunctionSelector(`function ${signature}`))
+              .with('operation', Operation.CALL)
+              .with('policy', allowPolicy)
+              .build(),
+        ),
+      };
+      const blockNumber = faker.number.int({ min: 1, max: 1_000_000 });
+      const appliedAt = now - 10;
+      const transaction = transactionOf(safe, request.safeTxHash, {
+        nonce: safeNonce - 2,
+        isExecuted: true,
+        isSuccessful: true,
+        blockNumber,
+        transactionHash: hash(),
+      });
+      arrange({
+        requests: [request],
+        transactions: [transaction],
+        events: {
+          ...noEvents(),
+          meta: [
+            {
+              chainId: safe.chainId,
+              progressBlock: blockNumber + 10,
+              sourceBlock: blockNumber + 10,
+              isReady: true,
+            },
+          ],
+          configured: [
+            policyIndexerRootConfiguredBuilder()
+              .with('chainId', safe.chainId)
+              .with('safe', safe.address)
+              .with('guard', GUARD)
+              .with('root', request.root)
+              .with('blockNumber', blockNumber)
+              .with('transactionHash', transaction.transactionHash as Hex)
+              .with('readyAt', appliedAt - 1)
+              .build(),
+          ],
+          applied: [
+            policyIndexerRootEventBuilder()
+              .with('chainId', safe.chainId)
+              .with('safe', safe.address)
+              .with('guard', GUARD)
+              .with('root', request.root)
+              .with('blockNumber', blockNumber + 1)
+              .with('executedAt', appliedAt)
+              .build(),
+          ],
+        },
+      });
+      safeRepository.getSafe.mockResolvedValue(
+        safeBuilder()
+          .with('address', safe.address)
+          .with('nonce', safeNonce)
+          .with('guard', slots.guard)
+          .with('moduleGuard', slots.moduleGuard)
+          .build(),
+      );
+      return { safe, appliedAt };
+    }
+
+    it('should link a queued setGuard(0) on the Safe as the guard removal', async () => {
+      const { safe } = arrangeAppliedRemoval();
+      const removal = transactionOf(safe, hash(), {
+        to: safe.address,
+        data: setGuardOf(zeroAddress),
+        operation: Operation.CALL,
+      });
+      withQueue([removal]);
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.kind).toBe('removal');
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemovalPending);
+      expect(item.transactions.guardRemoval).toEqual([
+        expect.objectContaining({ safeTxHash: removal.safeTxHash }),
+      ]);
+    });
+
+    it('should not take a setGuard to another guard, or on another contract, as the guard removal', async () => {
+      const { safe } = arrangeAppliedRemoval();
+      withQueue([
+        transactionOf(safe, hash(), {
+          to: safe.address,
+          data: setGuardOf(getAddress(faker.finance.ethereumAddress())),
+          operation: Operation.CALL,
+        }),
+        transactionOf(safe, hash(), {
+          to: getAddress(faker.finance.ethereumAddress()),
+          data: setGuardOf(zeroAddress),
+          operation: Operation.CALL,
+          nonce: safeNonce + 1,
+        }),
+      ]);
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemoval);
+      expect(item.transactions.guardRemoval).toEqual([]);
+    });
+
+    it('should report the removal as removed once a setGuard(0) executed', async () => {
+      const { safe, appliedAt } = arrangeAppliedRemoval();
+      withExecuted([
+        transactionOf(safe, hash(), {
+          to: safe.address,
+          data: setGuardOf(zeroAddress),
+          operation: Operation.CALL,
+          nonce: safeNonce - 1,
+          isExecuted: true,
+          isSuccessful: true,
+          transactionHash: hash(),
+          executionDate: new Date((appliedAt + 5) * 1_000),
+        }),
+      ]);
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Removed);
+    });
+
+    it('should report the removal as removed when the Safe holds no guard', async () => {
+      const { safe } = arrangeAppliedRemoval({
+        guard: zeroAddress,
+        moduleGuard: null,
+      });
+
+      const [item] = await reader.read({ spaceId, safes: [safe], now });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.Removed);
     });
   });
 

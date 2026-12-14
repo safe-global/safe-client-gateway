@@ -1953,6 +1953,7 @@ describe('Space Policies Controller', () => {
             },
             apply: [],
             cancel: [],
+            guardRemoval: [],
           },
         },
       ]);

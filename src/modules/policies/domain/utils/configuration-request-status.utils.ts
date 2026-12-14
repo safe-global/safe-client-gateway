@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { type Address, type Hex, isAddressEqual } from 'viem';
+import {
+  type Address,
+  type Hex,
+  isAddressEqual,
+  toFunctionSelector,
+} from 'viem';
 import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
@@ -14,8 +19,11 @@ import type {
   PolicyIndexerRootEvent,
   PolicyIndexerRootEvents,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+import { getPolicyTypeOfContract } from '#/modules/policies/domain/policy-deployments.constants';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 
 /** An `applyConfiguration` or `invalidateRoot` of a root, by a Safe transaction. */
@@ -25,6 +33,12 @@ export type RootCall = {
   root: Hex;
   transaction: MultisigTransaction;
 };
+
+/** The Safe's guard setters a removal lets through the guard. */
+const GUARD_SETTER_SELECTORS: ReadonlyArray<Hex> = [
+  toFunctionSelector('function setGuard(address)'),
+  toFunctionSelector('function setModuleGuard(address)'),
+];
 
 type Position = Pick<PolicyIndexerRootEvent, 'blockNumber' | 'logIndex'>;
 
@@ -54,6 +68,9 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
  * @param args.executedCalls The applies and cancels the Safe executed last.
+ * @param args.guardSlots The Safe's current guard and module guard.
+ * @param args.guardRemovals The Safe's transactions that take the guard off
+ * with `setGuard(0)`: queued, or among those it executed last.
  * @param args.indexingGracePeriodMs How long after its last change a fully
  * confirmed transaction the Safe nonce has passed may still be awaiting its
  * execution in the Transaction Service.
@@ -69,6 +86,8 @@ export function resolveConfigurationRequests(args: {
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<RootCall>;
   executedCalls: ReadonlyArray<RootCall>;
+  guardSlots: { guard: Address | null; moduleGuard: Address | null };
+  guardRemovals: ReadonlyArray<MultisigTransaction>;
   indexingGracePeriodMs: number;
   now: number;
 }): Array<ConfigurationRequest> {
@@ -102,9 +121,7 @@ export function resolveConfigurationRequests(args: {
     const item: ConfigurationRequest = {
       safe: args.safe,
       safeTxHash: request.safeTxHash,
-      kind: args.setups.has(request.safeTxHash)
-        ? ConfigurationRequestKind.Setup
-        : ConfigurationRequestKind.Request,
+      kind: kindOf(request, args),
       guard: null,
       root: request.root,
       configurations: request.configurations,
@@ -117,6 +134,7 @@ export function resolveConfigurationRequests(args: {
         request: linkedOf(transaction, args.safeNonce),
         apply: [],
         cancel: [],
+        guardRemoval: [],
       },
     };
 
@@ -194,8 +212,111 @@ export function resolveConfigurationRequests(args: {
       linkedOf(call.transaction, args.safeNonce),
     );
   }
+  resolveGuardRemoval(resolved, args);
 
   return resolved;
+}
+
+function kindOf(
+  request: StoredConfigurationRequest,
+  args: { safe: SafeRef; setups: ReadonlyMap<Hex, Address> },
+): ConfigurationRequestKind {
+  if (args.setups.has(request.safeTxHash)) {
+    return ConfigurationRequestKind.Setup;
+  }
+  return isRemoval(request.configurations, args.safe)
+    ? ConfigurationRequestKind.Removal
+    : ConfigurationRequestKind.Request;
+}
+
+/**
+ * Whether {@link configurations} let the guard be taken off {@link safe}: they
+ * allow its `setGuard` and `setModuleGuard`, which the guard otherwise blocks.
+ */
+function isRemoval(
+  configurations: ReadonlyArray<PolicyConfiguration>,
+  safe: SafeRef,
+): boolean {
+  return GUARD_SETTER_SELECTORS.every((selector) =>
+    configurations.some(
+      (configuration) =>
+        isAddressEqual(configuration.target, safe.address) &&
+        configuration.selector.toLowerCase() === selector &&
+        getPolicyTypeOfContract(safe.chainId, configuration.policy) ===
+          PolicyType.Allow,
+    ),
+  );
+}
+
+/**
+ * Takes the Safe's latest applied removal on to the guard coming off: links
+ * the `setGuard(0)` transactions queued or executed since it applied, and
+ * reads whether the guard is still on. An older removal stays applied.
+ */
+function resolveGuardRemoval(
+  requests: ReadonlyArray<ConfigurationRequest>,
+  args: {
+    safeNonce: number;
+    guardSlots: { guard: Address | null; moduleGuard: Address | null };
+    guardRemovals: ReadonlyArray<MultisigTransaction>;
+  },
+): void {
+  const latest = requests
+    .filter(
+      (request) =>
+        request.kind === ConfigurationRequestKind.Removal &&
+        request.status === ConfigurationRequestStatus.Applied,
+    )
+    .map((request) => ({ request, appliedAt: appliedAtOf(request) }))
+    .sort((a, b) => a.appliedAt - b.appliedAt)
+    .at(-1);
+  if (!latest) {
+    return;
+  }
+  const { request: removal, appliedAt } = latest;
+
+  const attempts = args.guardRemovals.filter((transaction) =>
+    transaction.isExecuted
+      ? transaction.executionDate !== null &&
+        toSecondsTimestamp(transaction.executionDate) >= appliedAt
+      : isQueuedTransaction({ safe: { nonce: args.safeNonce }, transaction }),
+  );
+  removal.transactions.guardRemoval = attempts.map((transaction) =>
+    linkedOf(transaction, args.safeNonce),
+  );
+
+  const isGuardOn = [args.guardSlots.guard, args.guardSlots.moduleGuard].some(
+    (slot) =>
+      slot !== null &&
+      removal.guard !== null &&
+      isAddressEqual(slot, removal.guard),
+  );
+  // A setup only runs once the guard is off.
+  const isSetUpAgain = requests.some(
+    (request) =>
+      request.kind === ConfigurationRequestKind.Setup &&
+      (request.transactions.request.executedAt ?? 0) > appliedAt,
+  );
+  if (
+    !isGuardOn ||
+    isSetUpAgain ||
+    attempts.some((transaction) => transaction.isExecuted)
+  ) {
+    removal.status = ConfigurationRequestStatus.Removed;
+  } else {
+    removal.status =
+      attempts.length > 0
+        ? ConfigurationRequestStatus.GuardRemovalPending
+        : ConfigurationRequestStatus.GuardRemoval;
+  }
+}
+
+/** Unix seconds the apply that closed an applied request executed. */
+function appliedAtOf(request: ConfigurationRequest): number {
+  return (
+    request.transactions.apply.find((apply) => apply.isExecuted)?.executedAt ??
+    0
+  );
 }
 
 function unexecutedStatus(

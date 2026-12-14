@@ -52,5 +52,10 @@ export function configurationRequestBuilder(): IBuilder<ConfigurationRequest> {
     .with('readyAt', null)
     .with('expiresAt', null)
     .with('createdAt', Math.floor(configuration.createdAt.getTime() / 1_000))
-    .with('transactions', { request, apply: [], cancel: [] });
+    .with('transactions', {
+      request,
+      apply: [],
+      cancel: [],
+      guardRemoval: [],
+    });
 }

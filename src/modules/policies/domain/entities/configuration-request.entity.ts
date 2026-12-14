@@ -28,6 +28,12 @@ export const ConfigurationRequestStatus = {
   Replaced: 'replaced',
   /** Not executed, and a rejection executed at its nonce. */
   Rejected: 'rejected',
+  /** The Safe's latest removal applied, and the guard still on the Safe. */
+  GuardRemoval: 'guard-removal',
+  /** As `guard-removal`, with a transaction taking the guard off queued. */
+  GuardRemovalPending: 'guard-removal-pending',
+  /** The guard came off the Safe after this removal applied. */
+  Removed: 'removed',
 } as const;
 
 export type ConfigurationRequestStatus =
@@ -35,11 +41,13 @@ export type ConfigurationRequestStatus =
 
 /**
  * How a request's root reaches the guard: `requestConfiguration` then
- * `applyConfiguration` after the delay, or `configureImmediately` at setup.
+ * `applyConfiguration` after the delay, or `configureImmediately` at setup. A
+ * removal is a request that lets the guard be taken off the Safe once applied.
  */
 export const ConfigurationRequestKind = {
   Request: 'request',
   Setup: 'setup',
+  Removal: 'removal',
 } as const;
 
 export type ConfigurationRequestKind =
@@ -52,11 +60,13 @@ export const ACTIVE_CONFIGURATION_REQUEST_STATUSES: ReadonlySet<ConfigurationReq
     ConfigurationRequestStatus.Processing,
     ConfigurationRequestStatus.Delay,
     ConfigurationRequestStatus.Ready,
+    ConfigurationRequestStatus.GuardRemoval,
+    ConfigurationRequestStatus.GuardRemovalPending,
   ]);
 
 /**
- * A Safe transaction linked to a request: its own, or an apply or cancel of its
- * root.
+ * A Safe transaction linked to a request: its own, an apply or cancel of its
+ * root, or one taking the guard off after a removal.
  */
 export type LinkedTransaction = {
   /** `null` for an apply or cancel known only from its on-chain event. */
@@ -94,5 +104,7 @@ export type ConfigurationRequest = {
     request: LinkedTransaction;
     apply: Array<LinkedTransaction>;
     cancel: Array<LinkedTransaction>;
+    /** `setGuard(0)` transactions after an applied removal; empty on any other request. */
+    guardRemoval: Array<LinkedTransaction>;
   };
 };

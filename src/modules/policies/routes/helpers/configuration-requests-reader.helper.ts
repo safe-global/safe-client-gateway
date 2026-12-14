@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { type Address, type Hex, isAddressEqual } from 'viem';
+import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { batched } from '#/domain/common/utils/batch';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
@@ -10,6 +10,7 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import {
   ACTIVE_CONFIGURATION_REQUEST_STATUSES,
@@ -60,6 +61,7 @@ export class ConfigurationRequestsReader {
     private readonly safeRepository: ISafeRepository,
     private readonly multiSendDecoder: MultiSendDecoder,
     private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
+    private readonly safeGuardManagerDecoder: SafeGuardManagerDecoder,
     @Inject(ISafePolicyGuardRepository)
     private readonly safePolicyGuardRepository: ISafePolicyGuardRepository,
     @Inject(IConfigurationService)
@@ -430,6 +432,13 @@ export class ConfigurationRequestsReader {
         transactions: executed,
         events: args.events,
       }),
+      guardSlots: {
+        guard: slotValue(safeInfo.guard),
+        moduleGuard: slotValue(safeInfo.moduleGuard),
+      },
+      guardRemovals: [...queue, ...executed].filter((transaction) =>
+        this.isGuardRemoval({ safe: args.safe, transaction }),
+      ),
       indexingGracePeriodMs: this.indexingGracePeriodMs,
       now: args.now,
     });
@@ -593,6 +602,31 @@ export class ConfigurationRequestsReader {
     );
   }
 
+  /** Whether {@link transaction} calls `setGuard(0)` on its Safe. */
+  private isGuardRemoval(args: {
+    safe: SafeRef;
+    transaction: MultisigTransaction;
+  }): boolean {
+    return queuedCalls({
+      chainId: args.safe.chainId,
+      transaction: args.transaction,
+      multiSendDecoder: this.multiSendDecoder,
+    }).some((call) => {
+      if (
+        !(
+          isAddressEqual(call.to, args.safe.address) &&
+          this.safeGuardManagerDecoder.helpers.isSetGuard(call.data)
+        )
+      ) {
+        return false;
+      }
+      const decoded = this.safeGuardManagerDecoder.decodeFunctionData({
+        data: call.data,
+      });
+      return isAddressEqual(decoded.args[0], zeroAddress);
+    });
+  }
+
   private rootCallOf(args: {
     chainId: string;
     safeTxHash: Hex;
@@ -656,4 +690,8 @@ function isRejection(transaction: MultisigTransaction, safe: Address): boolean {
     BigInt(transaction.value) === BigInt(0) &&
     transaction.operation === Operation.CALL
   );
+}
+
+function slotValue(address: Address | null): Address | null {
+  return address && !isAddressEqual(address, zeroAddress) ? address : null;
 }
