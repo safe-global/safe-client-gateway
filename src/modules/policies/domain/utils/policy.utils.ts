@@ -217,7 +217,8 @@ export function queuedApplyStatus(
 }
 
 /**
- * When the change was first seen: CGW's draft, else its first queued call.
+ * When the change was first seen: CGW's stored configurations, else its first
+ * queued call.
  * `null` for a root requested outside the wallet, which CGW has no record of.
  */
 export function createdAtOf(change: DelayedPolicyChange): number | null {

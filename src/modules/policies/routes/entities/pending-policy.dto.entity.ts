@@ -354,7 +354,7 @@ export class PendingDelayedGuardPoliciesDto
   @ApiProperty({
     enum: Object.values(PendingDelayedGuardPoliciesStatus),
     description:
-      'draft: stored in CGW, no transaction in signing yet. configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed.',
+      'configuration-in-signing: requestConfiguration is queued. pending-application: requested, waiting for or past readyAt. application-in-signing: applyConfiguration is queued and collecting signatures. application-ready: applyConfiguration is signed and can execute. expired: the application window has closed.',
   })
   public readonly status!: PendingDelayedGuardPolicies['status'];
   @ApiProperty({
@@ -364,10 +364,9 @@ export class PendingDelayedGuardPoliciesDto
   public readonly safe!: SafeRefResponse;
   @ApiProperty({
     type: String,
-    nullable: true,
-    description: 'The SafePolicyGuard of the root; null for a draft',
+    description: 'The SafePolicyGuard of the root',
   })
-  public readonly guard!: Address | null;
+  public readonly guard!: Address;
   @ApiProperty({ description: 'keccak256(abi.encode(Configuration[]))' })
   public readonly root!: Hex;
   @ApiProperty({

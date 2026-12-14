@@ -49,12 +49,12 @@ export type QueuedPolicyChangeConfigurationCall =
  * windows.
  */
 export type DelayedPolicyChange = {
-  /** The guard the change is requested on; `null` for a draft. */
-  guard: Address | null;
+  /** The guard the change is requested on. */
+  guard: Address;
   root: Hex;
   /** The root on chain, with its status and application window. */
   onChain: PolicyIndexerConfigurationRoot | null;
-  /** The configurations CGW stored when the wallet drafted the change. */
+  /** The configurations CGW stored for the root. */
   stored: SafePolicyGuardConfiguration | null;
   /** The first queued request of the root, in nonce order. */
   queuedRequest: QueuedConfigurationRequest | null;
