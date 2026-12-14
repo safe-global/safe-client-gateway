@@ -45,12 +45,17 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * `configureImmediately`, emits no `RootConfigured`: it is applied once the
  * indexer has reached its block.
  *
+ * Safe transactions of the Safe in one Ethereum transaction ran in nonce
+ * order, so the last of them emitted the last of its events.
+ *
  * @param args.transactions The Safe transaction of each request, by safeTxHash.
  * @param args.setups The guard of each setup request, by safeTxHash.
  * @param args.rejectedNonces The nonces at which a rejection was executed.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
  * @param args.executedCalls The applies and cancels the Safe executed last.
+ * @param args.eventCalls The applies and cancels of the Ethereum transactions
+ * that emitted the Safe's apply and invalidation events.
  * @param args.indexingGracePeriodMs How long after its last change a fully
  * confirmed transaction the Safe nonce has passed may still be awaiting its
  * execution in the Transaction Service.
@@ -66,6 +71,7 @@ export function resolveConfigurationRequests(args: {
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<RootCall>;
   executedCalls: ReadonlyArray<RootCall>;
+  eventCalls: ReadonlyArray<RootCall>;
   indexingGracePeriodMs: number;
   now: number;
 }): Array<ConfigurationRequest> {
@@ -121,30 +127,22 @@ export function resolveConfigurationRequests(args: {
       item.status = unexecutedStatus(transaction, args);
       return [item];
     }
-    if (transaction.isSuccessful === false) {
-      item.status = ConfigurationRequestStatus.Failed;
-      return [item];
-    }
 
-    const isIndexed =
-      indexedBlock !== null &&
-      transaction.blockNumber !== null &&
-      indexedBlock >= transaction.blockNumber;
     const setupGuard = args.setups.get(request.safeTxHash);
     if (setupGuard) {
       item.guard = setupGuard;
-      item.status = isIndexed
-        ? ConfigurationRequestStatus.Applied
-        : ConfigurationRequestStatus.Processing;
+      item.status = setupStatus(transaction, indexedBlock);
       return [item];
     }
 
-    const requested = requestEventOf(configured, transaction, request.root);
+    const requested = requestEventOf({
+      configured,
+      transaction,
+      root: request.root,
+      siblings: siblingsOf(transaction, request.root, args),
+    });
     if (!requested) {
-      // Indexed past its block without requesting the root: nothing to wait for.
-      item.status = isIndexed
-        ? ConfigurationRequestStatus.Failed
-        : ConfigurationRequestStatus.Processing;
+      item.status = ConfigurationRequestStatus.Processing;
       return [item];
     }
 
@@ -164,7 +162,12 @@ export function resolveConfigurationRequests(args: {
         (!next || isAfter(next, event)),
     );
     for (const event of owned) {
-      item.transactions[event.kind].push(executedLinkOf(event));
+      const call = callOf(event, closing, args.eventCalls);
+      item.transactions[event.kind].push(
+        call
+          ? linkedOf(call.transaction, args.safeNonce)
+          : executedLinkOf(event),
+      );
     }
     const unindexed =
       owned.length > 0 || next
@@ -172,7 +175,8 @@ export function resolveConfigurationRequests(args: {
         : args.executedCalls.filter(
             (call) =>
               sameRoot(call, requested) &&
-              isPastIndexer(call.transaction, indexedBlock),
+              isPastIndexer(call.transaction, indexedBlock) &&
+              isBefore(call.transaction, item.expiresAt),
           );
     for (const call of unindexed) {
       item.transactions[call.kind].push(
@@ -242,6 +246,26 @@ function isLikelyPendingIndexing(
   );
 }
 
+/**
+ * A setup applies its root at once, when it succeeds: the guard is not
+ * installed yet to revert a failed execution.
+ */
+function setupStatus(
+  transaction: MultisigTransaction,
+  indexedBlock: number | null,
+): ConfigurationRequestStatus {
+  if (transaction.isSuccessful === false) {
+    return ConfigurationRequestStatus.Failed;
+  }
+  const isIndexed =
+    indexedBlock !== null &&
+    transaction.blockNumber !== null &&
+    indexedBlock >= transaction.blockNumber;
+  return isIndexed
+    ? ConfigurationRequestStatus.Applied
+    : ConfigurationRequestStatus.Processing;
+}
+
 /** Whether {@link transaction} succeeded in a block the indexer has not reached. */
 function isPastIndexer(
   transaction: MultisigTransaction,
@@ -255,17 +279,82 @@ function isPastIndexer(
   );
 }
 
-/** The `RootConfigured` of {@link root} that {@link transaction} emitted. */
-function requestEventOf(
-  configured: ReadonlyArray<PolicyIndexerRootConfigured>,
+/** Whether {@link transaction} executed before {@link expiresAt}, if any. */
+function isBefore(
+  transaction: MultisigTransaction,
+  expiresAt: number | null,
+): boolean {
+  return (
+    expiresAt === null ||
+    transaction.executionDate === null ||
+    toSecondsTimestamp(transaction.executionDate) < expiresAt
+  );
+}
+
+/**
+ * The executed request transactions of {@link root} in the Ethereum
+ * transaction of {@link transaction}, itself included.
+ */
+function siblingsOf(
   transaction: MultisigTransaction,
   root: Hex,
-): PolicyIndexerRootConfigured | null {
-  const hash = transaction.transactionHash?.toLowerCase();
+  args: {
+    requests: ReadonlyArray<StoredConfigurationRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  },
+): Array<MultisigTransaction> {
+  return args.requests.flatMap((request) => {
+    const sibling = args.transactions.get(request.safeTxHash);
+    return request.root === root &&
+      sibling?.isExecuted &&
+      isIn(sibling, transaction.transactionHash)
+      ? [sibling]
+      : [];
+  });
+}
+
+/** The `RootConfigured` of {@link root} that {@link transaction} emitted. */
+function requestEventOf(args: {
+  configured: ReadonlyArray<PolicyIndexerRootConfigured>;
+  transaction: MultisigTransaction;
+  root: Hex;
+  siblings: ReadonlyArray<MultisigTransaction>;
+}): PolicyIndexerRootConfigured | null {
+  const emitted = args.configured.filter(
+    (event) =>
+      isIn(args.transaction, event.transactionHash) && event.root === args.root,
+  );
+  const ordered = [...args.siblings].sort(byNonce);
+  const index = ordered.findIndex(
+    (sibling) => sibling.safeTxHash === args.transaction.safeTxHash,
+  );
+  return emitted[emitted.length - ordered.length + index] ?? null;
+}
+
+/** The apply or cancel whose Safe transaction emitted {@link event}. */
+function callOf(
+  event: ClosingEvent,
+  closing: ReadonlyArray<ClosingEvent>,
+  calls: ReadonlyArray<RootCall>,
+): RootCall | null {
+  const isLike = (other: Pick<RootCall, 'kind' | 'guard' | 'root'>): boolean =>
+    other.kind === event.kind && sameRoot(other, event);
+  const emitted = closing.filter(
+    (other) => other.transactionHash === event.transactionHash && isLike(other),
+  );
+  const made = calls
+    .filter(
+      (call) => isIn(call.transaction, event.transactionHash) && isLike(call),
+    )
+    .sort((a, b) => byNonce(a.transaction, b.transaction));
+  return made[made.length - emitted.length + emitted.indexOf(event)] ?? null;
+}
+
+/** Whether {@link transaction} executed in the Ethereum transaction {@link hash}. */
+function isIn(transaction: MultisigTransaction, hash: Hex | null): boolean {
   return (
-    configured.findLast(
-      (event) => event.transactionHash === hash && event.root === root,
-    ) ?? null
+    hash !== null &&
+    transaction.transactionHash?.toLowerCase() === hash.toLowerCase()
   );
 }
 
@@ -302,10 +391,11 @@ function windowStatus(args: {
 }
 
 /**
- * The active request a queued apply or cancel of a root belongs to: the one
+ * The live request a queued apply or cancel of a root belongs to: the one
  * holding the root on the guard, else the latest executed one whose event is
- * not indexed yet, else the latest still waiting to. Never the request the
- * call is part of, as when a request again first invalidates the root.
+ * not indexed yet. Never a queued request, on which the call would revert, nor
+ * the request the call is part of, as when a request again first invalidates
+ * the root.
  */
 function ownerOf(
   requests: ReadonlyArray<ConfigurationRequest>,
@@ -315,12 +405,12 @@ function ownerOf(
     (request) =>
       request.root === call.root &&
       request.safeTxHash !== call.transaction.safeTxHash &&
+      request.status !== ConfigurationRequestStatus.Queued &&
       ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status) &&
       (request.guard === null || isAddressEqual(request.guard, call.guard)),
   );
   return (
     candidates.find((request) => request.guard !== null) ??
-    candidates.findLast((request) => request.transactions.request.isExecuted) ??
     candidates.at(-1) ??
     null
   );
@@ -366,6 +456,10 @@ function sameRoot(
 
 function isAfter(a: Position, b: Position): boolean {
   return byPosition(a, b) > 0;
+}
+
+function byNonce(a: MultisigTransaction, b: MultisigTransaction): number {
+  return a.nonce - b.nonce;
 }
 
 function byPosition(a: Position, b: Position): number {
