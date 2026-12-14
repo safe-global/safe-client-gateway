@@ -882,6 +882,15 @@ describe('OidcAuthService', () => {
       ).toThrow(BadRequestException);
     });
 
+    it('should throw BadRequestException when the resolved redirectUrl is too long for the state', () => {
+      const path = `/${faker.string.alpha(2047)}`;
+
+      expect(() => target.createOidcAuthorizationRequest(path)).toThrow(
+        new BadRequestException('redirect_url exceeds max length'),
+      );
+      expect(authRepositoryMock.signOidcState).not.toHaveBeenCalled();
+    });
+
     describe('with allowedRedirectDomain, test env', () => {
       let domainTarget: OidcAuthService;
       const allowedDomain = '5afe.dev';

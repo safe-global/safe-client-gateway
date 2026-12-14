@@ -99,7 +99,7 @@ The Auth0 `sub` (external user ID) is mapped to the internal user ID at login. S
 
 ### `redirect_url` query parameter
 
-`/v1/auth/oidc/authorize` accepts an optional `redirect_url` query parameter. It is validated against the redirect allowlist (same-origin with `AUTH_POST_LOGIN_REDIRECT_URI` in production), then signed into the state so it can be recovered after the Auth0 round-trip. The callback checks it against the allowlist again before redirecting, and falls back to `AUTH_POST_LOGIN_REDIRECT_URI` if it no longer passes.
+`/v1/auth/oidc/authorize` accepts an optional `redirect_url` query parameter. It is validated against the redirect allowlist (same-origin with `AUTH_POST_LOGIN_REDIRECT_URI` in production) and must be at most 2048 characters once resolved (`400` otherwise), then signed into the state so it can be recovered after the Auth0 round-trip. The callback checks it against the allowlist again before redirecting, and falls back to `AUTH_POST_LOGIN_REDIRECT_URI` if it no longer passes.
 
 ### CSRF and PKCE protection
 
@@ -113,7 +113,7 @@ It expires after `AUTH_STATE_TTL_MILLISECONDS`. The callback trusts `redirectUrl
 
 The login also uses PKCE ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)). The authorize route generates a random `code_verifier` (32 bytes, base64url) and sends only its S256 `code_challenge` to Auth0. The callback sends the `code_verifier` with the code in the token exchange (form body, never a URL), so a stolen authorization code cannot be redeemed without it.
 
-Both values are stored in a short-lived HTTP-only cookie (`__Host-auth_state`, 5 min TTL) as `<state>.<code_verifier>`. The verifier is never part of `state`, which travels through the browser URL. On callback, the gateway verifies the cookie's state and compares it against the `state` query param before proceeding. A cookie that is missing, that has no valid verifier, or whose state does not verify, is rejected. The state cookie is always cleared at the start of the callback handler, regardless of outcome. Only the most recent sign-in started in a browser can complete: starting another one replaces the cookie.
+Both values are stored in a short-lived HTTP-only cookie (`__Host-auth_state`, 5 min TTL) as `<state>.<code_verifier>`. The verifier is never part of `state`, which travels through the browser URL. On callback, the gateway verifies the cookie's state and compares it against the `state` query param before proceeding. A cookie that is missing, that has no valid verifier, or whose state does not verify, is rejected. The state cookie is always cleared at the start of the callback handler, regardless of outcome. A browser holds one sign-in at a time: starting another replaces the cookie, so only the most recent one can complete, and only if its callback is the first to arrive (any callback clears the cookie).
 
 ### Callback error handling
 

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { randomBytes } from 'node:crypto';
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { getSecondsUntil } from '#/domain/common/utils/time';
 import {
@@ -13,7 +18,10 @@ import {
   AuthMethod,
   type AuthPayload,
 } from '#/modules/auth/domain/entities/auth-payload.entity';
-import type { OidcState } from '#/modules/auth/domain/entities/oidc-state.entity';
+import {
+  type OidcState,
+  OidcStateSchema,
+} from '#/modules/auth/domain/entities/oidc-state.entity';
 import { TOTP_AUTHENTICATION_METHOD_TYPE } from '#/modules/auth/oidc/auth0/datasources/entities/auth0-authentication-method.entity';
 import { IAuth0Repository } from '#/modules/auth/oidc/auth0/domain/auth0.repository.interface';
 import type { Authenticator } from '#/modules/auth/oidc/routes/entities/authenticator.entity';
@@ -337,7 +345,8 @@ export class OidcAuthService {
    *   already established, and the callback elevates the session.
    * @returns The OIDC authorization URL, the signed state, the PKCE code
    *   verifier, and the state TTL.
-   * @throws {BadRequestException} If {@link redirectUrl} is not same-origin.
+   * @throws {BadRequestException} If {@link redirectUrl} is not same-origin,
+   *   or is too long once resolved against the post-login URI.
    */
   public createOidcAuthorizationRequest(
     redirectUrl?: string,
@@ -356,9 +365,7 @@ export class OidcAuthService {
     codeVerifier: string;
     stateMaxAge: number;
   } {
-    const resolvedRedirectUrl = redirectUrl
-      ? resolveAndValidateRedirectUrl(this.redirectConfig, redirectUrl)
-      : undefined;
+    const resolvedRedirectUrl = this.resolveStateRedirectUrl(redirectUrl);
 
     const issuedAt = new Date();
     const state = this.authRepository.signOidcState(
@@ -385,6 +392,24 @@ export class OidcAuthService {
       codeVerifier,
       stateMaxAge: this.stateTtlMs,
     };
+  }
+
+  private resolveStateRedirectUrl(redirectUrl?: string): string | undefined {
+    if (!redirectUrl) {
+      return undefined;
+    }
+
+    const resolvedRedirectUrl = resolveAndValidateRedirectUrl(
+      this.redirectConfig,
+      redirectUrl,
+    );
+    // Resolving a relative path prepends the origin, which can exceed the limit.
+    if (
+      !OidcStateSchema.shape.redirectUrl.safeParse(resolvedRedirectUrl).success
+    ) {
+      throw new BadRequestException('redirect_url exceeds max length');
+    }
+    return resolvedRedirectUrl;
   }
 
   /**

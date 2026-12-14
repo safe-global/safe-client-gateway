@@ -2,12 +2,15 @@
 
 import { faker } from '@faker-js/faker';
 import { sign } from 'jsonwebtoken';
+import { ZodError } from 'zod';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { jwtClientFactory } from '#/datasources/jwt/jwt.module';
 import { JwtService } from '#/datasources/jwt/jwt.service';
+import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { AuthRepository } from '#/modules/auth/domain/auth.repository';
 import { oidcAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
+import { OIDC_STATE_AUDIENCE } from '#/modules/auth/domain/entities/oidc-state.entity';
 
 describe('AuthRepository', () => {
   let target: AuthRepository;
@@ -15,13 +18,15 @@ describe('AuthRepository', () => {
   let issuer: string;
   let secret: string;
 
+  function getStateLifetimeInSeconds(): number {
+    return faker.number.int({ min: 60, max: 300 });
+  }
+
   function getStateTokenOptions(): { iat: Date; exp: Date } {
     const iat = new Date();
     return {
       iat,
-      exp: new Date(
-        iat.getTime() + faker.number.int({ min: 60_000, max: 300_000 }),
-      ),
+      exp: new Date(iat.getTime() + getStateLifetimeInSeconds() * 1_000),
     };
   }
 
@@ -77,9 +82,9 @@ describe('AuthRepository', () => {
         JSON.stringify({
           ...oidcStateBuilder().build(),
           redirectUrl: faker.internet.url(),
-          aud: 'oidc-state',
+          aud: OIDC_STATE_AUDIENCE,
           iss: issuer,
-          exp: Math.floor(Date.now() / 1_000) + 60,
+          exp: toSecondsTimestamp(new Date()) + getStateLifetimeInSeconds(),
         }),
       ).toString('base64url');
 
@@ -90,9 +95,13 @@ describe('AuthRepository', () => {
 
     it('should reject a state signed with another secret', () => {
       const stateToken = sign(
-        { ...oidcStateBuilder().build(), aud: 'oidc-state', iss: issuer },
+        {
+          ...oidcStateBuilder().build(),
+          aud: OIDC_STATE_AUDIENCE,
+          iss: issuer,
+        },
         faker.string.alphanumeric(32),
-        { algorithm: 'HS256', expiresIn: 60 },
+        { algorithm: 'HS256', expiresIn: getStateLifetimeInSeconds() },
       );
 
       expect(() => target.verifyOidcState(stateToken)).toThrow(
@@ -103,10 +112,10 @@ describe('AuthRepository', () => {
     it('should reject a state without an expiry', () => {
       const stateToken = jwtService.sign({
         ...oidcStateBuilder().build(),
-        aud: 'oidc-state',
+        aud: OIDC_STATE_AUDIENCE,
       });
 
-      expect(() => target.verifyOidcState(stateToken)).toThrow();
+      expect(() => target.verifyOidcState(stateToken)).toThrow(ZodError);
     });
 
     it('should reject a session token as a state', () => {

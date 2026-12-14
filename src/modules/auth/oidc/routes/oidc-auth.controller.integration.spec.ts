@@ -21,10 +21,16 @@ import {
   type INetworkService,
   NetworkService,
 } from '#/datasources/network/network.service.interface';
-import { getSecondsUntil } from '#/domain/common/utils/time';
+import {
+  getSecondsUntil,
+  toSecondsTimestamp,
+} from '#/domain/common/utils/time';
 import { oidcAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
-import type { OidcState } from '#/modules/auth/domain/entities/oidc-state.entity';
+import {
+  OIDC_STATE_AUDIENCE,
+  type OidcState,
+} from '#/modules/auth/domain/entities/oidc-state.entity';
 import {
   type Auth0JwksFixture,
   getAuth0JwksFixture,
@@ -372,6 +378,17 @@ describe('OidcAuthController', () => {
           .query({ redirect_url: longUrl })
           .expect(422);
       });
+
+      it('should return 400 when redirect_url exceeds max length once resolved', async () => {
+        const longPath = `/${'a'.repeat(2047)}`;
+        await request(app.getHttpServer())
+          .get('/v1/auth/oidc/authorize')
+          .query({ redirect_url: longPath })
+          .expect(400)
+          .expect(({ body }) => {
+            expect(body.message).toBe('redirect_url exceeds max length');
+          });
+      });
     });
 
     describe('GET /v1/auth/oidc/callback', () => {
@@ -425,12 +442,12 @@ describe('OidcAuthController', () => {
 
       function signState(
         state: OidcState,
-        options: { secret?: string; expiresInSeconds?: number } = {},
+        options: { secret?: string } = {},
       ): string {
         return sign(
-          { ...state, aud: 'oidc-state', iss: jwtIssuer },
+          { ...state, aud: OIDC_STATE_AUDIENCE, iss: jwtIssuer },
           options.secret ?? jwtSecret,
-          { algorithm: 'HS256', expiresIn: options.expiresInSeconds ?? 60 },
+          { algorithm: 'HS256', expiresIn: Math.floor(stateTtlMs / 1_000) },
         );
       }
 
@@ -810,9 +827,10 @@ describe('OidcAuthController', () => {
                 .with('redirectUrl', faker.internet.url())
                 .with('elevate', true)
                 .build(),
-              aud: 'oidc-state',
+              aud: OIDC_STATE_AUDIENCE,
               iss: jwtIssuer,
-              exp: Math.floor(Date.now() / 1_000) + 60,
+              exp:
+                toSecondsTimestamp(new Date()) + Math.floor(stateTtlMs / 1_000),
             }),
           ).toString('base64url');
           const forgedState = `${header}.${forgedPayload}.${signature}`;
@@ -1030,41 +1048,73 @@ describe('OidcAuthController', () => {
         });
       });
 
-      it('should only complete the sign-in started last when two tabs start one', async () => {
-        const firstTab = await request(app.getHttpServer())
-          .get('/v1/auth/oidc/authorize')
-          .expect(302);
-        const secondTab = await request(app.getHttpServer())
-          .get('/v1/auth/oidc/authorize')
-          .expect(302);
-        // The browser keeps only the most recent state cookie.
-        const { cookie } = getStateCookie(secondTab);
-        const { state: firstTabState } = getStateCookie(firstTab);
-        const { state: secondTabState } = getStateCookie(secondTab);
+      describe('two tabs signing in', () => {
+        async function startSignIn(): Promise<{
+          cookie: string;
+          state: string;
+        }> {
+          const response = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/authorize')
+            .expect(302);
+          return getStateCookie(response);
+        }
 
-        const firstTabResponse = await request(app.getHttpServer())
-          .get('/v1/auth/oidc/callback')
-          .set('Cookie', cookie)
-          .query({ code: faker.string.alphanumeric(32), state: firstTabState });
+        it('should complete the most recent sign-in when it returns first, then reject the older one', async () => {
+          const firstTab = await startSignIn();
+          // The browser keeps only the most recent state cookie.
+          const secondTab = await startSignIn();
 
-        expectErrorRedirect(firstTabResponse, 'invalid_request');
-        expect(networkService.postForm).not.toHaveBeenCalled();
+          mockSuccessfulTokenExchange();
+          await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', secondTab.cookie)
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: secondTab.state,
+            })
+            .expect(302)
+            .expect(({ headers }) => {
+              expect(headers.location).toBe(postLoginRedirectUri);
+              expect(headers['set-cookie']).toEqual(
+                expect.arrayContaining([
+                  expect.stringMatching(/^access_token=/),
+                ]),
+              );
+            });
+          // The callback cleared the state cookie.
+          const firstTabResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: firstTab.state,
+            });
 
-        mockSuccessfulTokenExchange();
-        await request(app.getHttpServer())
-          .get('/v1/auth/oidc/callback')
-          .set('Cookie', cookie)
-          .query({
-            code: faker.string.alphanumeric(32),
-            state: secondTabState,
-          })
-          .expect(302)
-          .expect(({ headers }) => {
-            expect(headers.location).toBe(postLoginRedirectUri);
-            expect(headers['set-cookie']).toEqual(
-              expect.arrayContaining([expect.stringMatching(/^access_token=/)]),
-            );
-          });
+          expectErrorRedirect(firstTabResponse, 'invalid_request');
+          expect(networkService.postForm).toHaveBeenCalledTimes(1);
+        });
+
+        it('should reject both sign-ins when the older one returns first', async () => {
+          const firstTab = await startSignIn();
+          const secondTab = await startSignIn();
+
+          const firstTabResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .set('Cookie', secondTab.cookie)
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: firstTab.state,
+            });
+          const secondTabResponse = await request(app.getHttpServer())
+            .get('/v1/auth/oidc/callback')
+            .query({
+              code: faker.string.alphanumeric(32),
+              state: secondTab.state,
+            });
+
+          expectErrorRedirect(firstTabResponse, 'invalid_request');
+          expectErrorRedirect(secondTabResponse, 'invalid_request');
+          expect(networkService.postForm).not.toHaveBeenCalled();
+        });
       });
     });
 
