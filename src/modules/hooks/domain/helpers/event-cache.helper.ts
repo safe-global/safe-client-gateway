@@ -32,11 +32,13 @@ import {
 import { SafeConfigOwnerChanges } from '#/modules/hooks/routes/entities/schemas/safe-config-updated.schema';
 import { IMessagesRepository } from '#/modules/messages/domain/messages.repository.interface';
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { ISafeAppsRepository } from '#/modules/safe-apps/domain/safe-apps.repository.interface';
 import { IStakingRepositoryWithRewardsFee } from '#/modules/staking/domain/staking.repository.interface';
 import { ITransactionsRepository } from '#/modules/transactions/domain/transactions.repository.interface';
 import { ZerionCacheService } from '#/modules/zerion/datasources/zerion-cache.service';
+import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 
 @Injectable()
 export class EventCacheHelper {
@@ -61,6 +63,8 @@ export class EventCacheHelper {
     private readonly messagesRepository: IMessagesRepository,
     @Inject(IPolicyIndexerRepository)
     private readonly policyIndexerRepository: IPolicyIndexerRepository,
+    @Inject(ISafePolicyGuardConfigurationRequestsRepository)
+    private readonly configurationRequestsRepository: ISafePolicyGuardConfigurationRequestsRepository,
     private readonly zerionCache: ZerionCacheService,
     @Inject(ISafeAppsRepository)
     private readonly safeAppsRepository: ISafeAppsRepository,
@@ -253,17 +257,61 @@ export class EventCacheHelper {
     // queued transactions – clear multisig transactions
     // the pending transaction – clear multisig transaction
     // the queue of every Space holding the Safe
+    // the policy configuration requests of the transaction
+    const clearTransaction = this.safeRepository.clearMultisigTransaction({
+      chainId: event.chainId,
+      safeTransactionHash: event.safeTxHash,
+    });
     return [
       this.safeRepository.clearMultisigTransactions({
         chainId: event.chainId,
         safeAddress: event.address,
       }),
       this.safeRepository.clearSpaceTransactionQueues(event),
-      this.safeRepository.clearMultisigTransaction({
-        chainId: event.chainId,
-        safeTransactionHash: event.safeTxHash,
-      }),
+      clearTransaction,
+      this.deleteConfigurationRequestsOfDeletedTransaction(
+        event,
+        clearTransaction,
+      ),
     ];
+  }
+
+  /**
+   * Events can arrive late or twice, so the rows go only once neither the
+   * queue service nor the tx service finds the transaction. Any failure is
+   * logged and the rows are kept.
+   */
+  private async deleteConfigurationRequestsOfDeletedTransaction(
+    event: Extract<
+      Event,
+      { type: TransactionEventType.DELETED_MULTISIG_TRANSACTION }
+    >,
+    clearTransaction: Promise<void>,
+  ): Promise<void> {
+    try {
+      // The tx service is read through its cache, so it must be cleared first.
+      await clearTransaction;
+      const isDeleted = await this.safeRepository.isMultisigTransactionDeleted({
+        chainId: event.chainId,
+        safeTxHash: event.safeTxHash,
+      });
+      if (!isDeleted) {
+        return;
+      }
+      await this.configurationRequestsRepository.deleteByTransaction({
+        chainId: event.chainId,
+        safeAddress: event.address,
+        safeTxHash: HexSchema.parse(event.safeTxHash),
+      });
+    } catch (error) {
+      this.loggingService.warn({
+        message:
+          'Could not delete the policy configuration requests of a deleted transaction',
+        chainId: event.chainId,
+        safeTxHash: event.safeTxHash,
+        error: asError(error).message,
+      });
+    }
   }
 
   private onTransactionEventModuleTransaction(

@@ -11,6 +11,7 @@ import { EarnModule } from '#/modules/earn/earn.module';
 import { EventCacheHelper } from '#/modules/hooks/domain/helpers/event-cache.helper';
 import { MessagesModule } from '#/modules/messages/messages.module';
 import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-indexer-repository.module';
+import { SafePolicyGuardConfigurationRequestsRepositoryModule } from '#/modules/policies/domain/safe-policy-guard-configuration-requests-repository.module';
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 import { SafeAppsModule } from '#/modules/safe-apps/safe-apps.module';
 import { StakingModule } from '#/modules/staking/staking.module';
@@ -28,6 +29,7 @@ import { ZerionModule } from '#/modules/zerion/zerion.module';
     MessagesModule,
     PolicyIndexerRepositoryModule,
     SafeAppsModule,
+    SafePolicyGuardConfigurationRequestsRepositoryModule,
     SafeRepositoryModule,
     StakingModule,
     TransactionsModule,
