@@ -864,6 +864,21 @@ describe('AuthController', () => {
         .send({ redirect_url: 'https://evil.com' })
         .expect(400);
     });
+
+    it('should return 400 for a redirect_url with credentials on the post-login origin', async () => {
+      const configService: IConfigurationService = app.get(
+        IConfigurationService,
+      );
+      const { protocol, host } = new URL(
+        configService.getOrThrow<string>('auth.postLoginRedirectUri'),
+      );
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/settings`;
+
+      await request(app.getHttpServer())
+        .post('/v1/auth/logout/redirect')
+        .send({ redirect_url: redirectUrl })
+        .expect(400);
+    });
   });
 
   describe('GET /v1/auth/me', () => {

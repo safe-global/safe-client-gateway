@@ -635,6 +635,18 @@ describe('AuthService', () => {
       expect(result).toBe(postLoginRedirectUri);
     });
 
+    it('should throw BadRequestException for a redirect_url with credentials on the post-login origin', () => {
+      authRepositoryMock.decodeTokenWithoutVerification.mockReturnValue({
+        auth_method: 'oidc',
+      } as unknown as JwtPayloadWithClaims<AuthPayloadDto>);
+      const { protocol, host } = new URL(postLoginRedirectUri);
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/settings`;
+
+      expect(() =>
+        target.getLogoutRedirectUrl('some-access-token', redirectUrl),
+      ).toThrow(BadRequestException);
+    });
+
     it('should throw BadRequestException for cross-origin redirect_url', () => {
       expect(() =>
         target.getLogoutRedirectUrl(undefined, 'https://evil.com'),
