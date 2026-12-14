@@ -507,9 +507,8 @@ describe('Space Policies Controller', () => {
       },
       policies: {
         ...defaultConfiguration.policies,
-        // Pinned: the faker mirror randomises it, and this file stores several
-        // requests for one Safe - the cap is per Safe, not per space.
-        maxConfigurationRequestsPerSpaceSafe: 20,
+        // Pinned: the faker mirror randomises it, and one test fills it.
+        maxConfigurationRequestsPerSpace: 20,
       },
     });
 
@@ -1537,19 +1536,12 @@ describe('Space Policies Controller', () => {
       ).toContain(root);
     });
 
-    it('should refuse a request once the Safe holds the maximum of active ones', async () => {
+    it('should refuse a request once the Space stores the maximum', async () => {
       const maximum = 20;
       const queuedTransactions: Array<MultisigTransaction> = [];
       const safe = mockUpstream({
         guard: knownSafePolicyGuard,
         queuedTransactions,
-      });
-      mockIndexer({
-        _meta: [rawIndexerMetaBuilder().build()],
-        ConfigurationRoot: [],
-        RootConfigured: [],
-        RootApplied: [],
-        RootInvalidated: [],
       });
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,
@@ -1572,7 +1564,7 @@ describe('Space Policies Controller', () => {
         .expect(400)
         .expect(({ body }) =>
           expect(body.message).toBe(
-            `This Safe only allows a maximum of ${maximum} active policy configuration requests in this space.`,
+            `This Workspace only allows a maximum of ${maximum} stored policy configuration requests.`,
           ),
         );
     });

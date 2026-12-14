@@ -18,7 +18,6 @@ import {
 import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import type { CreatePolicyConfigurationRequestPayload } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
-import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import type { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -39,6 +38,7 @@ describe('PolicyConfigurationRequestsService', () => {
     {
       create: vi.fn(),
       exists: vi.fn(),
+      countBySpace: vi.fn(),
       findRootsBySafe: vi.fn(),
       findBySafes: vi.fn(),
       findTransactionsBySafes: vi.fn(),
@@ -50,20 +50,17 @@ describe('PolicyConfigurationRequestsService', () => {
   const spaceSafesRepository: MockedObject<
     Pick<ISpaceSafesRepository, 'existsInSpace'>
   > = { existsInSpace: vi.fn() };
-  const configurationRequestsReader: MockedObject<
-    Pick<ConfigurationRequestsReader, 'countActive'>
-  > = { countActive: vi.fn() };
   const verifier: MockedObject<
     Pick<PolicyConfigurationRequestVerifier, 'verify'>
   > = { verify: vi.fn() };
   const entitlements: MockedObject<
     Pick<IEntitlementEnforcement, 'assertFeatureGranted'>
   > = { assertFeatureGranted: vi.fn() };
-  const maxPerSpaceSafe = faker.number.int({ min: 2, max: 5 });
+  const maxPerSpace = faker.number.int({ min: 2, max: 10_000 });
   const configurationService = new FakeConfigurationService();
   configurationService.set(
-    'policies.maxConfigurationRequestsPerSpaceSafe',
-    maxPerSpaceSafe,
+    'policies.maxConfigurationRequestsPerSpace',
+    maxPerSpace,
   );
 
   const target = new PolicyConfigurationRequestsService(
@@ -73,7 +70,6 @@ describe('PolicyConfigurationRequestsService', () => {
     configurationService,
     verifier as MockedObject<PolicyConfigurationRequestVerifier>,
     entitlements as MockedObject<IEntitlementEnforcement>,
-    configurationRequestsReader as MockedObject<ConfigurationRequestsReader>,
   );
 
   const spaceId = faker.number.int({ min: 1, max: 100 });
@@ -115,8 +111,7 @@ describe('PolicyConfigurationRequestsService', () => {
     spaceSafesRepository.existsInSpace.mockResolvedValue(true);
     configurationRequestsRepository.create.mockResolvedValue();
     configurationRequestsRepository.exists.mockResolvedValue(false);
-    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([]);
-    configurationRequestsReader.countActive.mockResolvedValue(0);
+    configurationRequestsRepository.countBySpace.mockResolvedValue(0);
     verifier.verify.mockResolvedValue();
     entitlements.assertFeatureGranted.mockResolvedValue();
   });
@@ -335,7 +330,7 @@ describe('PolicyConfigurationRequestsService', () => {
     ).rejects.toThrow(new FeatureNotGrantedError('policies'));
     expect(configurationRequestsRepository.exists).not.toHaveBeenCalled();
     expect(verifier.verify).not.toHaveBeenCalled();
-    expect(configurationRequestsReader.countActive).not.toHaveBeenCalled();
+    expect(configurationRequestsRepository.countBySpace).not.toHaveBeenCalled();
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
   });
 
@@ -374,40 +369,28 @@ describe('PolicyConfigurationRequestsService', () => {
   });
 
   describe('cap', () => {
-    const now = faker.date.recent();
-
-    beforeEach(() => {
-      vi.useFakeTimers({ now });
-    });
-
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
     const capError = new HttpExceptionNoLog(
-      `This Safe only allows a maximum of ${maxPerSpaceSafe} active policy configuration requests in this space.`,
+      `This Workspace only allows a maximum of ${maxPerSpace} stored policy configuration requests.`,
       HttpStatus.BAD_REQUEST,
     );
 
-    it('should reject a new request once the Safe holds the maximum of active ones', async () => {
-      configurationRequestsReader.countActive.mockResolvedValue(
-        maxPerSpaceSafe,
+    it('should reject a new request once the Space stores the maximum', async () => {
+      configurationRequestsRepository.countBySpace.mockResolvedValue(
+        maxPerSpace,
       );
 
       await expect(
         target.create({ ...request, payload: validPayload() }),
       ).rejects.toThrow(capError);
-      expect(configurationRequestsReader.countActive).toHaveBeenCalledWith({
+      expect(configurationRequestsRepository.countBySpace).toHaveBeenCalledWith(
         spaceId,
-        safe,
-        now: Math.floor(now.getTime() / 1_000),
-      });
+      );
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     });
 
-    it('should accept a request below the maximum of active ones', async () => {
-      configurationRequestsReader.countActive.mockResolvedValue(
-        maxPerSpaceSafe - 1,
+    it('should store a request below the maximum', async () => {
+      configurationRequestsRepository.countBySpace.mockResolvedValue(
+        maxPerSpace - 1,
       );
       const payload = validPayload();
 
@@ -417,40 +400,19 @@ describe('PolicyConfigurationRequestsService', () => {
       expect(configurationRequestsRepository.create).toHaveBeenCalled();
     });
 
-    it('should count another transaction of a stored root as a new request', async () => {
-      const payload = validPayload();
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        rootOf(payload),
-      ]);
-      configurationRequestsReader.countActive.mockResolvedValue(
-        maxPerSpaceSafe,
-      );
-
-      await expect(target.create({ ...request, payload })).rejects.toThrow(
-        capError,
-      );
-    });
-
-    it('should not count a retry of a stored transaction', async () => {
+    it('should accept a stored transaction and root again at the maximum', async () => {
       configurationRequestsRepository.exists.mockResolvedValue(true);
-      configurationRequestsReader.countActive.mockResolvedValue(
-        maxPerSpaceSafe,
+      configurationRequestsRepository.countBySpace.mockResolvedValue(
+        maxPerSpace,
       );
       const payload = validPayload();
 
       await expect(
         target.create({ ...request, payload }),
       ).resolves.toStrictEqual({ root: rootOf(payload) });
-      expect(configurationRequestsReader.countActive).not.toHaveBeenCalled();
-    });
-
-    it('should store nothing when the active requests cannot be counted', async () => {
-      const error = new Error('Transaction Service unavailable');
-      configurationRequestsReader.countActive.mockRejectedValue(error);
-
-      await expect(
-        target.create({ ...request, payload: validPayload() }),
-      ).rejects.toBe(error);
+      expect(
+        configurationRequestsRepository.countBySpace,
+      ).not.toHaveBeenCalled();
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     });
   });
