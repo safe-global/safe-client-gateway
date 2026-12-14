@@ -61,7 +61,6 @@ export class PortfolioApiService {
     chainIds: Array<string>;
     trusted?: boolean;
     excludeDust?: boolean;
-    sync?: boolean;
   }): Promise<Portfolio> {
     await this._assertSafeOnAnyChain({
       address: args.address,
