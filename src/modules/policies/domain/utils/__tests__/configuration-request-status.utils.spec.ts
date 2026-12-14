@@ -16,6 +16,7 @@ import type {
 import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import {
+  type GuardRequest,
   type RootCall,
   resolveConfigurationRequests,
 } from '#/modules/policies/domain/utils/configuration-request-status.utils';
@@ -47,12 +48,12 @@ describe('resolveConfigurationRequests', () => {
     block = faker.number.int({ min: 1_000, max: 100_000_000 });
   });
 
-  function storedRequest(root?: Hex): StoredConfigurationRequest {
+  function storedRequest(root?: Hex): GuardRequest {
     const request = storedConfigurationRequestBuilder()
       .with('chainId', safe.chainId)
       .with('safeAddress', safe.address)
       .build();
-    return root ? { ...request, root } : request;
+    return { ...request, guard, ...(root ? { root } : {}) };
   }
 
   function queuedTransaction(
@@ -152,13 +153,12 @@ describe('resolveConfigurationRequests', () => {
   }
 
   function resolve(args: {
-    requests: Array<StoredConfigurationRequest>;
+    requests: Array<GuardRequest>;
     transactions: Array<MultisigTransaction>;
     events?: PolicyIndexerRootEvents;
     rejectedNonces?: Array<number>;
     queuedCalls?: Array<RootCall>;
     executedCalls?: Array<RootCall>;
-    setups?: Array<StoredConfigurationRequest>;
     eventCalls?: Array<RootCall>;
   }): ReturnType<typeof resolveConfigurationRequests> {
     return resolveConfigurationRequests({
@@ -166,9 +166,6 @@ describe('resolveConfigurationRequests', () => {
       safeNonce,
       requests: args.requests,
       transactions: new Map(args.transactions.map((tx) => [tx.safeTxHash, tx])),
-      setups: new Map(
-        (args.setups ?? []).map((request) => [request.safeTxHash, guard]),
-      ),
       rejectedNonces: new Set(args.rejectedNonces ?? []),
       events: args.events ?? events({}),
       queuedCalls: args.queuedCalls ?? [],
@@ -193,7 +190,7 @@ describe('resolveConfigurationRequests', () => {
         safe,
         safeTxHash: request.safeTxHash,
         kind: 'request',
-        guard: null,
+        guard,
         root: request.root,
         configurations: request.configurations,
         status: ConfigurationRequestStatus.Queued,
@@ -389,7 +386,32 @@ describe('resolveConfigurationRequests', () => {
       });
 
       expect(item.status).toBe(ConfigurationRequestStatus.Processing);
-      expect(item.guard).toBeNull();
+      expect(item.requestedAt).toBeNull();
+    });
+
+    it('should not take the RootConfigured of the root on another guard', () => {
+      const request = storedRequest();
+      const transaction = executedTransaction(request);
+
+      const [item] = resolve({
+        requests: [request],
+        transactions: [transaction],
+        // The same transaction also requested the root on another guard.
+        events: events({
+          configured: [
+            {
+              ...configuredBy(transaction, request.root, now - 1),
+              guard: getAddress(faker.finance.ethereumAddress()),
+            },
+          ],
+        }),
+      });
+
+      expect(item).toMatchObject({
+        guard,
+        status: ConfigurationRequestStatus.Processing,
+        requestedAt: null,
+      });
     });
 
     it('should match the transaction hash whatever its case', () => {
@@ -936,89 +958,6 @@ describe('resolveConfigurationRequests', () => {
     });
   });
 
-  describe('setups', () => {
-    it('should report an unexecuted setup as queued', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [queuedTransaction(request)],
-        setups: [request],
-      });
-
-      expect(item).toEqual(
-        expect.objectContaining({
-          kind: 'setup',
-          status: ConfigurationRequestStatus.Queued,
-        }),
-      );
-    });
-
-    it('should report a setup the indexer has not reached as processing', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [executedTransaction(request)],
-        events: events({ progressBlock: block - 1 }),
-        setups: [request],
-      });
-
-      expect(item).toEqual(
-        expect.objectContaining({
-          status: ConfigurationRequestStatus.Processing,
-          guard,
-        }),
-      );
-    });
-
-    it('should report an indexed setup as applied without a RootConfigured', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [executedTransaction(request)],
-        setups: [request],
-      });
-
-      expect(item).toEqual(
-        expect.objectContaining({
-          kind: 'setup',
-          status: ConfigurationRequestStatus.Applied,
-          guard,
-          requestedAt: null,
-          readyAt: null,
-        }),
-      );
-    });
-
-    it('should report a reverted setup as failed', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [
-          { ...executedTransaction(request), isSuccessful: false },
-        ],
-        setups: [request],
-      });
-
-      expect(item.status).toBe(ConfigurationRequestStatus.Failed);
-    });
-
-    it('should report a setup replaced at its nonce as replaced', () => {
-      const request = storedRequest();
-
-      const [item] = resolve({
-        requests: [request],
-        transactions: [queuedTransaction(request, safeNonce - 1)],
-        setups: [request],
-      });
-
-      expect(item.status).toBe(ConfigurationRequestStatus.Replaced);
-    });
-  });
-
   describe('queued apply and cancel calls', () => {
     function queuedCall(kind: RootCall['kind'], root: Hex): RootCall {
       return {
@@ -1052,6 +991,29 @@ describe('resolveConfigurationRequests', () => {
             canRunNow: false,
           }),
         ]);
+      },
+    );
+
+    it.each(['apply', 'cancel'] as const)(
+      'should not link a queued %s of the root on another guard',
+      (kind) => {
+        const request = storedRequest();
+        const transaction = executedTransaction(request);
+        const call = {
+          ...queuedCall(kind, request.root),
+          guard: getAddress(faker.finance.ethereumAddress()),
+        };
+
+        const [item] = resolve({
+          requests: [request],
+          transactions: [transaction],
+          events: events({
+            configured: [configuredBy(transaction, request.root, now - 1)],
+          }),
+          queuedCalls: [call],
+        });
+
+        expect(item.transactions[kind]).toEqual([]);
       },
     );
 
