@@ -1,6 +1,70 @@
 {
-  "generated_at": "2026-12-01T09:21:09.423Z",
+  "generated_at": "2026-12-14T16:08:40.107Z",
   "prs": [
+    {
+      "number": 3963,
+      "title": "test(policies): expect tokenMetadata on pending configurations in the DELETE test",
+      "url": "https://github.com/safe-global/safe-client-gateway/pull/3963",
+      "merged_at": null,
+      "state": "open",
+      "tests_fixed": [
+        "src/modules/policies/routes/__tests__/policies.integration.spec.ts",
+        "policies.integration.spec.ts"
+      ],
+      "refs_ticket": false
+    },
+    {
+      "number": 3952,
+      "title": "feat(policies): report the guard removal on the Safe's latest applied removal",
+      "url": "https://github.com/safe-global/safe-client-gateway/pull/3952",
+      "merged_at": null,
+      "state": "closed",
+      "tests_fixed": [
+        "src/modules/policies/domain/entities/__tests__/configuration-request.builder.spec.ts",
+        "src/modules/policies/domain/entities/configuration-request.entity.spec.ts",
+        "src/modules/policies/domain/utils/__tests__/configuration-request-status.utils.spec.ts",
+        "src/modules/policies/domain/utils/configuration-request-status.utils.spec.ts",
+        "src/modules/policies/routes/__tests__/policies.integration.spec.ts",
+        "src/modules/policies/routes/entities/configuration-request.dto.entity.spec.ts",
+        "src/modules/policies/routes/helpers/__tests__/configuration-requests-reader.helper.spec.ts",
+        "src/modules/policies/routes/helpers/configuration-requests-reader.helper.spec.ts"
+      ],
+      "refs_ticket": false
+    },
+    {
+      "number": 3949,
+      "title": "test(policies): expect requestedAt in the queued cancellation test",
+      "url": "https://github.com/safe-global/safe-client-gateway/pull/3949",
+      "merged_at": "2026-12-14T11:59:25Z",
+      "state": "merged",
+      "tests_fixed": [
+        "src/modules/policies/routes/mappers/__tests__/delayed-guard-policies.mapper.spec.ts",
+        "delayed-guard-policies.mapper.spec.ts"
+      ],
+      "refs_ticket": false
+    },
+    {
+      "number": 3950,
+      "title": "test(portfolio): drop narrating comments from the portfolio service spec",
+      "url": "https://github.com/safe-global/safe-client-gateway/pull/3950",
+      "merged_at": null,
+      "state": "closed",
+      "tests_fixed": [
+        "src/modules/portfolio/v1/portfolio.service.spec.ts"
+      ],
+      "refs_ticket": false
+    },
+    {
+      "number": 3820,
+      "title": "test(hooks): match the Safe detail URL in the cache test",
+      "url": "https://github.com/safe-global/safe-client-gateway/pull/3820",
+      "merged_at": null,
+      "state": "closed",
+      "tests_fixed": [
+        "src/modules/hooks/routes/hooks-cache.integration.spec.ts"
+      ],
+      "refs_ticket": false
+    },
     {
       "number": 3818,
       "title": "fix(relay): return 422 for relay calldata that does not decode",
@@ -113,17 +177,6 @@
         "hooks-cache.integration.spec.ts"
       ],
       "refs_ticket": true
-    },
-    {
-      "number": 3820,
-      "title": "test(hooks): match the Safe detail URL in the cache test",
-      "url": "https://github.com/safe-global/safe-client-gateway/pull/3820",
-      "merged_at": null,
-      "state": "open",
-      "tests_fixed": [
-        "src/modules/hooks/routes/hooks-cache.integration.spec.ts"
-      ],
-      "refs_ticket": false
     },
     {
       "number": 3816,

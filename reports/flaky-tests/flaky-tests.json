@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-01T09:21:09.423Z",
+  "generated_at": "2026-12-14T16:08:40.107Z",
   "summary": {
-    "total_commits": 3858,
+    "total_commits": 4217,
     "flaky_commits": 149,
-    "flakiness_rate": 3.9,
+    "flakiness_rate": 3.5,
     "period": {
       "from": "2026-01-16",
-      "to": "2026-12-01"
+      "to": "2026-12-14"
     }
   },
   "weekly_trend": [
@@ -290,10 +290,24 @@
     },
     {
       "week": "2026-11-30",
-      "commits": 21,
+      "commits": 112,
       "flaky": 0,
       "rate": 0,
-      "clean_tail": 21
+      "clean_tail": 112
+    },
+    {
+      "week": "2026-12-07",
+      "commits": 173,
+      "flaky": 0,
+      "rate": 0,
+      "clean_tail": 173
+    },
+    {
+      "week": "2026-12-14",
+      "commits": 95,
+      "flaky": 0,
+      "rate": 0,
+      "clean_tail": 95
     }
   ],
   "tests": [
