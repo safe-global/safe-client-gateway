@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import isEmpty from 'lodash/isEmpty';
-import type { Address, Hex } from 'viem';
+import type { Address } from 'viem';
 import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import {
@@ -772,7 +772,6 @@ export class SafeRepository implements ISafeRepository {
     to?: Address;
     value?: string;
     nonce?: string;
-    transactionHash?: Hex;
     limit?: number;
     offset?: number;
   }): Promise<Page<MultisigTransaction>> {
