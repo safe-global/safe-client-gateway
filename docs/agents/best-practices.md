@@ -157,7 +157,7 @@ async getChain(chainId: string): Promise<Chain> {
 
 ```ts
 // Don't — the same bound as CHAIN_ID_MAXLENGTH, re-typed as a bare literal
-saltNonce: NumericStringSchema.pipe(z.string().max(78)),
+parentChainId: NumericStringSchema.pipe(z.string().max(78)),
 // Do — the shared constant, so the two never drift apart
-saltNonce: NumericStringSchema.pipe(z.string().max(CHAIN_ID_MAXLENGTH)),
+parentChainId: NumericStringSchema.pipe(z.string().max(CHAIN_ID_MAXLENGTH)),
 ```

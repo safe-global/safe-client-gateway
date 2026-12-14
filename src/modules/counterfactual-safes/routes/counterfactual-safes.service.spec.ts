@@ -9,6 +9,7 @@ import {
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
@@ -91,6 +92,20 @@ describe('CounterfactualSafesService', () => {
           error: errorMessage,
         }),
       );
+    });
+
+    it('passes through a not-found error for an unknown chain', async () => {
+      const payload = [createCounterfactualSafeDtoBuilder().build()];
+      const error = new DataSourceError(
+        faker.lorem.sentence(),
+        HttpStatus.NOT_FOUND,
+      );
+      mockSafeRepository.isSafe.mockRejectedValue(error);
+
+      await expect(target.create({ authPayload, payload })).rejects.toBe(error);
+
+      expect(mockCounterfactualSafesRepository.create).not.toHaveBeenCalled();
+      expect(mockLoggingService.warn).not.toHaveBeenCalled();
     });
 
     it('persists the creation parameters of the address', async () => {

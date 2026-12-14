@@ -8,13 +8,13 @@ import {
   zeroAddress,
 } from 'viem';
 import {
+  getProxyFactoryVersionDeployments,
   getSafeSingletonDeployments,
+  getSafeSingletonVersionDeployments,
   getSafeToL2SetupVersionDeployments,
 } from '#/domain/common/utils/deployments';
-import {
-  type CounterfactualSafeCreation,
-  predictCounterfactualSafeAddress,
-} from '#/modules/counterfactual-safes/domain/helpers/counterfactual-safe-address.helper';
+import type { CounterfactualSafeCreation } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
+import { predictCounterfactualSafeAddress } from '#/modules/counterfactual-safes/domain/helpers/counterfactual-safe-address.helper';
 import { createCounterfactualSafeDtoBuilder } from '#/modules/counterfactual-safes/routes/entities/__tests__/create-counterfactual-safe.dto.builder';
 
 const ACROSS_OWNERS: Array<Address> = [
@@ -33,7 +33,7 @@ const DEPLOYED_SAFES: Array<{
 }> = [
   {
     // Across Protocol, OP Mainnet (broadcast/DeploySafe.s.sol/10 in across-protocol/contracts)
-    name: '1.4.1, EVM factory, L1 singleton',
+    name: '1.4.1, EVM factory, L2 singleton',
     address: '0xd396CcB6770EAB84045c9Bce2939c478639E2A7F',
     creation: {
       factoryAddress: '0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67',
@@ -52,7 +52,7 @@ const DEPLOYED_SAFES: Array<{
   },
   {
     // Across Protocol, Ethereum (broadcast/DeploySafe.s.sol/1 in across-protocol/contracts)
-    name: '1.4.1, EVM factory, L2 singleton',
+    name: '1.4.1, EVM factory, L1 singleton',
     address: '0x4c45F70B1d9a7A6D1984daccAd74D0E973B73F01',
     creation: {
       factoryAddress: '0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67',
@@ -243,7 +243,11 @@ describe('predictCounterfactualSafeAddress', () => {
     },
     {
       field: 'threshold',
-      change: (): Partial<CounterfactualSafeCreation> => ({ threshold: 2 }),
+      change: (
+        creation: CounterfactualSafeCreation,
+      ): Partial<CounterfactualSafeCreation> => ({
+        threshold: creation.threshold + 1,
+      }),
     },
     {
       field: 'saltNonce',
@@ -270,7 +274,7 @@ describe('predictCounterfactualSafeAddress', () => {
     const creation = buildCreation();
 
     expect(
-      predictCounterfactualSafeAddress({ ...creation, ...change() }),
+      predictCounterfactualSafeAddress({ ...creation, ...change(creation) }),
     ).not.toBe(predictCounterfactualSafeAddress(creation));
   });
 
@@ -321,14 +325,28 @@ describe('predictCounterfactualSafeAddress', () => {
       }),
     },
     {
-      name: 'the Safe version has no supported proxy factory',
+      name: 'the contracts are of another Safe version',
       change: (): Partial<CounterfactualSafeCreation> => ({
-        safeVersion: '1.1.1',
+        safeVersion: '1.3.0',
       }),
     },
   ])('returns null when $name', ({ change }) => {
     expect(
       predictCounterfactualSafeAddress({ ...buildCreation(), ...change() }),
+    ).toBeNull();
+  });
+
+  it('returns null for official contracts of a version without a supported proxy factory', () => {
+    const version = { version: '1.1.1' };
+
+    expect(
+      predictCounterfactualSafeAddress({
+        ...buildCreation(),
+        factoryAddress: getProxyFactoryVersionDeployments(version)[0],
+        masterCopy: getSafeSingletonVersionDeployments(version)[0],
+        safeVersion: version.version,
+        fallbackHandler: null,
+      }),
     ).toBeNull();
   });
 });

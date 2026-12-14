@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
@@ -38,7 +39,7 @@ export function mockSafeDeployments(args: {
           new NetworkResponseError(
             new URL(url),
             { status: HttpStatus.INTERNAL_SERVER_ERROR } as Response,
-            { message: 'Internal server error' },
+            { message: faker.lorem.sentence() },
           ),
         );
       }
@@ -52,7 +53,7 @@ export function mockSafeDeployments(args: {
         new NetworkResponseError(
           new URL(url),
           { status: HttpStatus.NOT_FOUND } as Response,
-          { message: 'Not found' },
+          { message: faker.lorem.sentence() },
         ),
       );
     }

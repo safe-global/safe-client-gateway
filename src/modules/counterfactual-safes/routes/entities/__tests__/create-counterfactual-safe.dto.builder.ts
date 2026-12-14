@@ -18,13 +18,17 @@ const DEPLOYMENT = { chainId: '1', version: '1.4.1' };
  * with the address the proxy factory deploys them to.
  */
 export function createCounterfactualSafeDtoBuilder(): IBuilder<CreateCounterfactualSafeDto> {
+  const owners = Array.from(
+    { length: faker.number.int({ min: 1, max: 5 }) },
+    () => getAddress(faker.finance.ethereumAddress()),
+  );
   const creation = {
     factoryAddress: getProxyFactoryDeployments(DEPLOYMENT)[0],
     masterCopy: getSafeL2SingletonDeployments(DEPLOYMENT)[0],
     saltNonce: faker.string.numeric({ length: 13, allowLeadingZeros: false }),
     safeVersion: DEPLOYMENT.version,
-    threshold: 1,
-    owners: [getAddress(faker.finance.ethereumAddress())],
+    threshold: faker.number.int({ min: 1, max: owners.length }),
+    owners,
     fallbackHandler: getFallbackHandlerDeployments(DEPLOYMENT)[0],
     setupTo: null,
     setupData: '0x' as const,

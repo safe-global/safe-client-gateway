@@ -13,11 +13,8 @@ import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-er
 import { CounterfactualSafe } from '#/modules/counterfactual-safes/datasources/entities/counterfactual-safe.entity.db';
 import { CounterfactualSafeUser } from '#/modules/counterfactual-safes/datasources/entities/counterfactual-safe-user.entity.db';
 import type { ICounterfactualSafesRepository } from '#/modules/counterfactual-safes/domain/counterfactual-safes.repository.interface';
+import type { CounterfactualSafeRegistration } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
-
-type CreateItem = Parameters<
-  ICounterfactualSafesRepository['create']
->[0]['payload'][number];
 
 export class CounterfactualSafesRepository
   implements ICounterfactualSafesRepository
@@ -257,7 +254,7 @@ export class CounterfactualSafesRepository
 
 function isSameInitParams(
   existing: CounterfactualSafe,
-  incoming: CreateItem,
+  incoming: CounterfactualSafeRegistration,
 ): boolean {
   return (
     existing.factoryAddress === incoming.factoryAddress &&

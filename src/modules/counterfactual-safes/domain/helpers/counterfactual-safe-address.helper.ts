@@ -25,23 +25,7 @@ import {
   getSafeToL2SetupVersions,
   getZkSyncProxyFactoryDeployment,
 } from '#/domain/common/utils/deployments';
-import type { CounterfactualSafe } from '#/modules/counterfactual-safes/datasources/entities/counterfactual-safe.entity.db';
-
-export type CounterfactualSafeCreation = Pick<
-  CounterfactualSafe,
-  | 'factoryAddress'
-  | 'masterCopy'
-  | 'saltNonce'
-  | 'safeVersion'
-  | 'threshold'
-  | 'owners'
-  | 'fallbackHandler'
-  | 'setupTo'
-  | 'setupData'
-  | 'paymentToken'
-  | 'payment'
-  | 'paymentReceiver'
->;
+import type { CounterfactualSafeCreation } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 
 const SAFE_SETUP_ABI = parseAbi([
   'function setup(address[] _owners, uint256 _threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)',
