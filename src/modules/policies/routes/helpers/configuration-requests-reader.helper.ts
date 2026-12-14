@@ -24,6 +24,7 @@ import type { StoredConfigurationRequest } from '#/modules/policies/domain/entit
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import { getSafePolicyGuardDeployments } from '#/modules/policies/domain/policy-deployments.constants';
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
   type GuardRequest,
@@ -62,6 +63,8 @@ export class ConfigurationRequestsReader {
     private readonly policyIndexerRepository: IPolicyIndexerRepository,
     @Inject(ISafeRepository)
     private readonly safeRepository: ISafeRepository,
+    @Inject(ISafePolicyGuardRepository)
+    private readonly safePolicyGuardRepository: ISafePolicyGuardRepository,
     private readonly multiSendDecoder: MultiSendDecoder,
     private readonly safePolicyGuardDecoder: SafePolicyGuardDecoder,
     @Inject(IConfigurationService)
@@ -180,21 +183,26 @@ export class ConfigurationRequestsReader {
       this.requestTransactions(args.safe.chainId, args.requests),
       this.lastExecutedTransactions(args),
     ]);
-    const rejectedNonces = await this.rejectedNonces({
-      safe: args.safe,
-      safeNonce: safeInfo.nonce,
-      transactions: [...transactions.values()],
+    const requests = this.guardRequests({
+      chainId: args.safe.chainId,
+      requests: args.requests,
+      transactions,
+      events: args.events,
     });
+    const [rejectedNonces, expiries] = await Promise.all([
+      this.rejectedNonces({
+        safe: args.safe,
+        safeNonce: safeInfo.nonce,
+        transactions: [...transactions.values()],
+      }),
+      this.expiries({ chainId: args.safe.chainId, requests, transactions }),
+    ]);
 
     return resolveConfigurationRequests({
       safe: args.safe,
       safeNonce: safeInfo.nonce,
-      requests: this.guardRequests({
-        chainId: args.safe.chainId,
-        requests: args.requests,
-        transactions,
-        events: args.events,
-      }),
+      requests,
+      expiries,
       transactions,
       rejectedNonces,
       events: args.events,
@@ -265,6 +273,32 @@ export class ConfigurationRequestsReader {
       limit: EXECUTED_TRANSACTIONS_TO_SCAN,
     });
     return page.results;
+  }
+
+  /** The `EXPIRY()` of the guard of each executed request, by guard. */
+  private async expiries(args: {
+    chainId: string;
+    requests: ReadonlyArray<GuardRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  }): Promise<Map<Address, number>> {
+    const guards = [
+      ...new Set(
+        args.requests
+          .filter(
+            (request) => args.transactions.get(request.safeTxHash)?.isExecuted,
+          )
+          .map((request) => request.guard),
+      ),
+    ];
+    const expiries = await Promise.all(
+      guards.map((guard) =>
+        this.safePolicyGuardRepository.getExpiry({
+          chainId: args.chainId,
+          guard,
+        }),
+      ),
+    );
+    return new Map(guards.map((guard, index) => [guard, expiries[index]]));
   }
 
   /**
