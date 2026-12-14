@@ -7,7 +7,6 @@ export type PortfolioFetchArgs = {
   address: Address;
   fiatCode: string;
   isTestnet?: boolean;
-  sync?: boolean;
   fresh?: boolean;
   cacheDir: CacheDir;
 };

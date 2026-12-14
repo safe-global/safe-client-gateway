@@ -143,12 +143,6 @@ describe('Hook Events for Cache', () => {
     const chain = chainBuilder().with('chainId', chainId).build();
     const safe = safeBuilder().build();
     const safeAddress = getAddress(safe.address);
-    const walletPortfolioCacheDir =
-      CacheRouter.getZerionWalletPortfolioCacheDir({
-        address: safeAddress,
-        fiatCode: 'usd',
-        isTestnet: false,
-      });
     const portfolioCacheDir = CacheRouter.getPortfolioCacheDir({
       address: safeAddress,
       fiatCode: 'usd',
@@ -157,11 +151,7 @@ describe('Hook Events for Cache', () => {
       safeAddress,
       fiatCode: 'usd',
     });
-    for (const cacheDir of [
-      walletPortfolioCacheDir,
-      portfolioCacheDir,
-      positionsCacheDir,
-    ]) {
+    for (const cacheDir of [portfolioCacheDir, positionsCacheDir]) {
       await fakeCacheService.hSet(
         cacheDir,
         faker.string.alpha(),
@@ -187,9 +177,6 @@ describe('Hook Events for Cache', () => {
     const cb = getSubscriptionCallback(queuesApiService);
     await cb({ content: Buffer.from(JSON.stringify(data)) } as ConsumeMessage);
 
-    await expect(
-      fakeCacheService.hGet(walletPortfolioCacheDir),
-    ).resolves.toBeNull();
     await expect(fakeCacheService.hGet(portfolioCacheDir)).resolves.toBeNull();
     await expect(fakeCacheService.hGet(positionsCacheDir)).resolves.toBeNull();
   });

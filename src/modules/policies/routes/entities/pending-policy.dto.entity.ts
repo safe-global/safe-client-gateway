@@ -12,12 +12,12 @@ import {
   PendingGuardPoliciesCancellationStatus,
   type PendingImmediateGuardPolicies,
   PendingImmediateGuardPoliciesStatus,
+  type PendingPolicyConfiguration,
   type PendingQueuedPolicy,
   type PendingSpendingLimitChange,
   PendingSpendingLimitChangeKind,
   type PendingSpendingLimitData,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
-import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import type { ModuleEnforcement } from '#/modules/policies/domain/entities/policy-enforcement.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { Token } from '#/modules/policies/domain/entities/token.entity';
@@ -303,7 +303,21 @@ export class PendingGuardInstallationDto implements PendingGuardInstallation {
   public readonly transaction!: PendingTransactionDto;
 }
 
-@ApiExtraModels(PolicyConfigurationDto, PendingTransactionDto)
+@ApiExtraModels(NativeTokenMetadataDto, Erc20TokenMetadataDto)
+class PendingPolicyConfigurationDto
+  extends PolicyConfigurationDto
+  implements PendingPolicyConfiguration
+{
+  @ApiProperty({
+    ...SpendingLimitTokenMetadataSchema,
+    nullable: true,
+    description:
+      'Metadata of `target` for an ERC20 transfer allowlist; null for any other configuration, or when the token could not be resolved',
+  })
+  public readonly tokenMetadata!: Token | null;
+}
+
+@ApiExtraModels(PendingPolicyConfigurationDto, PendingTransactionDto)
 export class PendingImmediateGuardPoliciesDto
   implements PendingImmediateGuardPolicies
 {
@@ -322,16 +336,16 @@ export class PendingImmediateGuardPoliciesDto
   })
   public readonly guard!: Address;
   @ApiProperty({
-    type: PolicyConfigurationDto,
+    type: PendingPolicyConfigurationDto,
     isArray: true,
     description: 'The configurations configureImmediately binds',
   })
-  public readonly configurations!: Array<PolicyConfiguration>;
+  public readonly configurations!: Array<PendingPolicyConfiguration>;
   @ApiProperty({ type: PendingTransactionDto })
   public readonly transaction!: PendingTransactionDto;
 }
 
-@ApiExtraModels(PolicyConfigurationDto, PendingTransactionDto)
+@ApiExtraModels(PendingPolicyConfigurationDto, PendingTransactionDto)
 export class PendingDelayedGuardPoliciesDto
   implements PendingDelayedGuardPolicies
 {
@@ -356,13 +370,13 @@ export class PendingDelayedGuardPoliciesDto
   @ApiProperty({ description: 'keccak256(abi.encode(Configuration[]))' })
   public readonly root!: Hex;
   @ApiProperty({
-    type: PolicyConfigurationDto,
+    type: PendingPolicyConfigurationDto,
     isArray: true,
     nullable: true,
     description:
       'The configurations behind the root; null when CGW does not know them',
   })
-  public readonly configurations!: Array<PolicyConfiguration> | null;
+  public readonly configurations!: Array<PendingPolicyConfiguration> | null;
   @ApiProperty({
     type: Number,
     nullable: true,

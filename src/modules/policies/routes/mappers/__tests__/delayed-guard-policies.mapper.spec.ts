@@ -15,6 +15,7 @@ import {
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
@@ -250,7 +251,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           safe,
           guard,
           root: storedConfig.root,
-          configurations: storedConfig.configurations,
+          configurations: withNullTokenMetadata(storedConfig.configurations),
           requestedAt: null,
           readyAt: null,
           expiresAt: null,
@@ -315,7 +316,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       expect(item).toStrictEqual(
         expect.objectContaining({
           status: 'application-in-signing',
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           transaction: expect.objectContaining({
             safeTxHash: transaction.safeTxHash,
             confirmations: 1,
@@ -1174,7 +1175,7 @@ describe('DelayedGuardPoliciesMapper', () => {
         expect.objectContaining({
           status: 'pending-application',
           guard,
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           createdAt: unixSeconds(configuration.createdAt),
         }),
       ]);

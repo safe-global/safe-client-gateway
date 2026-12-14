@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { getAddress } from 'viem';
+import { getAddress, zeroAddress } from 'viem';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import type {
@@ -10,26 +10,34 @@ import type {
   QueuedConfigurationRequest,
 } from '#/modules/policies/domain/entities/delayed-policy-change.entity';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
+import { policyIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import type {
   PolicyIndexerConfigurationRoot,
+  PolicyIndexerGuardEnforcedPolicy,
   PolicyIndexerGuardPolicyKind,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import {
   PendingDelayedGuardPoliciesStatus,
   type PendingTransaction,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import {
   applicationWindowOf,
   createdAtOf,
+  erc20TransferTokenReferences,
   guardPolicyKindsOf,
   guardPolicyTypeOfKind,
   queuedApplyStatus,
+  withErc20TransferTokenMetadata,
 } from '#/modules/policies/domain/utils/policy.utils';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import { pendingTransactionOf } from '#/modules/policies/domain/utils/queued-calls.utils';
+import { tokenMetadataKey } from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
+import { Operation } from '#/modules/safe/domain/entities/operation.entity';
+import { erc20TokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
 
 /** A queued transaction with `confirmations` of 2 signatures, summarised. */
 function queuedTransaction(confirmations: number): PendingTransaction {
@@ -79,6 +87,164 @@ describe('guardPolicyTypeOfKind', () => {
     'UNKNOWN',
   ])('should not report %s', (kind) => {
     expect(guardPolicyTypeOfKind(kind)).toBeNull();
+  });
+});
+
+describe('ERC20 transfer allowlist tokens', () => {
+  const SEPOLIA = '11155111';
+  // Policy contracts of the policy-engine deployment CGW recognises.
+  const ERC20_TRANSFER_POLICY = getAddress(
+    '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+  );
+  const COSIGNER_POLICY = getAddress(
+    '0x65Bc0DADF4173C6d7125300cad9360339B3Ee478',
+  );
+
+  function allowlist(): PolicyConfiguration {
+    return policyConfigurationBuilder()
+      .with('policy', ERC20_TRANSFER_POLICY)
+      .build();
+  }
+
+  /** A removal of the policy bound on the access of a CALL to `transfer`. */
+  function removal(): PolicyConfiguration {
+    return policyConfigurationBuilder()
+      .with('operation', Operation.CALL)
+      .with('policy', zeroAddress)
+      .build();
+  }
+
+  /** The binding a {@link removal} of `configuration` removes. */
+  function bindingRemovedBy(
+    configuration: PolicyConfiguration,
+    kind: PolicyIndexerGuardPolicyKind,
+  ): PolicyIndexerGuardEnforcedPolicy {
+    return policyIndexerGuardEnforcedPolicyBuilder()
+      .with('chainId', SEPOLIA)
+      .with('target', configuration.target)
+      .with('selector', configuration.selector)
+      .with('operation', 'CALL')
+      .with('kind', kind)
+      .build();
+  }
+
+  describe('erc20TransferTokenReferences', () => {
+    it('should name the target of an ERC20 transfer allowlist', () => {
+      const configuration = allowlist();
+
+      expect(
+        erc20TransferTokenReferences({
+          chainId: SEPOLIA,
+          configurations: [configuration],
+          guardEnforcedPolicies: [],
+        }),
+      ).toStrictEqual([{ chainId: SEPOLIA, token: configuration.target }]);
+    });
+
+    it('should name the target of the removal of an ERC20 transfer allowlist', () => {
+      const configuration = removal();
+
+      expect(
+        erc20TransferTokenReferences({
+          chainId: SEPOLIA,
+          configurations: [configuration],
+          guardEnforcedPolicies: [
+            bindingRemovedBy(configuration, 'ERC20_TRANSFER'),
+          ],
+        }),
+      ).toStrictEqual([{ chainId: SEPOLIA, token: configuration.target }]);
+    });
+
+    it('should name no token for a configuration of another policy', () => {
+      expect(
+        erc20TransferTokenReferences({
+          chainId: SEPOLIA,
+          configurations: [
+            policyConfigurationBuilder()
+              .with('policy', COSIGNER_POLICY)
+              .build(),
+            policyConfigurationBuilder()
+              .with('policy', getAddress(faker.finance.ethereumAddress()))
+              .build(),
+          ],
+          guardEnforcedPolicies: [],
+        }),
+      ).toStrictEqual([]);
+    });
+
+    it('should name no token for the removal of another policy, or of none', () => {
+      const ofCosigner = removal();
+
+      expect(
+        erc20TransferTokenReferences({
+          chainId: SEPOLIA,
+          configurations: [ofCosigner, removal()],
+          guardEnforcedPolicies: [bindingRemovedBy(ofCosigner, 'COSIGNER')],
+        }),
+      ).toStrictEqual([]);
+    });
+  });
+
+  describe('withErc20TransferTokenMetadata', () => {
+    it("should attach the metadata of an ERC20 transfer allowlist's token", () => {
+      const configuration = allowlist();
+      const token = erc20TokenBuilder()
+        .with('address', configuration.target)
+        .build();
+
+      expect(
+        withErc20TransferTokenMetadata({
+          chainId: SEPOLIA,
+          configurations: [configuration],
+          guardEnforcedPolicies: [],
+          tokenMetadata: new Map([
+            [
+              tokenMetadataKey({
+                chainId: SEPOLIA,
+                address: configuration.target,
+              }),
+              token,
+            ],
+          ]),
+        }),
+      ).toStrictEqual([{ ...configuration, tokenMetadata: token }]);
+    });
+
+    it('should report null metadata when the token could not be resolved', () => {
+      const configuration = allowlist();
+
+      expect(
+        withErc20TransferTokenMetadata({
+          chainId: SEPOLIA,
+          configurations: [configuration],
+          guardEnforcedPolicies: [],
+          tokenMetadata: new Map(),
+        }),
+      ).toStrictEqual([{ ...configuration, tokenMetadata: null }]);
+    });
+
+    it('should report null metadata for another policy, even of a known token', () => {
+      const configuration = policyConfigurationBuilder()
+        .with('policy', COSIGNER_POLICY)
+        .build();
+
+      expect(
+        withErc20TransferTokenMetadata({
+          chainId: SEPOLIA,
+          configurations: [configuration],
+          guardEnforcedPolicies: [],
+          tokenMetadata: new Map([
+            [
+              tokenMetadataKey({
+                chainId: SEPOLIA,
+                address: configuration.target,
+              }),
+              erc20TokenBuilder().with('address', configuration.target).build(),
+            ],
+          ]),
+        }),
+      ).toStrictEqual([{ ...configuration, tokenMetadata: null }]);
+    });
   });
 });
 
