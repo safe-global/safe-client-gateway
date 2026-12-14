@@ -45,6 +45,28 @@ export function rawPolicyIndexerResponse(
 }
 
 /**
+ * The `data` object of a well-formed root events response.
+ */
+export function rawPolicyIndexerRootEventsResponse(
+  overrides: Partial<{
+    _meta: Array<unknown>;
+    ConfigurationRoot: Array<unknown>;
+    RootConfigured: Array<unknown>;
+    RootApplied: Array<unknown>;
+    RootInvalidated: Array<unknown>;
+  }> = {},
+): Record<string, Array<unknown>> {
+  return {
+    _meta: [rawIndexerMetaBuilder().build()],
+    ConfigurationRoot: [],
+    RootConfigured: [],
+    RootApplied: [],
+    RootInvalidated: [],
+    ...overrides,
+  };
+}
+
+/**
  * Parsed policy state, as a repository returns it.
  *
  * Assemblers consume the parsed form, so their specs build this rather than the

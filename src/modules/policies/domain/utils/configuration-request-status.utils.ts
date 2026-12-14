@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { type Address, type Hex, isAddressEqual } from 'viem';
+import { isQueuedTransaction } from '#/domain/common/utils/safe';
+import { toSecondsTimestamp } from '#/domain/common/utils/time';
+import {
+  ACTIVE_CONFIGURATION_REQUEST_STATUSES,
+  type ConfigurationRequest,
+  ConfigurationRequestKind,
+  ConfigurationRequestStatus,
+  type LinkedTransaction,
+} from '#/modules/policies/domain/entities/configuration-request.entity';
+import type {
+  PolicyIndexerRootConfigured,
+  PolicyIndexerRootEvent,
+  PolicyIndexerRootEvents,
+} from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
+import type { StoredConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
+import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
+
+/** An `applyConfiguration` or `invalidateRoot` of a root, by a Safe transaction. */
+export type RootCall = {
+  kind: 'apply' | 'cancel';
+  guard: Address;
+  root: Hex;
+  transaction: MultisigTransaction;
+};
+
+type Position = Pick<PolicyIndexerRootEvent, 'blockNumber' | 'logIndex'>;
+
+type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
+
+/** A stored request with the guard its Safe transaction calls `requestConfiguration` on. */
+export type GuardRequest = StoredConfigurationRequest & { guard: Address };
+
+/**
+ * The status and linked transactions of each stored request of one Safe.
+ *
+ * A request is identified by its own Safe transaction, and its guard is the one
+ * that transaction calls. On-chain events are tied to it by that transaction's
+ * hash, guard and root, then ordered by block and log index: a request owns the
+ * state of its root on its guard from its `RootConfigured` until the next
+ * `RootConfigured` of that root on that guard, and the first apply or
+ * invalidation in between closes it. An executed apply or cancel of its root the indexer has not
+ * reached yet keeps it processing. A request whose transaction neither service
+ * holds is left out.
+ *
+ * Safe transactions of the Safe in one Ethereum transaction ran in nonce
+ * order, so the last of them emitted the last of its events.
+ *
+ * @param args.transactions The Safe transaction of each request, by safeTxHash.
+ * @param args.rejectedNonces The nonces at which a rejection was executed.
+ * @param args.events The Safe's root events, scoped to its chain.
+ * @param args.queuedCalls The applies and cancels in the Safe's queue.
+ * @param args.executedCalls The applies and cancels the Safe executed last.
+ * @param args.indexingGracePeriodMs How long after its last change a fully
+ * confirmed transaction the Safe nonce has passed may still be awaiting its
+ * execution in the Transaction Service.
+ * @param args.now Unix seconds.
+ */
+export function resolveConfigurationRequests(args: {
+  safe: SafeRef;
+  safeNonce: number;
+  requests: ReadonlyArray<GuardRequest>;
+  transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  rejectedNonces: ReadonlySet<number>;
+  events: PolicyIndexerRootEvents;
+  queuedCalls: ReadonlyArray<RootCall>;
+  executedCalls: ReadonlyArray<RootCall>;
+  indexingGracePeriodMs: number;
+  now: number;
+}): Array<ConfigurationRequest> {
+  const configured = [...args.events.configured].sort(byPosition);
+  const closing: Array<ClosingEvent> = [
+    ...args.events.applied.map((event) => ({
+      ...event,
+      kind: 'apply' as const,
+    })),
+    ...args.events.invalidated.map((event) => ({
+      ...event,
+      kind: 'cancel' as const,
+    })),
+  ].sort(byPosition);
+  const indexedBlock =
+    args.events.meta.find((meta) => meta.chainId === args.safe.chainId)
+      ?.progressBlock ?? null;
+  // EXPIRY is a constant of each guard.
+  const expiryOf = (guard: Address): number | null => {
+    const root = args.events.roots.find((root) =>
+      isAddressEqual(root.guard, guard),
+    );
+    return root ? root.expiresAt - root.readyAt : null;
+  };
+
+  const resolved = args.requests.flatMap((request) => {
+    const transaction = args.transactions.get(request.safeTxHash);
+    if (!transaction) {
+      return [];
+    }
+    const item: ConfigurationRequest = {
+      safe: args.safe,
+      safeTxHash: request.safeTxHash,
+      kind: ConfigurationRequestKind.Request,
+      guard: request.guard,
+      root: request.root,
+      configurations: request.configurations,
+      status: ConfigurationRequestStatus.Queued,
+      requestedAt: null,
+      readyAt: null,
+      expiresAt: null,
+      createdAt: toSecondsTimestamp(request.createdAt),
+      transactions: {
+        request: linkedOf(transaction, args.safeNonce),
+        apply: [],
+        cancel: [],
+      },
+    };
+
+    if (!transaction.isExecuted) {
+      item.status = unexecutedStatus(transaction, args);
+      return [item];
+    }
+
+    const requested = requestEventOf({
+      configured,
+      transaction,
+      request,
+      siblings: siblingsOf(transaction, request, args),
+    });
+    if (!requested) {
+      item.status = ConfigurationRequestStatus.Processing;
+      return [item];
+    }
+
+    const expiry = expiryOf(requested.guard);
+    item.requestedAt = requested.executedAt;
+    item.readyAt = requested.readyAt;
+    item.expiresAt = expiry === null ? null : requested.readyAt + expiry;
+
+    const next = configured.find(
+      (event) => sameRoot(event, requested) && isAfter(event, requested),
+    );
+    const owned = closing.filter(
+      (event) =>
+        sameRoot(event, requested) &&
+        isAfter(event, requested) &&
+        (!next || isAfter(next, event)),
+    );
+    for (const event of owned) {
+      item.transactions[event.kind].push(executedLinkOf(event));
+    }
+    const unindexed =
+      owned.length > 0 || next
+        ? []
+        : args.executedCalls.filter(
+            (call) =>
+              sameRoot(call, requested) &&
+              isPastIndexer(call.transaction, indexedBlock) &&
+              isBefore(call.transaction, item.expiresAt),
+          );
+    for (const call of unindexed) {
+      item.transactions[call.kind].push(
+        linkedOf(call.transaction, args.safeNonce),
+      );
+    }
+    item.status =
+      unindexed.length > 0
+        ? ConfigurationRequestStatus.Processing
+        : windowStatus({
+            expiresAt: item.expiresAt,
+            readyAt: requested.readyAt,
+            closedBy: owned[0] ?? null,
+            supersededBy: next ?? null,
+            now: args.now,
+          });
+    return [item];
+  });
+
+  for (const call of args.queuedCalls) {
+    const owner = ownerOf(resolved, call);
+    owner?.transactions[call.kind].push(
+      linkedOf(call.transaction, args.safeNonce),
+    );
+  }
+
+  return resolved;
+}
+
+function unexecutedStatus(
+  transaction: MultisigTransaction,
+  args: {
+    safeNonce: number;
+    rejectedNonces: ReadonlySet<number>;
+    indexingGracePeriodMs: number;
+    now: number;
+  },
+): ConfigurationRequestStatus {
+  if (isQueuedTransaction({ safe: { nonce: args.safeNonce }, transaction })) {
+    return ConfigurationRequestStatus.Queued;
+  }
+  if (isLikelyPendingIndexing(transaction, args)) {
+    return ConfigurationRequestStatus.Processing;
+  }
+  return args.rejectedNonces.has(transaction.nonce)
+    ? ConfigurationRequestStatus.Rejected
+    : ConfigurationRequestStatus.Replaced;
+}
+
+/**
+ * Whether the Safe nonce passed {@link transaction} because it just executed,
+ * before the Transaction Service marked it executed: it was fully confirmed
+ * and changed within the grace period.
+ */
+function isLikelyPendingIndexing(
+  transaction: MultisigTransaction,
+  args: { indexingGracePeriodMs: number; now: number },
+): boolean {
+  const isConfirmed =
+    (transaction.confirmations?.length ?? 0) >=
+    transaction.confirmationsRequired;
+  return (
+    isConfirmed &&
+    transaction.modified !== null &&
+    args.now * 1_000 - transaction.modified.getTime() <
+      args.indexingGracePeriodMs
+  );
+}
+
+/** Whether {@link transaction} succeeded in a block the indexer has not reached. */
+function isPastIndexer(
+  transaction: MultisigTransaction,
+  indexedBlock: number | null,
+): boolean {
+  return (
+    transaction.isSuccessful !== false &&
+    (indexedBlock === null ||
+      transaction.blockNumber === null ||
+      transaction.blockNumber > indexedBlock)
+  );
+}
+
+/** Whether {@link transaction} executed before {@link expiresAt}, if any. */
+function isBefore(
+  transaction: MultisigTransaction,
+  expiresAt: number | null,
+): boolean {
+  return (
+    expiresAt === null ||
+    transaction.executionDate === null ||
+    toSecondsTimestamp(transaction.executionDate) < expiresAt
+  );
+}
+
+/**
+ * The executed request transactions of the guard and root of {@link request}
+ * in the Ethereum transaction of {@link transaction}, itself included.
+ */
+function siblingsOf(
+  transaction: MultisigTransaction,
+  request: GuardRequest,
+  args: {
+    requests: ReadonlyArray<GuardRequest>;
+    transactions: ReadonlyMap<Hex, MultisigTransaction>;
+  },
+): Array<MultisigTransaction> {
+  return args.requests.flatMap((other) => {
+    const sibling = args.transactions.get(other.safeTxHash);
+    return sameRoot(other, request) &&
+      sibling?.isExecuted &&
+      isIn(sibling, transaction.transactionHash)
+      ? [sibling]
+      : [];
+  });
+}
+
+/** The `RootConfigured` of {@link request} that {@link transaction} emitted. */
+function requestEventOf(args: {
+  configured: ReadonlyArray<PolicyIndexerRootConfigured>;
+  transaction: MultisigTransaction;
+  request: GuardRequest;
+  siblings: ReadonlyArray<MultisigTransaction>;
+}): PolicyIndexerRootConfigured | null {
+  const emitted = args.configured.filter(
+    (event) =>
+      isIn(args.transaction, event.transactionHash) &&
+      sameRoot(event, args.request),
+  );
+  const ordered = [...args.siblings].sort(byNonce);
+  const index = ordered.findIndex(
+    (sibling) => sibling.safeTxHash === args.transaction.safeTxHash,
+  );
+  return emitted[emitted.length - ordered.length + index] ?? null;
+}
+
+/** Whether {@link transaction} executed in the Ethereum transaction {@link hash}. */
+function isIn(transaction: MultisigTransaction, hash: Hex | null): boolean {
+  return (
+    hash !== null &&
+    transaction.transactionHash?.toLowerCase() === hash.toLowerCase()
+  );
+}
+
+/**
+ * The first of apply, cancel and expiry wins. An invalidation of an expired
+ * root, or a new request of it, leaves it expired.
+ */
+function windowStatus(args: {
+  readyAt: number;
+  expiresAt: number | null;
+  closedBy: ClosingEvent | null;
+  supersededBy: PolicyIndexerRootConfigured | null;
+  now: number;
+}): ConfigurationRequestStatus {
+  const hasExpiredBy = (time: number): boolean =>
+    args.expiresAt !== null && time >= args.expiresAt;
+
+  if (args.closedBy?.kind === 'apply') {
+    return ConfigurationRequestStatus.Applied;
+  }
+  const closedAt =
+    args.closedBy?.executedAt ?? args.supersededBy?.executedAt ?? null;
+  if (closedAt !== null) {
+    return hasExpiredBy(closedAt)
+      ? ConfigurationRequestStatus.Expired
+      : ConfigurationRequestStatus.Cancelled;
+  }
+  if (hasExpiredBy(args.now)) {
+    return ConfigurationRequestStatus.Expired;
+  }
+  return args.now < args.readyAt
+    ? ConfigurationRequestStatus.Delay
+    : ConfigurationRequestStatus.Ready;
+}
+
+/**
+ * The request a queued apply or cancel of a root on a guard belongs to: the
+ * live one holding the root on the guard, else the latest executed one whose
+ * event is not indexed yet, else the latest expired one, whose queued apply or
+ * cancel stays in the Safe's queue until it is rejected. Never a queued
+ * request, on which the call would revert, nor the request the call is part
+ * of, as when a request again first invalidates the root.
+ */
+function ownerOf(
+  requests: ReadonlyArray<ConfigurationRequest>,
+  call: RootCall,
+): ConfigurationRequest | null {
+  const ofRoot = requests.filter(
+    (request) =>
+      request.root === call.root &&
+      request.safeTxHash !== call.transaction.safeTxHash &&
+      sameRoot(request, call),
+  );
+  const live = ofRoot.filter(
+    (request) =>
+      request.status !== ConfigurationRequestStatus.Queued &&
+      ACTIVE_CONFIGURATION_REQUEST_STATUSES.has(request.status),
+  );
+  const expired = ofRoot
+    .filter((request) => request.status === ConfigurationRequestStatus.Expired)
+    .sort((a, b) => (a.requestedAt ?? 0) - (b.requestedAt ?? 0));
+  return (
+    live.find((request) => request.requestedAt !== null) ??
+    live.at(-1) ??
+    expired.at(-1) ??
+    null
+  );
+}
+
+function linkedOf(
+  transaction: MultisigTransaction,
+  safeNonce: number,
+): LinkedTransaction {
+  return {
+    safeTxHash: transaction.safeTxHash,
+    transactionHash: transaction.transactionHash,
+    nonce: transaction.nonce,
+    confirmations: transaction.confirmations?.length ?? 0,
+    confirmationsRequired: transaction.confirmationsRequired,
+    isExecuted: transaction.isExecuted,
+    canRunNow: !transaction.isExecuted && transaction.nonce === safeNonce,
+    executedAt: transaction.executionDate
+      ? toSecondsTimestamp(transaction.executionDate)
+      : null,
+  };
+}
+
+function executedLinkOf(event: PolicyIndexerRootEvent): LinkedTransaction {
+  return {
+    safeTxHash: null,
+    transactionHash: event.transactionHash,
+    nonce: null,
+    confirmations: null,
+    confirmationsRequired: null,
+    isExecuted: true,
+    canRunNow: false,
+    executedAt: event.executedAt,
+  };
+}
+
+function sameRoot(
+  a: { guard: Address; root: Hex },
+  b: { guard: Address; root: Hex },
+): boolean {
+  return a.root === b.root && isAddressEqual(a.guard, b.guard);
+}
+
+function isAfter(a: Position, b: Position): boolean {
+  return byPosition(a, b) > 0;
+}
+
+function byNonce(a: MultisigTransaction, b: MultisigTransaction): number {
+  return a.nonce - b.nonce;
+}
+
+function byPosition(a: Position, b: Position): number {
+  return a.blockNumber - b.blockNumber || a.logIndex - b.logIndex;
+}

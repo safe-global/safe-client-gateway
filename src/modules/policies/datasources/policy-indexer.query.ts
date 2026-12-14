@@ -79,13 +79,69 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   }
 }`;
 
+export type PolicyIndexerRootEventsVariables = {
+  roots: ReadonlyArray<PolicyIndexerPairFilter>;
+  configured: ReadonlyArray<PolicyIndexerSafeFilter>;
+  applied: ReadonlyArray<PolicyIndexerSafeFilter>;
+  invalidated: ReadonlyArray<PolicyIndexerSafeFilter>;
+};
+
 /**
- * Groups {@link safes} per chain into the query's filter variables.
+ * Every request, apply and invalidation of a root on a set of Safes, with the
+ * transaction that emitted it, so each event can be tied to the Safe
+ * transaction that caused it.
+ *
+ * `ConfigurationRoot` gives each guard's window, `_meta` how far each chain is
+ * indexed.
  */
-export function toPolicyIndexerVariables(
+export const POLICY_INDEXER_ROOT_EVENTS_QUERY = `query PolicyIndexerRootEvents(
+  $roots: [ConfigurationRoot_bool_exp!]!
+  $configured: [SafePolicyGuard_RootConfigured_bool_exp!]!
+  $applied: [SafePolicyGuard_RootApplied_bool_exp!]!
+  $invalidated: [SafePolicyGuard_RootInvalidated_bool_exp!]!
+) {
+  _meta { chainId progressBlock sourceBlock isReady }
+  ConfigurationRoot(
+    where: { _or: $roots }
+    order_by: [{ chainId: asc }, { safe: asc }, { readyAt: asc }]
+  ) {
+    chainId safe guard root readyAt expiresAt status
+  }
+  RootConfigured: SafePolicyGuard_RootConfigured(
+    where: { _or: $configured }
+    order_by: [{ blockNumber: asc }, { logIndex: asc }]
+  ) {
+    id safe guard root timestamp blockNumber logIndex blockTimestamp transactionHash
+  }
+  RootApplied: SafePolicyGuard_RootApplied(
+    where: { _or: $applied }
+    order_by: [{ blockNumber: asc }, { logIndex: asc }]
+  ) {
+    id safe guard root blockNumber logIndex blockTimestamp transactionHash
+  }
+  RootInvalidated: SafePolicyGuard_RootInvalidated(
+    where: { _or: $invalidated }
+    order_by: [{ blockNumber: asc }, { logIndex: asc }]
+  ) {
+    id safe guard root blockNumber logIndex blockTimestamp transactionHash
+  }
+}`;
+
+/**
+ * Groups {@link safes} per chain into the root events query's variables.
+ * Event rows have no chainId, so the events filter by Safe only.
+ */
+export function toPolicyIndexerRootEventsVariables(
   safes: ReadonlyArray<SafeRef>,
-  guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
-): PolicyIndexerVariables {
+): PolicyIndexerRootEventsVariables {
+  const roots = groupPerChain(safes);
+  const events = roots.map(({ safe }) => ({ safe }));
+  return { roots, configured: events, applied: events, invalidated: events };
+}
+
+function groupPerChain(
+  safes: ReadonlyArray<SafeRef>,
+): Array<PolicyIndexerPairFilter> {
   const safesPerChain = new Map<string, Array<string>>();
 
   for (const safe of safes) {
@@ -96,11 +152,20 @@ export function toPolicyIndexerVariables(
     safesPerChain.set(safe.chainId, addresses);
   }
 
-  const groups = [...safesPerChain.entries()].map(([chainId, addresses]) => ({
+  return [...safesPerChain.entries()].map(([chainId, addresses]) => ({
     chainId: { _eq: Number(chainId) },
     safe: { _in: addresses },
   }));
+}
 
+/**
+ * Groups {@link safes} per chain into the query's filter variables.
+ */
+export function toPolicyIndexerVariables(
+  safes: ReadonlyArray<SafeRef>,
+  guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>,
+): PolicyIndexerVariables {
+  const groups = groupPerChain(safes);
   const guardPolicyGroups = guardPolicyKinds.length > 0 ? groups : [];
   const rootRequestGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
 

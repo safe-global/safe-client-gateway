@@ -269,17 +269,25 @@ export type PolicyIndexerConfigurationRoot =
   };
 
 /**
+ * The chain of an event row. The indexer stores events without a `chainId`
+ * column; the chain is the prefix of the id, `${chainId}_${blockNumber}_${logIndex}`.
+ */
+const PolicyIndexerEventChainIdSchema = z
+  .string()
+  .transform((id) => id.split('_')[0])
+  .pipe(ChainIdSchema);
+
+/** A transaction hash, lower-cased as the transaction service returns it. */
+const PolicyIndexerTransactionHashSchema = HexSchema.transform(
+  (hash): Hex => `0x${hash.slice(2).toLowerCase()}`,
+);
+
+/**
  * A `RootConfigured` event, one per `requestConfiguration` executed on chain.
- *
- * The indexer stores the event without a `chainId` column; the chain is the
- * prefix of its id, `${chainId}_${blockNumber}_${logIndex}`.
  */
 export const PolicyIndexerRootRequestSchema = z
   .object({
-    id: z
-      .string()
-      .transform((id) => id.split('_')[0])
-      .pipe(ChainIdSchema),
+    id: PolicyIndexerEventChainIdSchema,
     safe: AddressSchema,
     guard: AddressSchema,
     root: PolicyIndexerRootSchema,
@@ -297,6 +305,52 @@ export const PolicyIndexerRootRequestSchema = z
 
 export type PolicyIndexerRootRequest = z.infer<
   typeof PolicyIndexerRootRequestSchema
+>;
+
+const PolicyIndexerRootEventBaseSchema = z.object({
+  id: PolicyIndexerEventChainIdSchema,
+  safe: AddressSchema,
+  guard: AddressSchema,
+  root: PolicyIndexerRootSchema,
+  blockNumber: z.number().int().nonnegative(),
+  logIndex: z.number().int().nonnegative(),
+  /** Unix seconds of the block the event was emitted in. */
+  blockTimestamp: PolicyIndexerIntegerSchema,
+  /** The Ethereum transaction that emitted the event. */
+  transactionHash: PolicyIndexerTransactionHashSchema,
+});
+
+/** A `RootApplied` or `RootInvalidated` event of a `SafePolicyGuard`. */
+export const PolicyIndexerRootEventSchema =
+  PolicyIndexerRootEventBaseSchema.transform(
+    ({ id, blockTimestamp, ...event }) => ({
+      ...event,
+      chainId: id,
+      executedAt: blockTimestamp,
+    }),
+  );
+
+export type PolicyIndexerRootEvent = z.infer<
+  typeof PolicyIndexerRootEventSchema
+>;
+
+/**
+ * A `RootConfigured` event with the transaction that emitted it, so it can be
+ * told apart from another request of the same root.
+ */
+export const PolicyIndexerRootConfiguredSchema =
+  PolicyIndexerRootEventBaseSchema.extend({
+    /** `block.timestamp + DELAY`: the root's `readyAt`. */
+    timestamp: PolicyIndexerIntegerSchema,
+  }).transform(({ id, timestamp, blockTimestamp, ...event }) => ({
+    ...event,
+    chainId: id,
+    executedAt: blockTimestamp,
+    readyAt: timestamp,
+  }));
+
+export type PolicyIndexerRootConfigured = z.infer<
+  typeof PolicyIndexerRootConfiguredSchema
 >;
 
 /**
@@ -334,6 +388,33 @@ export const PolicyIndexerRowsSchema = z.object({
 });
 
 export type PolicyIndexerRows = z.infer<typeof PolicyIndexerRowsSchema>;
+
+/** The envelope of the root events read: array shapes only. */
+export const PolicyIndexerRootEventRowsSchema = z.object({
+  _meta: z.array(z.unknown()),
+  ConfigurationRoot: z.array(z.unknown()),
+  RootConfigured: z.array(z.unknown()),
+  RootApplied: z.array(z.unknown()),
+  RootInvalidated: z.array(z.unknown()),
+});
+
+export type PolicyIndexerRootEventRows = z.infer<
+  typeof PolicyIndexerRootEventRowsSchema
+>;
+
+/**
+ * The validated root events read: every request, apply and invalidation of a
+ * root on the requested Safes, with the transaction that emitted it.
+ *
+ * `roots` gives each guard's window: `expiresAt - readyAt` is its `EXPIRY`.
+ */
+export type PolicyIndexerRootEvents = {
+  meta: ReadonlyArray<PolicyIndexerMeta>;
+  roots: ReadonlyArray<PolicyIndexerConfigurationRootRow>;
+  configured: ReadonlyArray<PolicyIndexerRootConfigured>;
+  applied: ReadonlyArray<PolicyIndexerRootEvent>;
+  invalidated: ReadonlyArray<PolicyIndexerRootEvent>;
+};
 
 /**
  * The validated read: current policy state for the requested Safes.

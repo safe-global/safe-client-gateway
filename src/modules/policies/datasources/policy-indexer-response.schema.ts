@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { z } from 'zod';
-import {
-  type PolicyIndexerRows,
-  PolicyIndexerRowsSchema,
+import type {
+  PolicyIndexerRootEventRows,
+  PolicyIndexerRows,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 
 /**
@@ -10,15 +10,15 @@ import {
  * datasource rather than modelled as a domain entity: `data` stays opaque for
  * the repository to parse.
  */
-export const PolicyIndexerResponseSchema = z.object({
-  data: PolicyIndexerRowsSchema.optional(),
-  errors: z
-    .array(z.object({ message: z.string().optional() }))
-    .nonempty()
-    .optional(),
-});
-
-export type PolicyIndexerResponse = z.infer<typeof PolicyIndexerResponseSchema>;
+export function policyIndexerResponseSchema<T extends z.ZodType>(data: T) {
+  return z.object({
+    data: data.optional(),
+    errors: z
+      .array(z.object({ message: z.string().optional() }))
+      .nonempty()
+      .optional(),
+  });
+}
 
 /**
  * Enough of a row to place it: which chain, and which Safe.
@@ -41,6 +41,12 @@ export const RowLocationSchema = z.union([
     })),
 ]);
 
+/** Enough of a `_meta` row to compare how far the indexer had read a chain. */
+export const MetaProgressSchema = z.object({
+  chainId: z.number().int(),
+  progressBlock: z.number().int(),
+});
+
 export const ROW_FIELDS = [
   'SafeAllowance',
   'SafeDelegate',
@@ -48,3 +54,10 @@ export const ROW_FIELDS = [
   'ConfigurationRoot',
   'RootRequest',
 ] as const satisfies ReadonlyArray<keyof PolicyIndexerRows>;
+
+export const ROOT_EVENT_ROW_FIELDS = [
+  'ConfigurationRoot',
+  'RootConfigured',
+  'RootApplied',
+  'RootInvalidated',
+] as const satisfies ReadonlyArray<keyof PolicyIndexerRootEventRows>;

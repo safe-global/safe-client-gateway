@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import {
   type Address,
   encodeFunctionData,
@@ -16,7 +16,6 @@ import { SafeSignature } from '#/domain/common/entities/safe-signature';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
-import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { SafePolicyGuardAbi } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
@@ -37,6 +36,7 @@ import {
 } from '#/modules/policies/routes/helpers/policy-configuration-request.helper';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
+import { isTransactionNotFound } from '#/modules/safe/domain/helpers/queue-fallback-error.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
 /**
@@ -265,13 +265,7 @@ export class PolicyConfigurationRequestVerifier {
         safeTransactionHash: args.safeTxHash,
       });
     } catch (error) {
-      // The Safe Queue Service path reports a transaction of another chain as an HTTP 404.
-      const isNotFound =
-        (error instanceof DataSourceError &&
-          error.code === HttpStatus.NOT_FOUND) ||
-        (error instanceof HttpException &&
-          error.getStatus() === HttpStatus.NOT_FOUND);
-      if (isNotFound) {
+      if (isTransactionNotFound(error)) {
         throw rejectConfigurationRequest(ErrorMessage.UnknownTransaction);
       }
       throw error;

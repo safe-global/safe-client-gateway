@@ -468,6 +468,18 @@ describe('SpaceEncryptionService', () => {
 
       expect(target.policyRequestSafeTxHashIndex(safeTxHash())).toBeNull();
     });
+
+    it('decryptPolicyRequestSafeTxHash decrypts the hash under the space scope', async () => {
+      const value = ciphertext();
+
+      await expect(
+        target.decryptPolicyRequestSafeTxHash(spaceId, value),
+      ).resolves.toBe(`dec:${value}`);
+      expect(fieldCryptoService.decrypt).toHaveBeenCalledExactlyOnceWith(
+        value,
+        { spaceId: String(spaceId) },
+      );
+    });
   });
 
   describe('transaction notes', () => {

@@ -82,6 +82,9 @@ export function createMockSpaceEncryptionService(): MockedObject<SpaceEncryption
       (_spaceId: number, safeTxHash: string) => Promise.resolve(safeTxHash),
     ),
     policyRequestSafeTxHashIndex: vi.fn((_safeTxHash: string) => null),
+    decryptPolicyRequestSafeTxHash: vi.fn((_spaceId: number, value: string) =>
+      Promise.resolve(value),
+    ),
     encryptTransactionNote: vi.fn(
       (
         _spaceId: number,
