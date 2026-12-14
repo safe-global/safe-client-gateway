@@ -27,14 +27,24 @@ export type PolicyIndexerResponse = z.infer<typeof PolicyIndexerResponseSchema>;
  * at this point - that is the repository's job. `_meta` carries no `safe`, so its
  * rows are placed by chain alone.
  */
-export const RowLocationSchema = z.object({
-  chainId: z.number().int(),
-  safe: z.string().optional(),
-});
+export const RowLocationSchema = z.union([
+  z.object({
+    chainId: z.number().int(),
+    safe: z.string().optional(),
+  }),
+  // An event row has no `chainId`; its id starts with the chain.
+  z
+    .object({ id: z.string().regex(/^\d+_/), safe: z.string() })
+    .transform(({ id, safe }) => ({
+      chainId: Number(id.split('_')[0]),
+      safe,
+    })),
+]);
 
 export const ROW_FIELDS = [
   'SafeAllowance',
   'SafeDelegate',
   'GuardPolicyBinding',
   'ConfigurationRoot',
+  'RootRequest',
 ] as const satisfies ReadonlyArray<keyof PolicyIndexerRows>;
