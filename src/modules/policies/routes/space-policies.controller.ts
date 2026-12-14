@@ -27,6 +27,7 @@ import { ConfigurationRequestDto } from '#/modules/policies/routes/entities/conf
 import {
   PendingDelayedGuardPoliciesDto,
   PendingGuardInstallationDto,
+  PendingGuardPoliciesCancellationDto,
   PendingImmediateGuardPoliciesDto,
   PendingPolicyDto,
   PendingPolicySchema,
@@ -146,7 +147,7 @@ export class SpacePoliciesController {
     isArray: true,
     enum: Object.values(PolicyType),
     description:
-      'The policy types to report, comma-separated. `spending-limit` returns queued AllowanceModule changes. A guard type (`allow`, `deny`, `cosigner`, `erc20-transfer`, `multisend`, `native-transfer`) returns the delayed `SafePolicyGuard` configurations that may set a policy of that type. `proposer` and `recovery` return none.',
+      'The policy types to report, comma-separated. `spending-limit` returns queued AllowanceModule changes. A guard type (`allow`, `deny`, `cosigner`, `erc20-transfer`, `multisend`, `native-transfer`) returns the delayed `SafePolicyGuard` configurations that may set a policy of that type, each followed by its queued cancel if there is one. `proposer` and `recovery` return none.',
     example: 'spending-limit',
   })
   @ApiQuery({
@@ -163,6 +164,7 @@ export class SpacePoliciesController {
     PendingGuardInstallationDto,
     PendingImmediateGuardPoliciesDto,
     PendingDelayedGuardPoliciesDto,
+    PendingGuardPoliciesCancellationDto,
   )
   @ApiOkResponse({ schema: { type: 'array', items: PendingPolicySchema } })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
