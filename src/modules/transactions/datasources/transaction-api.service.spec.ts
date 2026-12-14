@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { type Address, getAddress } from 'viem';
+import { type Address, getAddress, type Hex } from 'viem';
 import type { MockedObject } from 'vitest';
 import { errorStatusCodeExcluding } from '#/__tests__/faker';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
@@ -1590,10 +1590,14 @@ describe('TransactionApi', () => {
       const executedDateLte = faker.date.recent().toISOString();
       const limit = faker.number.int();
       const offset = faker.number.int();
+      const transactionHash = faker.string.hexadecimal({
+        length: 64,
+        casing: 'lower',
+      }) as Hex;
       const getMultisigTransactionsUrl = `${baseUrl}/api/v2/safes/${multisigTransaction.safe}/multisig-transactions/`;
       const cacheDir = new CacheDir(
         `${chainId}_multisig_transactions_${multisigTransaction.safe}`,
-        `${ordering}_${multisigTransaction.isExecuted}_${multisigTransaction.trusted}_${executedDateGte}_${executedDateLte}_${multisigTransaction.to}_${multisigTransaction.value}_${multisigTransaction.nonce}_${limit}_${offset}`,
+        `${ordering}_${multisigTransaction.isExecuted}_${multisigTransaction.trusted}_${executedDateGte}_${executedDateLte}_${multisigTransaction.to}_${multisigTransaction.value}_${multisigTransaction.nonce}_${transactionHash}_${limit}_${offset}`,
       );
       mockDataSource.get.mockResolvedValueOnce(
         rawify(multisigTransactionsPage),
@@ -1609,6 +1613,7 @@ describe('TransactionApi', () => {
         to: multisigTransaction.to,
         value: multisigTransaction.value,
         nonce: multisigTransaction.nonce.toString(),
+        transactionHash,
         limit,
         offset,
       });
@@ -1634,6 +1639,7 @@ describe('TransactionApi', () => {
             to: multisigTransaction.to,
             value: multisigTransaction.value,
             nonce: multisigTransaction.nonce.toString(),
+            transaction_hash: transactionHash,
             limit,
             offset,
           },
@@ -1652,6 +1658,10 @@ describe('TransactionApi', () => {
       const executedDateLte = faker.date.recent().toISOString();
       const limit = faker.number.int();
       const offset = faker.number.int();
+      const transactionHash = faker.string.hexadecimal({
+        length: 64,
+        casing: 'lower',
+      }) as Hex;
       const getMultisigTransactionsUrl = `${baseUrl}/api/v2/safes/${multisigTransaction.safe}/multisig-transactions/`;
       const statusCode = errorStatusCodeExcluding(
         UNAVAILABLE_FOR_LEGAL_REASONS_STATUS,
@@ -1659,7 +1669,7 @@ describe('TransactionApi', () => {
       const expected = new DataSourceError(errorMessage, statusCode);
       const cacheDir = new CacheDir(
         `${chainId}_multisig_transactions_${multisigTransaction.safe}`,
-        `${ordering}_${multisigTransaction.isExecuted}_${multisigTransaction.trusted}_${executedDateGte}_${executedDateLte}_${multisigTransaction.to}_${multisigTransaction.value}_${multisigTransaction.nonce}_${limit}_${offset}`,
+        `${ordering}_${multisigTransaction.isExecuted}_${multisigTransaction.trusted}_${executedDateGte}_${executedDateLte}_${multisigTransaction.to}_${multisigTransaction.value}_${multisigTransaction.nonce}_${transactionHash}_${limit}_${offset}`,
       );
       mockDataSource.get.mockRejectedValueOnce(
         new NetworkResponseError(
@@ -1682,6 +1692,7 @@ describe('TransactionApi', () => {
           to: multisigTransaction.to,
           value: multisigTransaction.value,
           nonce: multisigTransaction.nonce.toString(),
+          transactionHash,
           limit,
           offset,
         }),
@@ -1707,6 +1718,7 @@ describe('TransactionApi', () => {
             to: multisigTransaction.to,
             value: multisigTransaction.value,
             nonce: multisigTransaction.nonce.toString(),
+            transaction_hash: transactionHash,
             limit,
             offset,
           },

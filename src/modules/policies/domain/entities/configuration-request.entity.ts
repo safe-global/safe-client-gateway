@@ -22,7 +22,7 @@ export const ConfigurationRequestStatus = {
   Cancelled: 'cancelled',
   /** The window closed with neither an apply nor a cancel before it. */
   Expired: 'expired',
-  /** Executed without success, or without requesting the root. */
+  /** A setup executed without success. A request cannot fail: the guard reverts a failed execution. */
   Failed: 'failed',
   /** Not executed, and another transaction executed at its nonce. */
   Replaced: 'replaced',
