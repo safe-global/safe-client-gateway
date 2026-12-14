@@ -50,8 +50,8 @@ describe('PolicyConfigurationRequestsService', () => {
     Pick<ISpaceSafesRepository, 'existsInSpace'>
   > = { existsInSpace: vi.fn() };
   const verifier: MockedObject<
-    Pick<PolicyConfigurationRequestVerifier, 'verify'>
-  > = { verify: vi.fn() };
+    Pick<PolicyConfigurationRequestVerifier, 'verify' | 'assertDiscardable'>
+  > = { verify: vi.fn(), assertDiscardable: vi.fn() };
   const entitlements: MockedObject<
     Pick<IEntitlementEnforcement, 'assertFeatureGranted'>
   > = { assertFeatureGranted: vi.fn() };

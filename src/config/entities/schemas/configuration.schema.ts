@@ -173,7 +173,6 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
-    FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),
