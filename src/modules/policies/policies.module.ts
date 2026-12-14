@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { forwardRef, Module } from '@nestjs/common';
 import { AuthModule } from '#/modules/auth/auth.module';
-import { BlockchainModule } from '#/modules/blockchain/blockchain.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
 import { AllowanceModuleDecoder } from '#/modules/contracts/domain/decoders/allowance-module-decoder.helper';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -11,8 +10,6 @@ import { EntitlementsModule } from '#/modules/entitlements/entitlements.module';
 import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import { PolicyIndexerRepositoryModule } from '#/modules/policies/domain/policy-indexer-repository.module';
-import { SafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository';
-import { ISafePolicyGuardRepository } from '#/modules/policies/domain/safe-policy-guard.repository.interface';
 import { SafePolicyGuardConfigurationRequestsRepositoryModule } from '#/modules/policies/domain/safe-policy-guard-configuration-requests-repository.module';
 import { ConfigurationRequestsReader } from '#/modules/policies/routes/helpers/configuration-requests-reader.helper';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
@@ -50,8 +47,6 @@ import { UsersModule } from '#/modules/users/users.module';
     forwardRef(() => AuthModule),
     // The plan check on storing a configuration, through `IEntitlementEnforcement`
     EntitlementsModule,
-    // DELAY and EXPIRY of a guard, when the indexer cannot be read
-    BlockchainModule,
   ],
   controllers: [PoliciesController, SpacePoliciesController],
   providers: [
@@ -71,10 +66,6 @@ import { UsersModule } from '#/modules/users/users.module';
     MultiSendDecoder,
     SafePolicyGuardDecoder,
     SafeGuardManagerDecoder,
-    {
-      provide: ISafePolicyGuardRepository,
-      useClass: SafePolicyGuardRepository,
-    },
   ],
 })
 export class PoliciesModule {}
