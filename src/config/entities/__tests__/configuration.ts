@@ -402,6 +402,12 @@ export default (): ReturnType<typeof configuration> => ({
     limit: faker.number.int({ min: 1 }),
     ttlSeconds: faker.number.int(),
     apiKey: faker.string.hexadecimal({ length: 32 }),
+    sponsorship: {
+      enabled: true,
+      chainCap: faker.number.int({ min: 1_000, max: 1_000_000 }),
+      chainCapWindowSeconds: faker.number.int({ min: 1 }),
+      chainCapWarningPercent: faker.number.int({ min: 1, max: 100 }),
+    },
     noFeeCampaign: {
       1: {
         startsAtTimeStamp: Date.now() / 1000 - 10_000,

@@ -884,6 +884,26 @@ export default () => ({
           ) ?? [],
       },
     },
+    // Relays the gateway pays for: the daily limit and the no-fee campaign.
+    sponsorship: {
+      // Stays on unless explicitly set to `false`; turning it off leaves relays
+      // the Safe pays for untouched.
+      enabled: process.env.RELAY_SPONSORSHIP_ENABLED !== 'false',
+      // Sponsored relays per chain per window, across every address.
+      chainCap: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP ?? `${1_000}`,
+        10,
+      ),
+      chainCapWindowSeconds: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP_WINDOW_SECONDS ??
+          `${60 * 60 * 24}`,
+        10,
+      ),
+      chainCapWarningPercent: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP_WARNING_PERCENT ?? `${80}`,
+        10,
+      ),
+    },
     fee: {
       baseUri: process.env.FEE_SERVICE_BASE_URI,
       feePreviewTtlSeconds: Number.parseInt(

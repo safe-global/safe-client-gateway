@@ -50,6 +50,7 @@ export class CacheRouter {
   private static readonly RATE_LIMIT_KEY = 'rate_limit';
   private static readonly POLICY_INDEXER_STATE_KEY = 'policy_indexer_state';
   private static readonly RELAY_KEY = 'relay';
+  private static readonly SPONSORED_RELAYS_KEY = 'sponsored_relays';
   private static readonly RPC_REQUESTS_KEY = 'rpc_requests';
   private static readonly SAFE_APPS_KEY = 'safe_apps';
   private static readonly SAFE_BALANCES_KEY = 'safe_balances';
@@ -768,6 +769,10 @@ export class CacheRouter {
     address: Address;
   }): CacheDir {
     return new CacheDir(CacheRouter.getRelayKey(args), '');
+  }
+
+  static getSponsoredRelaysCacheDir(chainId: string): CacheDir {
+    return new CacheDir(`${chainId}_${CacheRouter.SPONSORED_RELAYS_KEY}`, '');
   }
 
   static getSafeAppsKey(chainId: string): string {

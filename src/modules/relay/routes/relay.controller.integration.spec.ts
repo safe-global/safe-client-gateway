@@ -19,6 +19,7 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import configuration from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheService } from '#/datasources/cache/cache.service.interface';
+import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
 import {
@@ -2924,6 +2925,110 @@ describe('Relay controller', () => {
           .expect({
             message: `Relay limit reached for ${safeAddress}`,
             statusCode: 429,
+          });
+      });
+
+      it('should relay at most the limit when requests run concurrently', async () => {
+        // Version supported by all contracts
+        const version = '1.3.0';
+        const chain = chainBuilder()
+          .with('chainId', chainId)
+          .with('relayer', relayerForChainId(chainId))
+          .build();
+        const safe = safeBuilder().build();
+        const safeAddress = getAddress(safe.address);
+        const data = execTransactionEncoder()
+          .with('value', faker.number.bigInt())
+          .encode();
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+              // Official mastercopy
+              return Promise.resolve({ data: rawify(safe), status: 200 });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        networkService.post.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${relayUrl}/safe-transactions`:
+              return Promise.resolve({
+                data: rawify({ taskId: faker.string.uuid() }),
+                status: 201,
+              });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        const excess = faker.number.int({ min: 1, max: 5 });
+
+        const responses = await Promise.all(
+          Array.from({ length: relayLimit + excess }, () =>
+            request(app.getHttpServer())
+              .post(`/v1/chains/${chain.chainId}/relay`)
+              .send({ to: safeAddress, data, version }),
+          ),
+        );
+
+        expect(responses.filter(({ status }) => status === 201)).toHaveLength(
+          relayLimit,
+        );
+        expect(responses.filter(({ status }) => status === 429)).toHaveLength(
+          excess,
+        );
+      });
+
+      it('should not count a relay the provider rejected', async () => {
+        // Version supported by all contracts
+        const version = '1.3.0';
+        const chain = chainBuilder()
+          .with('chainId', chainId)
+          .with('relayer', relayerForChainId(chainId))
+          .build();
+        const safe = safeBuilder().build();
+        const safeAddress = getAddress(safe.address);
+        const data = execTransactionEncoder()
+          .with('value', faker.number.bigInt())
+          .encode();
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+              // Official mastercopy
+              return Promise.resolve({ data: rawify(safe), status: 200 });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        networkService.post.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${relayUrl}/safe-transactions`:
+              return Promise.reject(
+                new NetworkResponseError(
+                  new URL(url),
+                  {
+                    status: 503,
+                  } as Response,
+                  { message: faker.lorem.sentence() },
+                ),
+              );
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+
+        await request(app.getHttpServer())
+          .post(`/v1/chains/${chain.chainId}/relay`)
+          .send({ to: safeAddress, data, version })
+          .expect(503);
+
+        await request(app.getHttpServer())
+          .get(`/v1/chains/${chain.chainId}/relay/${safeAddress}`)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({ remaining: relayLimit });
           });
       });
     });

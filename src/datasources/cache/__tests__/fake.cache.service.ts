@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
+import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import type { ICacheReadiness } from '#/domain/interfaces/cache-readiness.interface';
 
@@ -107,6 +108,41 @@ export class FakeCacheService implements ICacheService, ICacheReadiness {
     }
     await this.hSet(cacheDir, value, expireTimeSeconds);
     return true;
+  }
+
+  // Synchronous between read and write, so as atomic as the Redis script.
+  hIncrementIfBelow(
+    cacheDir: CacheDir,
+    limit: number,
+    _expireTimeSeconds: number,
+  ): Promise<BoundedIncrement> {
+    const count = Number(this.readField(cacheDir) ?? 0);
+    if (count >= limit) {
+      return Promise.resolve({ incremented: false, count });
+    }
+    this.writeField(cacheDir, (count + 1).toString());
+    return Promise.resolve({ incremented: true, count: count + 1 });
+  }
+
+  hDecrementIfPositive(cacheDir: CacheDir): Promise<void> {
+    const count = Number(this.readField(cacheDir) ?? 0);
+    if (count > 0) {
+      this.writeField(cacheDir, (count - 1).toString());
+    }
+    return Promise.resolve();
+  }
+
+  private readField(cacheDir: CacheDir): string | undefined {
+    const record = this.cache[cacheDir.key] as
+      | Record<string, string>
+      | undefined;
+    return record?.[cacheDir.field];
+  }
+
+  private writeField(cacheDir: CacheDir, value: string): void {
+    const record = (this.cache[cacheDir.key] ?? {}) as Record<string, string>;
+    record[cacheDir.field] = value;
+    this.cache[cacheDir.key] = record;
   }
 
   increment(

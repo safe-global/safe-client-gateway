@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+
+import { faker } from '@faker-js/faker';
+import type { Address, Hex } from 'viem';
+import { getAddress } from 'viem';
+import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
+import type { ILoggingService } from '#/logging/logging.interface';
+import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
+import type { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
+import { DailyLimitRelayer } from '#/modules/relay/domain/relayers/daily-limit.relayer';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { rawify } from '#/validation/entities/raw.entity';
+
+const mockLoggingService = {
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+} as MockedObject<ILoggingService>;
+
+const mockRelayApi = {
+  relay: vi.fn(),
+} as unknown as MockedObject<IRelayApi>;
+
+const mockLimitAddressesMapper = {
+  getLimitAddresses: vi.fn(),
+} as unknown as MockedObject<LimitAddressesMapper>;
+
+function fakeAddress(): Address {
+  return getAddress(faker.finance.ethereumAddress());
+}
+
+describe('DailyLimitRelayer', () => {
+  let configurationService: FakeConfigurationService;
+  let limit: number;
+  let chainId: string;
+  let relayArgs: {
+    version: string;
+    chainId: string;
+    to: Address;
+    data: Hex;
+    gasLimit: bigint | null;
+  };
+
+  function createTarget(): DailyLimitRelayer {
+    const limiter = new SponsoredRelayLimiter(
+      new FakeCacheService(),
+      mockLoggingService,
+      configurationService,
+    );
+    return new DailyLimitRelayer(
+      configurationService,
+      mockLimitAddressesMapper,
+      mockRelayApi,
+      limiter,
+    );
+  }
+
+  beforeEach(() => {
+    limit = faker.number.int({ min: 1, max: 5 });
+    chainId = faker.string.numeric();
+    relayArgs = {
+      version: faker.system.semver(),
+      chainId,
+      to: fakeAddress(),
+      data: faker.string.hexadecimal({ length: 64 }) as Hex,
+      gasLimit: null,
+    };
+    configurationService = new FakeConfigurationService();
+    configurationService.set('relay.limit', limit);
+    configurationService.set('relay.ttlSeconds', faker.number.int({ min: 1 }));
+    configurationService.set('relay.sponsorship.enabled', true);
+    configurationService.set(
+      'relay.sponsorship.chainCap',
+      faker.number.int({ min: 100 }),
+    );
+    configurationService.set(
+      'relay.sponsorship.chainCapWindowSeconds',
+      faker.number.int({ min: 1 }),
+    );
+    configurationService.set(
+      'relay.sponsorship.chainCapWarningPercent',
+      faker.number.int({ min: 1, max: 100 }),
+    );
+  });
+
+  it('relays at most the limit when requests run concurrently', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    const attempts = limit + faker.number.int({ min: 5, max: 10 });
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+
+    const results = await Promise.allSettled(
+      Array.from({ length: attempts }, () => target.relay(relayArgs)),
+    );
+
+    expect(mockRelayApi.relay).toHaveBeenCalledTimes(limit);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(
+      attempts - limit,
+    );
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: 0, limit });
+  });
+
+  it('does not count a relay the provider rejected', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    const error = new Error(faker.lorem.sentence());
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockRelayApi.relay.mockRejectedValue(error);
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(error);
+
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: limit, limit });
+  });
+
+  it('refuses without relaying when sponsorship is disabled', async () => {
+    configurationService.set('relay.sponsorship.enabled', false);
+    const target = createTarget();
+    const address = fakeAddress();
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(
+      new RelayLimitReachedError(address, 0, 0),
+    );
+
+    expect(mockRelayApi.relay).not.toHaveBeenCalled();
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: 0, limit });
+  });
+});

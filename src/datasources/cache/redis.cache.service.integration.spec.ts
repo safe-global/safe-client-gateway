@@ -373,6 +373,130 @@ describe('RedisCacheService', () => {
     expect(await redisClient.pExpireTime(cacheDir.key)).toBe(deadline);
   });
 
+  describe('hIncrementIfBelow', () => {
+    it('admits at most the limit across concurrent increments', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+      const limit = faker.number.int({ min: 1, max: 10 });
+      const attempts = limit + faker.number.int({ min: 5, max: 20 });
+
+      const results = await Promise.all(
+        Array.from({ length: attempts }, () =>
+          redisCacheService.hIncrementIfBelow(cacheDir, limit, 60),
+        ),
+      );
+
+      const incremented = results.filter((result) => result.incremented);
+      expect(incremented).toHaveLength(limit);
+      expect(
+        incremented.map(({ count }) => count).sort((a, b) => a - b),
+      ).toEqual(Array.from({ length: limit }, (_, i) => i + 1));
+      expect(results.filter((result) => !result.incremented)).toEqual(
+        Array.from({ length: attempts - limit }, () => ({
+          incremented: false,
+          count: limit,
+        })),
+      );
+      await expect(
+        redisClient.hGet(cacheDir.key, cacheDir.field),
+      ).resolves.toBe(limit.toString());
+    });
+
+    it('sets the expiry on the first increment only, without deviation', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+      const expireTime = faker.number.int({ min: 100, max: 1_000 });
+
+      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+      await redisClient.expire(cacheDir.key, expireTime - 50);
+      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+
+      const ttl = await redisClient.ttl(cacheDir.key);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(expireTime - 50);
+    });
+
+    it('increments a counter stored before as a hash field', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+      const initial = faker.number.int({ min: 1, max: 5 });
+      await redisCacheService.hSet(cacheDir, initial.toString(), 60);
+
+      const result = await redisCacheService.hIncrementIfBelow(
+        cacheDir,
+        initial + 1,
+        60,
+      );
+
+      expect(result).toEqual({ incremented: true, count: initial + 1 });
+    });
+
+    it('does not increment a counter at a limit of zero', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+
+      const result = await redisCacheService.hIncrementIfBelow(cacheDir, 0, 60);
+
+      expect(result).toEqual({ incremented: false, count: 0 });
+      await expect(redisClient.exists(cacheDir.key)).resolves.toBe(0);
+    });
+  });
+
+  describe('hDecrementIfPositive', () => {
+    it('decrements the counter and keeps its expiry', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+      const expireTime = faker.number.int({ min: 100, max: 1_000 });
+      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+
+      await redisCacheService.hDecrementIfPositive(cacheDir);
+
+      await expect(
+        redisClient.hGet(cacheDir.key, cacheDir.field),
+      ).resolves.toBe('1');
+      const ttl = await redisClient.ttl(cacheDir.key);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(expireTime);
+    });
+
+    it('does not take the counter below zero', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+      await redisCacheService.hIncrementIfBelow(cacheDir, 10, 60);
+
+      await redisCacheService.hDecrementIfPositive(cacheDir);
+      await redisCacheService.hDecrementIfPositive(cacheDir);
+
+      await expect(
+        redisClient.hGet(cacheDir.key, cacheDir.field),
+      ).resolves.toBe('0');
+    });
+
+    it('does not create a missing counter', async () => {
+      const cacheDir = new CacheDir(
+        faker.string.alphanumeric(),
+        faker.string.sample(),
+      );
+
+      await redisCacheService.hDecrementIfPositive(cacheDir);
+
+      await expect(redisClient.exists(cacheDir.key)).resolves.toBe(0);
+    });
+  });
+
   it('When Module gets destroyed, redis connection is closed', async () => {
     await redisCacheService.onModuleDestroy();
 

@@ -15,9 +15,9 @@ import type {
 import type { Relay } from '#/modules/relay/domain/entities/relay.entity';
 import type { RelayEligibility } from '#/modules/relay/domain/entities/relay-eligibility.entity';
 import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
-import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
 import type { IRelayer } from '#/modules/relay/domain/interfaces/relayer.interface';
 import { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
 import type { Raw } from '#/validation/entities/raw.entity';
 
 @Injectable()
@@ -31,6 +31,7 @@ export class NoFeeCampaignRelayer implements IRelayer {
     private readonly limitAddressesMapper: LimitAddressesMapper,
     @Inject(IRelayApi) private readonly relayApi: IRelayApi,
     @Inject(BalancesService) private readonly balancesService: BalancesService,
+    private readonly sponsoredRelayLimiter: SponsoredRelayLimiter,
   ) {
     this.relayConfiguration = configurationService.getOrThrow(
       'relay.noFeeCampaign',
@@ -41,30 +42,14 @@ export class NoFeeCampaignRelayer implements IRelayer {
     chainId: string;
     address: Address;
   }): Promise<RelayEligibility> {
-    const chainConfiguration =
-      this.relayConfiguration[Number.parseInt(args.chainId, 10)];
-
-    if (!chainConfiguration) {
-      return { result: false, currentCount: 0, limit: 0 };
-    }
-
-    if (!this.isActive(args.chainId)) {
-      // Outside no-fee campaign
-      return { result: false, currentCount: 0, limit: 0 };
-    }
-
-    const currentSafeTokenBalance = await this.getTokenBalance(args);
-    const currentCount = await this.getRelayCount(args);
-
-    // Get the appropriate limit based on Safe token balance using relay rules
-    const relayLimit = this.getLimit(
-      currentSafeTokenBalance,
-      chainConfiguration.relayRules,
-    );
+    const [limit, currentCount] = await Promise.all([
+      this.getAddressLimit(args),
+      this.getRelayCount(args),
+    ]);
     return {
-      result: currentCount < relayLimit,
+      result: currentCount < limit,
       currentCount,
-      limit: relayLimit,
+      limit,
     };
   }
 
@@ -89,74 +74,59 @@ export class NoFeeCampaignRelayer implements IRelayer {
       throw new ExceedsMaxGasLimitError(gasLimit, maxGasLimit);
     }
 
-    for (const address of relayAddresses) {
-      const canRelay = await this.canRelay({
-        chainId: args.chainId,
+    const limits = await Promise.all(
+      relayAddresses.map(async (address) => ({
         address,
-      });
-      if (!canRelay.result) {
-        const error = new RelayLimitReachedError(
-          address,
-          canRelay.currentCount,
-          canRelay.limit,
-        );
-        this.loggingService.info(error.message);
-        throw error;
-      }
-    }
+        limit: await this.getAddressLimit({ chainId: args.chainId, address }),
+      })),
+    );
 
-    const relayResponse = await this.relayApi.relay({
-      chainId: args.chainId,
-      to: args.to,
-      data: args.data,
-      safeTxHash: args.safeTxHash,
-    });
-
-    // If we fail to increment count, we should not fail the relay
-    for (const address of relayAddresses) {
-      await this.incrementRelayCount({
+    return this.sponsoredRelayLimiter.relayWithinLimits(
+      {
         chainId: args.chainId,
-        address,
-      }).catch((error) => {
-        // If we fail to increment count, we should not fail the relay
-        this.loggingService.warn(error.message);
-      });
-    }
-
-    return relayResponse;
+        limits,
+        windowSeconds: this.getSecondsUntilEnd(args.chainId),
+      },
+      () =>
+        this.relayApi.relay({
+          chainId: args.chainId,
+          to: args.to,
+          data: args.data,
+          safeTxHash: args.safeTxHash,
+        }),
+    );
   }
 
   async getRelaysRemaining(args: {
     chainId: string;
     address: Address;
   }): Promise<{ remaining: number; limit: number }> {
+    const [limit, currentCount, isAvailable] = await Promise.all([
+      this.getAddressLimit(args),
+      this.getRelayCount(args),
+      this.sponsoredRelayLimiter.isAvailable(args.chainId),
+    ]);
+    return {
+      remaining: isAvailable ? Math.max(limit - currentCount, 0) : 0,
+      limit,
+    };
+  }
+
+  /** The address's limit for the campaign, 0 outside it. */
+  private async getAddressLimit(args: {
+    chainId: string;
+    address: Address;
+  }): Promise<number> {
     const chainConfiguration =
       this.relayConfiguration[Number.parseInt(args.chainId, 10)];
-
-    if (!chainConfiguration) {
-      return { remaining: 0, limit: 0 };
+    if (!(chainConfiguration && this.isActive(args.chainId))) {
+      return 0;
     }
-
-    if (this.isActive(args.chainId)) {
-      const currentSafeTokenBalance = await this.getTokenBalance(args);
-      const currentCount = await this.getRelayCount(args);
-
-      // Get the appropriate limit based on Safe token balance using relay rules
-      const relayLimit = this.getLimit(
-        currentSafeTokenBalance,
-        chainConfiguration.relayRules,
-      );
-
-      return {
-        remaining: Math.max(relayLimit - currentCount, 0),
-        limit: relayLimit,
-      };
-    }
-    // Outside no-fee campaign window for configured chains - no relays allowed
-    return {
-      remaining: 0,
-      limit: 0,
-    };
+    const currentSafeTokenBalance = await this.getTokenBalance(args);
+    return this.getLimit(
+      currentSafeTokenBalance,
+      chainConfiguration.relayRules,
+    );
   }
 
   private getRelayCount(args: {
@@ -166,30 +136,15 @@ export class NoFeeCampaignRelayer implements IRelayer {
     if (!this.isActive(args.chainId)) {
       return Promise.resolve(0);
     }
-    return this.relayApi.getRelayCount(args);
+    return this.sponsoredRelayLimiter.getAddressCount(args);
   }
 
-  private async incrementRelayCount(args: {
-    chainId: string;
-    address: Address;
-  }): Promise<void> {
-    if (this.isActive(args.chainId)) {
-      const currentCount = await this.getRelayCount(args);
-      const incremented = currentCount + 1;
-
-      const ttlSeconds = Math.floor(
-        this.relayConfiguration[Number.parseInt(args.chainId, 10)]
-          .endsAtTimeStamp -
-          Date.now() / 1000,
-      );
-
-      return this.relayApi.setRelayCount({
-        chainId: args.chainId,
-        address: args.address,
-        count: incremented,
-        ttlSeconds: ttlSeconds,
-      });
-    }
+  /** Counts last until the campaign ends. */
+  private getSecondsUntilEnd(chainId: string): number {
+    return Math.floor(
+      this.relayConfiguration[Number.parseInt(chainId, 10)].endsAtTimeStamp -
+        Date.now() / 1000,
+    );
   }
 
   private getLimit(tokenBalance: bigint, relayRules: RelayRules): number {

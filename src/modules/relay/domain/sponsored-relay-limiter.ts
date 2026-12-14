@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: FSL-1.1-MIT
+import { Inject, Injectable } from '@nestjs/common';
+import type { Address } from 'viem';
+import { IConfigurationService } from '#/config/configuration.service.interface';
+import { CacheRouter } from '#/datasources/cache/cache.router';
+import {
+  CacheService,
+  type ICacheService,
+} from '#/datasources/cache/cache.service.interface';
+import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
+import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import { LogType } from '#/domain/common/entities/log-type.entity';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
+import type {
+  AddressRelayLimit,
+  AddressRelayUsage,
+} from '#/modules/relay/domain/entities/address-relay-limit.entity';
+import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
+import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
+
+/**
+ * Admits the relays the gateway pays for. An admission reserves one slot of
+ * every address limit and one of the chain's shared cap before the relay is
+ * sent, and gives them back if it fails, so concurrent requests can never
+ * exceed either.
+ */
+@Injectable()
+export class SponsoredRelayLimiter {
+  private static readonly PERCENT = 100;
+
+  private readonly isEnabled: boolean;
+  private readonly chainCap: number;
+  private readonly chainCapWindowSeconds: number;
+  private readonly chainCapWarningCount: number;
+
+  constructor(
+    @Inject(CacheService) private readonly cacheService: ICacheService,
+    @Inject(LoggingService) private readonly loggingService: ILoggingService,
+    @Inject(IConfigurationService) configurationService: IConfigurationService,
+  ) {
+    this.isEnabled = configurationService.getOrThrow(
+      'relay.sponsorship.enabled',
+    );
+    this.chainCap = configurationService.getOrThrow(
+      'relay.sponsorship.chainCap',
+    );
+    this.chainCapWindowSeconds = configurationService.getOrThrow(
+      'relay.sponsorship.chainCapWindowSeconds',
+    );
+    const warningPercent = configurationService.getOrThrow<number>(
+      'relay.sponsorship.chainCapWarningPercent',
+    );
+    this.chainCapWarningCount = Math.ceil(
+      (this.chainCap * warningPercent) / SponsoredRelayLimiter.PERCENT,
+    );
+  }
+
+  getAddressCount(args: {
+    chainId: string;
+    address: Address;
+  }): Promise<number> {
+    return this.getCount(CacheRouter.getRelayCacheDir(args));
+  }
+
+  /** Whether sponsorship is on and the chain's cap is not yet reached. */
+  async isAvailable(chainId: string): Promise<boolean> {
+    if (!this.isEnabled) {
+      return false;
+    }
+    const chainCount = await this.getCount(
+      CacheRouter.getSponsoredRelaysCacheDir(chainId),
+    );
+    return chainCount < this.chainCap;
+  }
+
+  /**
+   * Reserves the relay against every address limit and the chain's cap, then
+   * runs `relay`, giving the reservation back if `relay` fails.
+   *
+   * @param args.limits - must not be empty: the first address names a refusal.
+   * @throws RelayLimitReachedError when sponsorship is off, an address is at
+   *   its limit or the chain is at its cap.
+   */
+  async relayWithinLimits<T>(
+    args: {
+      chainId: string;
+      limits: ReadonlyArray<AddressRelayLimit>;
+      windowSeconds: number;
+    },
+    relay: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.isEnabled) {
+      this.logDenied({
+        chainId: args.chainId,
+        reason: SponsoredRelayDenialReason.SponsorshipDisabled,
+      });
+      throw new RelayLimitReachedError(args.limits[0].address, 0, 0);
+    }
+    const addressUsage = await this.reserveAddressSlots(args);
+    const addressSlots = this.getAddressSlots(args.chainId, addressUsage);
+    const chainSlot = await this.reserveChainSlot({
+      chainId: args.chainId,
+      addressUsage,
+      addressSlots,
+    });
+    try {
+      return await relay();
+    } catch (error) {
+      await this.release(args.chainId, [...addressSlots, chainSlot]);
+      throw error;
+    }
+  }
+
+  private getAddressSlots(
+    chainId: string,
+    limits: ReadonlyArray<AddressRelayLimit>,
+  ): Array<CacheDir> {
+    return limits.map(({ address }) =>
+      CacheRouter.getRelayCacheDir({ chainId, address }),
+    );
+  }
+
+  private async getCount(cacheDir: CacheDir): Promise<number> {
+    const count = await this.cacheService.hGet(cacheDir);
+    return count ? Number.parseInt(count, 10) : 0;
+  }
+
+  /** Reserves every address slot or, releasing what it reserved, none. */
+  private async reserveAddressSlots(args: {
+    chainId: string;
+    limits: ReadonlyArray<AddressRelayLimit>;
+    windowSeconds: number;
+  }): Promise<Array<AddressRelayUsage>> {
+    const slots = this.getAddressSlots(args.chainId, args.limits);
+    // Settled, so no reservation is still in flight when the others are released.
+    const results = await Promise.allSettled(
+      args.limits.map(({ limit }, i) =>
+        this.cacheService.hIncrementIfBelow(
+          slots[i],
+          limit,
+          args.windowSeconds,
+        ),
+      ),
+    );
+    const usage = args.limits.flatMap((limit, i) => {
+      const result = results[i];
+      return result.status === 'fulfilled' && result.value.incremented
+        ? [{ ...limit, count: result.value.count }]
+        : [];
+    });
+    if (usage.length === args.limits.length) {
+      return usage;
+    }
+    await this.release(args.chainId, this.getAddressSlots(args.chainId, usage));
+    throw this.toAddressReservationError({ ...args, results });
+  }
+
+  private toAddressReservationError(args: {
+    chainId: string;
+    limits: ReadonlyArray<AddressRelayLimit>;
+    results: Array<PromiseSettledResult<BoundedIncrement>>;
+  }): Error {
+    const rejected = args.results.find(
+      (result) => result.status === 'rejected',
+    );
+    if (rejected) {
+      return asError(rejected.reason);
+    }
+    const index = args.results.findIndex(
+      (result) => result.status === 'fulfilled' && !result.value.incremented,
+    );
+    const { address, limit } = args.limits[index];
+    const denied = args.results[index];
+    const count = denied.status === 'fulfilled' ? denied.value.count : limit;
+    this.logDenied({
+      chainId: args.chainId,
+      reason: SponsoredRelayDenialReason.AddressLimitReached,
+      address,
+      addressCount: count,
+      addressLimit: limit,
+    });
+    return new RelayLimitReachedError(address, count, limit);
+  }
+
+  private async reserveChainSlot(args: {
+    chainId: string;
+    addressUsage: Array<AddressRelayUsage>;
+    addressSlots: Array<CacheDir>;
+  }): Promise<CacheDir> {
+    const slot = CacheRouter.getSponsoredRelaysCacheDir(args.chainId);
+    let chain: BoundedIncrement;
+    try {
+      chain = await this.cacheService.hIncrementIfBelow(
+        slot,
+        this.chainCap,
+        this.chainCapWindowSeconds,
+      );
+    } catch (error) {
+      await this.release(args.chainId, args.addressSlots);
+      throw error;
+    }
+    if (!chain.incremented) {
+      await this.release(args.chainId, args.addressSlots);
+      this.logDenied({
+        chainId: args.chainId,
+        reason: SponsoredRelayDenialReason.ChainCapReached,
+        chainCount: chain.count,
+      });
+      throw new RelayLimitReachedError(
+        args.addressUsage[0].address,
+        chain.count,
+        this.chainCap,
+      );
+    }
+    this.logAdmitted({
+      chainId: args.chainId,
+      addressUsage: args.addressUsage,
+      chainCount: chain.count,
+    });
+    return slot;
+  }
+
+  private async release(
+    chainId: string,
+    slots: Array<CacheDir>,
+  ): Promise<void> {
+    const results = await Promise.allSettled(
+      slots.map((slot) => this.cacheService.hDecrementIfPositive(slot)),
+    );
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.loggingService.error({
+          type: LogType.SponsoredRelayNotReleased,
+          chainId,
+          message: asError(result.reason).message,
+        });
+      }
+    }
+  }
+
+  private logAdmitted(args: {
+    chainId: string;
+    addressUsage: Array<AddressRelayUsage>;
+    chainCount: number;
+  }): void {
+    const usage = {
+      chainId: args.chainId,
+      chainCount: args.chainCount,
+      chainCap: this.chainCap,
+    };
+    this.loggingService.info({
+      type: LogType.SponsoredRelayAdmitted,
+      ...usage,
+      addressUsage: args.addressUsage,
+    });
+    // Reached by one admission per window, unless a failed relay gives its
+    // slot back and a later one reaches the same count again.
+    if (args.chainCount === this.chainCap) {
+      this.loggingService.error({
+        type: LogType.SponsoredRelayCapExhausted,
+        ...usage,
+      });
+    } else if (args.chainCount === this.chainCapWarningCount) {
+      this.loggingService.warn({
+        type: LogType.SponsoredRelayCapWarning,
+        ...usage,
+      });
+    }
+  }
+
+  private logDenied(args: {
+    chainId: string;
+    reason: SponsoredRelayDenialReason;
+    address?: Address;
+    addressCount?: number;
+    addressLimit?: number;
+    chainCount?: number;
+  }): void {
+    this.loggingService.info({
+      type: LogType.SponsoredRelayDenied,
+      ...args,
+      chainCap: this.chainCap,
+    });
+  }
+}

@@ -324,6 +324,20 @@ export const RootConfigurationSchema = z
     // Relay-fee configuration
     FEE_SERVICE_BASE_URI: z.url().optional(),
     RELAY_FEE_PREVIEW_TTL_SECONDS: z.coerce.number().int().min(0).optional(),
+    // Sponsored relay limits
+    RELAY_SPONSORSHIP_ENABLED: z.enum(['true', 'false']).optional(),
+    RELAY_SPONSORSHIP_CHAIN_CAP: z.coerce.number().int().min(0).optional(),
+    RELAY_SPONSORSHIP_CHAIN_CAP_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    RELAY_SPONSORSHIP_CHAIN_CAP_WARNING_PERCENT: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional(),
     // Policy configuration
     POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE: z.coerce
       .number()

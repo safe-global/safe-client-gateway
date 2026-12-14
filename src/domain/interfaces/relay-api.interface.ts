@@ -19,13 +19,4 @@ export interface IRelayApi {
     chainId: string;
     taskId: string;
   }): Promise<Raw<RelayTaskStatus>>;
-
-  getRelayCount(args: { chainId: string; address: Address }): Promise<number>;
-
-  setRelayCount(args: {
-    chainId: string;
-    address: Address;
-    count: number;
-    ttlSeconds: number;
-  }): Promise<void>;
 }
