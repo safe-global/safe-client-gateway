@@ -23,6 +23,12 @@ import { delegateBuilder } from '#/modules/delegate/domain/entities/__tests__/de
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import type { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { configurationRequestBuilder } from '#/modules/policies/domain/entities/__tests__/configuration-request.builder';
+import {
+  pendingDelayedGuardPoliciesBuilder,
+  pendingImmediateGuardPoliciesBuilder,
+  withNullTokenMetadata,
+} from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
+import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import type {
   ActivePolicy,
@@ -40,9 +46,12 @@ import type {
   PolicyIndexerSafeAllowance,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type {
+  PendingDelayedGuardPolicies,
+  PendingImmediateGuardPolicies,
   PendingPolicy,
   PendingQueuedPolicy,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
@@ -1773,6 +1782,210 @@ describe('PoliciesService', () => {
           spaceId,
         }),
       );
+    });
+
+    describe('token metadata of ERC20 transfer allowlists', () => {
+      const ERC20_TRANSFER_POLICY = getAddress(
+        '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+      );
+      const allowlistRequest = {
+        ...policyRequest,
+        types: [PolicyType.Erc20Transfer],
+      };
+
+      function allowlistOf(token: Address): PolicyConfiguration {
+        return policyConfigurationBuilder()
+          .with('target', token)
+          .with('policy', ERC20_TRANSFER_POLICY)
+          .build();
+      }
+
+      /** A removal of the ERC20 transfer allowlist of `token`. */
+      function removalOf(token: Address): PolicyConfiguration {
+        return policyConfigurationBuilder()
+          .with('target', token)
+          .with('operation', Operation.CALL)
+          .with('policy', zeroAddress)
+          .build();
+      }
+
+      /** The binding {@link removalOf} removes, on the Safe at `of`. */
+      function allowlistBindingOf(
+        token: Address,
+        of: Address,
+      ): PolicyIndexerGuardEnforcedPolicy {
+        return policyIndexerGuardEnforcedPolicyBuilder()
+          .with('chainId', SEPOLIA)
+          .with('safe', of)
+          .with('target', token)
+          .with('selector', removalOf(token).selector)
+          .with('operation', 'CALL')
+          .with('kind', 'ERC20_TRANSFER')
+          .build();
+      }
+
+      /** Reports a delayed change of {@link safe} with `configurations`. */
+      function withDelayedChange(
+        configurations: Array<PolicyConfiguration> | null,
+      ): void {
+        mockDelayedGuardPoliciesMapper.map.mockReturnValue([
+          pendingDelayedGuardPoliciesBuilder()
+            .with('safe', safe)
+            .with(
+              'configurations',
+              configurations && withNullTokenMetadata(configurations),
+            )
+            .build(),
+        ]);
+      }
+
+      it('should attach the metadata of the token of an allowlist in a delayed change', async () => {
+        const token = erc20TokenBuilder().build();
+        mockTokenRepository.getToken.mockResolvedValue(token);
+        const configuration = allowlistOf(token.address);
+        withDelayedChange([configuration]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingDelayedGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: token }]);
+        expect(mockTokenRepository.getToken).toHaveBeenCalledWith({
+          chainId: SEPOLIA,
+          address: token.address,
+        });
+      });
+
+      it('should attach the metadata of the token of an allowlist in a queued configureImmediately', async () => {
+        const token = erc20TokenBuilder().build();
+        mockTokenRepository.getToken.mockResolvedValue(token);
+        const configuration = allowlistOf(token.address);
+        mockImmediateGuardPoliciesMapper.map.mockReturnValue([
+          pendingImmediateGuardPoliciesBuilder()
+            .with('safe', safe)
+            .with('configurations', withNullTokenMetadata([configuration]))
+            .build(),
+        ]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingImmediateGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: token }]);
+      });
+
+      it("should attach the metadata of the token of an allowlist's removal, typed by the Safe's binding", async () => {
+        const token = erc20TokenBuilder().build();
+        mockTokenRepository.getToken.mockResolvedValue(token);
+        mockPolicyIndexerRepository.getState.mockResolvedValue(
+          policyIndexerResponseBuilder()
+            .with('guardPolicyBindings', [
+              allowlistBindingOf(token.address, safeAddress),
+            ])
+            .build(),
+        );
+        const configuration = removalOf(token.address);
+        withDelayedChange([configuration]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingDelayedGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: token }]);
+      });
+
+      it("should not type a removal by another Safe's binding", async () => {
+        const token = getAddress(faker.finance.ethereumAddress());
+        mockPolicyIndexerRepository.getState.mockResolvedValue(
+          policyIndexerResponseBuilder()
+            .with('guardPolicyBindings', [
+              allowlistBindingOf(token, otherSafe.address),
+            ])
+            .build(),
+        );
+        const configuration = removalOf(token);
+        withDelayedChange([configuration]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingDelayedGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: null }]);
+        expect(mockTokenRepository.getToken).not.toHaveBeenCalled();
+      });
+
+      it('should report null metadata for a configuration of another policy, without reading tokens', async () => {
+        const configuration = policyConfigurationBuilder().build();
+        withDelayedChange([configuration]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingDelayedGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: null }]);
+        expect(mockTokenRepository.getToken).not.toHaveBeenCalled();
+        expect(mockChainsRepository.getChain).not.toHaveBeenCalled();
+      });
+
+      it('should report null metadata rather than fail the request when the lookup fails', async () => {
+        mockTokenRepository.getToken.mockRejectedValue(
+          new Error(faker.lorem.sentence()),
+        );
+        const configuration = allowlistOf(
+          getAddress(faker.finance.ethereumAddress()),
+        );
+        withDelayedChange([configuration]);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect(
+          (item as PendingDelayedGuardPolicies).configurations,
+        ).toStrictEqual([{ ...configuration, tokenMetadata: null }]);
+      });
+
+      it('should keep the configurations of a change CGW does not know as null', async () => {
+        withDelayedChange(null);
+
+        const [item] = await target.getSpacePendingPolicies(allowlistRequest);
+
+        expect((item as PendingDelayedGuardPolicies).configurations).toBeNull();
+        expect(mockTokenRepository.getToken).not.toHaveBeenCalled();
+      });
+
+      it('should read a token shared by a spending-limit change and an allowlist once', async () => {
+        const token = getAddress(faker.finance.ethereumAddress());
+        // Sepolia's AllowanceModule deployment.
+        const allowanceModule = getAddress(
+          '0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134',
+        );
+        mockSafeRepository.getTransactionQueue.mockResolvedValue(
+          pageBuilder<MultisigTransaction>()
+            .with('results', [
+              multisigTransactionBuilder()
+                .with('to', allowanceModule)
+                .with('operation', Operation.CALL)
+                .with(
+                  'data',
+                  setAllowanceEncoder().with('token', token).encode(),
+                )
+                .build(),
+            ])
+            .with('next', null)
+            .build(),
+        );
+        withDelayedChange([allowlistOf(token)]);
+
+        await target.getSpacePendingPolicies({
+          ...policyRequest,
+          types: [PolicyType.SpendingLimit, PolicyType.Erc20Transfer],
+        });
+
+        expect(mockTokenRepository.getToken).toHaveBeenCalledTimes(1);
+        expect(mockTokenRepository.getToken).toHaveBeenCalledWith({
+          chainId: SEPOLIA,
+          address: token,
+        });
+      });
     });
   });
 

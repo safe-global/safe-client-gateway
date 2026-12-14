@@ -99,8 +99,6 @@ export class CacheRouter {
   private static readonly ZERION_POSITIONS_KEY = 'zerion_positions';
   private static readonly ZERION_CHAINS_KEY = 'zerion_indexed_chains';
   private static readonly PORTFOLIO_KEY = 'portfolio';
-  private static readonly ZERION_WALLET_PORTFOLIO_KEY =
-    'zerion_wallet_portfolio';
   private static readonly ORM_QUERY_CACHE_KEY = 'orm_query_cache';
   private static readonly TRANSACTIONS_EXPORT_KEY = 'transactions_export';
   private static readonly CONTRACT_ANALYSIS_KEY = 'contract_analysis';
@@ -1227,26 +1225,6 @@ export class CacheRouter {
     const testnetSuffix = args.isTestnet ? '_testnet' : '';
     return new CacheDir(
       CacheRouter.getPortfolioCacheKey(args),
-      `${args.fiatCode.toLowerCase()}${testnetSuffix}`,
-    );
-  }
-
-  static getZerionWalletPortfolioCacheKey(args: { address: Address }): string {
-    return `${CacheRouter.ZERION_WALLET_PORTFOLIO_KEY}_${args.address}`;
-  }
-
-  /**
-   * Cache for wallet portfolio summary. Zerion /v1/wallets/{address}/portfolio.
-   * Not keyed by `trusted`: the Zerion call is the same for both values.
-   */
-  static getZerionWalletPortfolioCacheDir(args: {
-    address: Address;
-    fiatCode: string;
-    isTestnet?: boolean;
-  }): CacheDir {
-    const testnetSuffix = args.isTestnet ? '_testnet' : '';
-    return new CacheDir(
-      CacheRouter.getZerionWalletPortfolioCacheKey(args),
       `${args.fiatCode.toLowerCase()}${testnetSuffix}`,
     );
   }

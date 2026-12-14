@@ -3,15 +3,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
 import { ZodError } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { LimitReachedError } from '#/datasources/network/entities/errors/limit-reached.error';
 import { LogType } from '#/domain/common/entities/log-type.entity';
-import { getNumberString } from '#/domain/common/utils/utils';
 import {
   type ILoggingService,
   LoggingService,
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
-import { IZerionWalletPortfolioApi } from '#/modules/balances/datasources/zerion-wallet-portfolio-api.service';
 import { IBalancesRepository } from '#/modules/balances/domain/balances.repository.interface';
 import { getTxServiceTrusted } from '#/modules/balances/domain/trusted-token-list.helper';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
@@ -41,7 +38,7 @@ type ResolvedEntry = {
   safe: Safe;
 };
 
-/** Fiat value per chain ID of one Safe address, from whichever Zerion source served it. */
+/** Fiat value per chain ID of one Safe address, from its portfolio snapshot. */
 type FiatByChainId = Record<string, string>;
 
 /** One Zerion portfolio request: a Safe address in one environment, currency and token filter. */
@@ -57,7 +54,6 @@ export class SafesV2Service {
   private readonly maxOverviews: number;
   private readonly zerionEnabled: boolean;
   private readonly zerionTestnetsEnabled: boolean;
-  private readonly portfolioSnapshotEnabled: boolean;
 
   constructor(
     @Inject(ISafeRepository)
@@ -66,8 +62,6 @@ export class SafesV2Service {
     private readonly chainsRepository: IChainsRepository,
     @Inject(IBalancesRepository)
     private readonly balancesRepository: IBalancesRepository,
-    @Inject(IZerionWalletPortfolioApi)
-    private readonly zerionWalletPortfolioApi: IZerionWalletPortfolioApi,
     @Inject(IConfigurationService) configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
     @Inject(IZerionRepository)
@@ -82,9 +76,6 @@ export class SafesV2Service {
       configurationService.getOrThrow<boolean>('features.zerion');
     this.zerionTestnetsEnabled = configurationService.getOrThrow<boolean>(
       'features.zerionTestnets',
-    );
-    this.portfolioSnapshotEnabled = configurationService.getOrThrow<boolean>(
-      'features.safesPortfolioSnapshot',
     );
   }
 
@@ -111,7 +102,6 @@ export class SafesV2Service {
       ),
       currency: args.currency,
       trusted: args.trusted,
-      zerionChainNamesById,
     });
 
     const settledOverviews = await Promise.allSettled(
@@ -165,7 +155,7 @@ export class SafesV2Service {
   /**
    * Resolves and validates the Safe for each entry up front. Entries whose
    * chain or Safe cannot be resolved are logged and dropped here — before any
-   * Zerion call — so a non-Safe address never consumes the shared budget.
+   * Zerion call — so a non-Safe address never triggers one.
    */
   private async resolveSafes(
     limitedSafes: ReadonlyArray<Caip10Address>,
@@ -280,7 +270,6 @@ export class SafesV2Service {
     entries: Array<ResolvedEntry>;
     currency: string;
     trusted: boolean;
-    zerionChainNamesById: Map<string, string>;
   }): Promise<Map<string, FiatByChainId>> {
     const { entries, currency, trusted } = args;
 
@@ -304,15 +293,14 @@ export class SafesV2Service {
     await Promise.all(
       [...identities.entries()].map(async ([key, { address, isTestnet }]) => {
         try {
-          const identity = { address, currency, isTestnet, trusted };
           results.set(
             key,
-            this.portfolioSnapshotEnabled
-              ? await this.getSnapshotFiatByChainId(identity)
-              : await this.getWalletPortfolioFiatByChainId({
-                  ...identity,
-                  zerionChainNamesById: args.zerionChainNamesById,
-                }),
+            await this.getSnapshotFiatByChainId({
+              address,
+              currency,
+              isTestnet,
+              trusted,
+            }),
           );
         } catch (error) {
           this.logPortfolioFetchError({ address, error });
@@ -339,35 +327,15 @@ export class SafesV2Service {
     return sumPortfolioRows(snapshot).byChain;
   }
 
-  /** Reads Zerion /portfolio, re-keyed from Zerion's chain names to chain IDs. */
-  private async getWalletPortfolioFiatByChainId(
-    args: SafeIdentity & { zerionChainNamesById: Map<string, string> },
-  ): Promise<FiatByChainId> {
-    const portfolio = await this.zerionWalletPortfolioApi.getPortfolio({
-      address: args.address,
-      currency: args.currency,
-      isTestnet: args.isTestnet,
-    });
-    const distribution =
-      portfolio.data.attributes.positions_distribution_by_chain;
-    const fiatByChainId: FiatByChainId = {};
-    for (const [chainId, name] of args.zerionChainNamesById) {
-      if (name in distribution) {
-        fiatByChainId[chainId] = getNumberString(distribution[name]);
-      }
-    }
-    return fiatByChainId;
-  }
-
   private getPortfolioIdentityKey(args: SafeIdentity): string {
     return `${args.address}_${args.isTestnet}_${args.currency}_${args.trusted}`;
   }
 
   /**
    * Logs a portfolio fetch failure by type. Schema drift is an error (a
-   * contract break to investigate); rate limiting is expected degradation (the
-   * limiter already records it); everything else is a warning. In all cases the
-   * wallet degrades to the balances-repository path — it is never dropped here.
+   * contract break to investigate); everything else is a warning. In all cases
+   * the wallet degrades to the balances-repository path — it is never dropped
+   * here.
    */
   private logPortfolioFetchError(args: {
     address: Address;
@@ -381,13 +349,6 @@ export class SafesV2Service {
         event: 'Portfolio schema drift',
         safeAddress: address,
         detail: error.message,
-      });
-    } else if (error instanceof LimitReachedError) {
-      this.loggingService.debug({
-        type: LogType.PortfolioRequestError,
-        source: 'SafesV2Service',
-        event: 'Portfolio over budget',
-        safeAddress: address,
       });
     } else {
       this.loggingService.warn({
