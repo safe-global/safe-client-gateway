@@ -51,6 +51,7 @@ import {
   requestConfigurationEncoder,
   setModuleGuardEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import {
   rawIndexerConfigurationRootBuilder,
@@ -102,6 +103,10 @@ const MILLISECONDS_IN_MINUTE = 60_000;
 const POLYGON_CHAIN_ID = '137';
 const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(SEPOLIA_CHAIN_ID),
+);
+// The ERC20TransferPolicy of the policy-engine deployment CGW recognises.
+const ERC20_TRANSFER_POLICY = getAddress(
+  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
 );
 
 function randomSepoliaMultiSendAddress(): Address {
@@ -2020,13 +2025,63 @@ describe('Space Policies Controller', () => {
           status: 'ready',
           safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
           guard,
-          configurations: configureImmediately.build().configurations,
+          configurations: withNullTokenMetadata(
+            configureImmediately.build().configurations,
+          ),
           transaction: expect.objectContaining({
             safeTxHash: transaction.safeTxHash,
             confirmations: 2,
             confirmationsRequired: threshold,
           }),
         },
+      ]);
+    });
+
+    it("should attach the token's metadata to an ERC20 transfer allowlist being configured", async () => {
+      const [token, unknownToken] = [
+        erc20TokenBuilder().build(),
+        erc20TokenBuilder().build(),
+      ];
+      const [allowlist, unknownAllowlist] = [token, unknownToken].map(
+        ({ address }) =>
+          policyConfigurationBuilder()
+            .with('target', address)
+            .with('policy', ERC20_TRANSFER_POLICY)
+            .build(),
+      );
+      const transaction = queued({
+        to: guard,
+        data: configureImmediatelyEncoder()
+          .with('configurations', [allowlist, unknownAllowlist])
+          .encode(),
+        confirmations: 1,
+      });
+      mockUpstream({
+        threshold,
+        guard: zeroAddress,
+        queuedTransactions: [transaction],
+        tokens: [token],
+        tokenNotFoundAddresses: [unknownToken.address],
+      });
+      mockIndexer(rawPolicyIndexerResponse());
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      const body = await getPending({
+        accessToken,
+        spaceId,
+        types: PolicyType.Erc20Transfer,
+      });
+
+      expect(body).toEqual([
+        expect.objectContaining({
+          kind: 'immediate-guard-policies',
+          configurations: [
+            { ...allowlist, tokenMetadata: token },
+            { ...unknownAllowlist, tokenMetadata: null },
+          ],
+        }),
       ]);
     });
 

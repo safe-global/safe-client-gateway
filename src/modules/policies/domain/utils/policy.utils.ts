@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { isAddressEqual, zeroAddress } from 'viem';
+import { type Address, isAddressEqual, zeroAddress } from 'viem';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import type {
   ApplicationWindow,
@@ -14,12 +14,21 @@ import type {
 import {
   type PendingDelayedGuardPolicies,
   PendingDelayedGuardPoliciesStatus,
+  type PendingPolicyConfiguration,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
 import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { policyOperationFromValue } from '#/modules/policies/domain/entities/policy-operation.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
+import type {
+  Token,
+  TokenReference,
+} from '#/modules/policies/domain/entities/token.entity';
 import { getPolicyTypeOfContract } from '#/modules/policies/domain/policy-deployments.constants';
 import { isFullySigned } from '#/modules/policies/domain/utils/queued-calls.utils';
+import {
+  type TokenMetadataKey,
+  tokenMetadataKey,
+} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 
 /**
  * The indexer kinds CGW reports, and the policy type each is reported as.
@@ -112,6 +121,59 @@ function policyTypeOf(args: {
 
   return guardEnforcedPolicy
     ? guardPolicyTypeOfKind(guardEnforcedPolicy.kind)
+    : null;
+}
+
+/**
+ * The tokens of the ERC20 transfer allowlists among
+ * {@link args.configurations}.
+ */
+export function erc20TransferTokenReferences(args: {
+  chainId: string;
+  configurations: ReadonlyArray<PolicyConfiguration>;
+  guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
+}): Array<TokenReference> {
+  return args.configurations.flatMap((configuration) => {
+    const token = erc20TransferTokenOf({ ...args, configuration });
+    return token ? [{ chainId: args.chainId, token }] : [];
+  });
+}
+
+/**
+ * {@link args.configurations}, each with the metadata of its token from
+ * {@link args.tokenMetadata} if it is an ERC20 transfer allowlist.
+ */
+export function withErc20TransferTokenMetadata(args: {
+  chainId: string;
+  configurations: ReadonlyArray<PolicyConfiguration>;
+  guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
+  tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>;
+}): Array<PendingPolicyConfiguration> {
+  return args.configurations.map((configuration) => {
+    const token = erc20TransferTokenOf({ ...args, configuration });
+    return {
+      ...configuration,
+      tokenMetadata: token
+        ? (args.tokenMetadata.get(
+            tokenMetadataKey({ chainId: args.chainId, address: token }),
+          ) ?? null)
+        : null,
+    };
+  });
+}
+
+/**
+ * The token of an ERC20 transfer allowlist, or `null` for a configuration of
+ * any other type. The policy keys its recipients by token, so the target is
+ * the token.
+ */
+function erc20TransferTokenOf(args: {
+  chainId: string;
+  configuration: PolicyConfiguration;
+  guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
+}): Address | null {
+  return policyTypeOf(args) === PolicyType.Erc20Transfer
+    ? args.configuration.target
     : null;
 }
 

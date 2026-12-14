@@ -19,12 +19,14 @@ import { IChainsRepository } from '#/modules/chains/domain/chains.repository.int
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { ActivePolicy } from '#/modules/policies/domain/entities/active-policy.entity';
+import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type {
   PendingDelayedGuardPolicies,
   PendingGuardPoliciesCancellation,
   PendingPolicy,
-  PendingQueuedPolicy,
+  PendingPolicyConfiguration,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type {
@@ -34,8 +36,10 @@ import type {
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
+  erc20TransferTokenReferences,
   GUARD_POLICY_TYPES,
   guardPolicyKindsOf,
+  withErc20TransferTokenMetadata,
 } from '#/modules/policies/domain/utils/policy.utils';
 import {
   type TokenMetadataKey,
@@ -486,23 +490,100 @@ export class PoliciesService {
       });
     }
 
-    // Only queued spending-limit changes carry tokens; guard items pass through
-    // unchanged and keep their position.
-    const queued = policies.filter(
-      (policy): policy is PendingQueuedPolicy =>
-        policy.kind === 'queued-transaction',
+    return await this.attachTokenMetadata(
+      policies,
+      read.guardConfigurations?.guardEnforcedPolicies ?? [],
     );
+  }
+
+  /**
+   * {@link policies}, with the metadata of the tokens of queued spending-limit
+   * changes and of ERC20 transfer allowlists, read at once. Other items pass
+   * through unchanged and keep their position.
+   *
+   * @param guardEnforcedPolicies The guard policy bindings of the Safes, which
+   * type a configuration that removes a policy.
+   */
+  private async attachTokenMetadata(
+    policies: ReadonlyArray<PendingPolicy>,
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>,
+  ): Promise<Array<PendingPolicy>> {
     const tokenMetadata = await this.getTokenMetadata(
-      this.pendingSpendingLimitMapper.getTokenReferences(queued),
+      policies.flatMap((policy) =>
+        this.pendingTokenReferences(policy, guardEnforcedPolicies),
+      ),
     );
+
     return policies.map((policy) =>
-      policy.kind === 'queued-transaction'
-        ? this.pendingSpendingLimitMapper.attachTokenMetadata(
-            [policy],
-            tokenMetadata,
-          )[0]
-        : policy,
+      this.withPendingTokenMetadata({
+        policy,
+        guardEnforcedPolicies,
+        tokenMetadata,
+      }),
     );
+  }
+
+  /** The tokens a pending item names. */
+  private pendingTokenReferences(
+    policy: PendingPolicy,
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>,
+  ): Array<TokenReference> {
+    switch (policy.kind) {
+      case 'queued-transaction':
+        return this.pendingSpendingLimitMapper.getTokenReferences([policy]);
+      case 'immediate-guard-policies':
+      case 'delayed-guard-policies':
+        return erc20TransferTokenReferences({
+          chainId: policy.safe.chainId,
+          configurations: policy.configurations ?? [],
+          guardEnforcedPolicies: guardEnforcedPolicies.filter((binding) =>
+            this.isScopedToSafe(binding, policy.safe),
+          ),
+        });
+      default:
+        return [];
+    }
+  }
+
+  /** {@link args.policy}, with the metadata of the tokens it names. */
+  private withPendingTokenMetadata(args: {
+    policy: PendingPolicy;
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
+    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>;
+  }): PendingPolicy {
+    const { policy, tokenMetadata } = args;
+    const withMetadata = (
+      configurations: ReadonlyArray<PolicyConfiguration>,
+    ): Array<PendingPolicyConfiguration> =>
+      withErc20TransferTokenMetadata({
+        chainId: policy.safe.chainId,
+        configurations,
+        guardEnforcedPolicies: args.guardEnforcedPolicies.filter((binding) =>
+          this.isScopedToSafe(binding, policy.safe),
+        ),
+        tokenMetadata,
+      });
+
+    switch (policy.kind) {
+      case 'queued-transaction':
+        return this.pendingSpendingLimitMapper.attachTokenMetadata(
+          [policy],
+          tokenMetadata,
+        )[0];
+      case 'immediate-guard-policies':
+        return {
+          ...policy,
+          configurations: withMetadata(policy.configurations),
+        };
+      case 'delayed-guard-policies':
+        return {
+          ...policy,
+          configurations:
+            policy.configurations && withMetadata(policy.configurations),
+        };
+      default:
+        return policy;
+    }
   }
 
   /**
