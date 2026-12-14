@@ -153,7 +153,7 @@ async getChain(chainId: string): Promise<Chain> {
 
 **Why:** two call sites that happen to encode the same rule as separate literals will drift the moment only one of them is updated; a shared named constant turns the second site's staleness into a one-line diff instead of a silent divergence.
 
-**Canonical example:** `src/routes/common/constants.ts` declares `CHAIN_ID_MAXLENGTH = 78` (alongside `ADDRESS_LENGTH`, `NULL_ADDRESS`, `HEX_BYTES_LENGTH`); `src/modules/chains/domain/entities/schemas/chain-id.schema.ts` imports it into `ChainIdSchema`. `src/modules/counterfactual-safes/routes/entities/counterfactual-safe.dto.entity.ts` shows both sides in the same schema object: `chainId: ChainIdSchema` reaches the constant transitively, while later in the same schema object, `saltNonce: NumericStringSchema.pipe(z.string().max(78))` re-types the identical bound as a bare `78` instead of importing `CHAIN_ID_MAXLENGTH` — drift, not a second convention.
+**Canonical example:** `src/routes/common/constants.ts` declares `CHAIN_ID_MAXLENGTH = 78` (alongside `ADDRESS_LENGTH`, `NULL_ADDRESS`, `HEX_BYTES_LENGTH`); `src/modules/chains/domain/entities/schemas/chain-id.schema.ts` imports it into `ChainIdSchema`.
 
 ```ts
 // Don't — the same bound as CHAIN_ID_MAXLENGTH, re-typed as a bare literal

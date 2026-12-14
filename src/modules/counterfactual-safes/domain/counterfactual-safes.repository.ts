@@ -266,20 +266,22 @@ function isSameInitParams(
     existing.safeVersion === incoming.safeVersion &&
     existing.threshold === incoming.threshold &&
     isSameAddressList(existing.owners, incoming.owners) &&
-    existing.fallbackHandler === incoming.fallbackHandler &&
-    existing.setupTo === incoming.setupTo &&
-    existing.setupData === incoming.setupData &&
-    paymentTokenOrZero(existing.paymentToken) ===
-      paymentTokenOrZero(incoming.paymentToken) &&
+    addressOrZero(existing.fallbackHandler) ===
+      addressOrZero(incoming.fallbackHandler) &&
+    addressOrZero(existing.setupTo) === addressOrZero(incoming.setupTo) &&
+    existing.setupData.toLowerCase() === incoming.setupData.toLowerCase() &&
+    addressOrZero(existing.paymentToken) ===
+      addressOrZero(incoming.paymentToken) &&
     paymentOrZero(existing.payment) === paymentOrZero(incoming.payment) &&
-    existing.paymentReceiver === incoming.paymentReceiver
+    addressOrZero(existing.paymentReceiver) ===
+      addressOrZero(incoming.paymentReceiver)
   );
 }
 
-// Clients encode an omitted payment token as the zero address and an omitted
-// payment as 0 in the Safe setup call, so either form predicts the same address.
-function paymentTokenOrZero(paymentToken: Address | null): Address {
-  return paymentToken ?? zeroAddress;
+// Clients encode an omitted address as the zero address and an omitted payment
+// as 0 in the Safe setup call, so either form predicts the same address.
+function addressOrZero(address: Address | null): Address {
+  return address ?? zeroAddress;
 }
 
 function paymentOrZero(payment: string | null): string {

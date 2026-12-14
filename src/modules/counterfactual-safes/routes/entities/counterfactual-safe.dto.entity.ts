@@ -5,15 +5,15 @@ import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id
 import type { CounterfactualSafe } from '#/modules/counterfactual-safes/datasources/entities/counterfactual-safe.entity.db';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
 import { HexSchema } from '#/validation/entities/schemas/hex.schema';
-import { NumericStringSchema } from '#/validation/entities/schemas/numeric-string.schema';
 import { SemverSchema } from '#/validation/entities/schemas/semver.schema';
+import { Uint256StringSchema } from '#/validation/entities/schemas/uint256-string.schema';
 
 export const CounterfactualSafeSchema = z.object({
   chainId: ChainIdSchema,
   address: AddressSchema,
   factoryAddress: AddressSchema,
   masterCopy: AddressSchema,
-  saltNonce: NumericStringSchema.pipe(z.string().max(78)),
+  saltNonce: Uint256StringSchema,
   safeVersion: SemverSchema,
   threshold: z.number().int().positive(),
   owners: z.array(AddressSchema).nonempty(),
@@ -21,7 +21,7 @@ export const CounterfactualSafeSchema = z.object({
   to: AddressSchema.nullish(),
   data: HexSchema,
   paymentToken: AddressSchema.nullish(),
-  payment: NumericStringSchema.nullish(),
+  payment: Uint256StringSchema.nullish(),
   paymentReceiver: AddressSchema.nullish(),
 });
 

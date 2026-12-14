@@ -243,6 +243,87 @@ function formatDeployments(
 }
 
 /**
+ * Returns the addresses of a contract's canonical, eip155 and zksync deployments
+ * at a version. Each is a deterministic deployment, so on any chain the address
+ * holds the official contract or nothing, including on chains the package does
+ * not list yet.
+ *
+ * @param {Function} getDeployments - function to get deployments
+ * @param {string} version - the version to get the deployments of
+ *
+ * @returns {Array<Address>} - a list of checksummed addresses
+ */
+function formatVersionDeployments(
+  getDeployments: DeploymentGetter,
+  version: string,
+): Array<Address> {
+  const deployment = getDeployments({ version });
+  if (!deployment) {
+    return [];
+  }
+  return Object.values(deployment.deployments).map(({ address }) =>
+    getAddress(address),
+  );
+}
+
+/**
+ * Returns the official ProxyFactory addresses of a version, on any chain.
+ */
+export function getProxyFactoryVersionDeployments(args: {
+  version: string;
+}): Array<Address> {
+  return formatVersionDeployments(_getProxyFactoryDeployments, args.version);
+}
+
+/**
+ * Returns the official L1 singleton addresses of a version, on any chain.
+ */
+export function getSafeSingletonVersionDeployments(args: {
+  version: string;
+}): Array<Address> {
+  return formatVersionDeployments(_getSafeSingletonDeployments, args.version);
+}
+
+/**
+ * Returns the official L2 singleton addresses of a version, on any chain.
+ */
+export function getSafeL2SingletonVersionDeployments(args: {
+  version: string;
+}): Array<Address> {
+  return formatVersionDeployments(_getSafeL2SingletonDeployments, args.version);
+}
+
+/**
+ * Returns the official CompatibilityFallbackHandler addresses of a version, on any chain.
+ */
+export function getFallbackHandlerVersionDeployments(args: {
+  version: string;
+}): Array<Address> {
+  return formatVersionDeployments(_getFallbackHandlerDeployments, args.version);
+}
+
+/**
+ * Returns the official SafeToL2Setup addresses of a version, on any chain.
+ */
+export function getSafeToL2SetupVersionDeployments(args: {
+  version: string;
+}): Array<Address> {
+  return formatVersionDeployments(_getSafeToL2SetupDeployments, args.version);
+}
+
+/**
+ * Returns the address of the zksync-flavour (EraVM) ProxyFactory of a version,
+ * or `null` if the version has none.
+ */
+export function getZkSyncProxyFactoryDeployment(args: {
+  version: string;
+}): Address | null {
+  const address = _getProxyFactoryDeployments({ version: args.version })
+    ?.deployments.zksync?.address;
+  return address ? getAddress(address) : null;
+}
+
+/**
  * Gets the list of CompatibilityFallbackHandler versions available in the safe-deployments package.
  * Infers versions from the _COMPAT_FALLBACK_HANDLER_DEPLOYMENTS constant exported by the package.
  * Note: CompatibilityFallbackHandler was introduced in Safe v1.3.0.
