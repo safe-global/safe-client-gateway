@@ -675,6 +675,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard,
           root: root.root,
           configurations: null,
+          requestedAt: root.requestedAt,
           readyAt: root.readyAt,
           expiresAt: root.expiresAt,
           transaction: null,
