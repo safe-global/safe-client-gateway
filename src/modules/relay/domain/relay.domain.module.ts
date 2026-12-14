@@ -15,7 +15,7 @@ import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction
 import { DailyLimitRelayer } from '#/modules/relay/domain/relayers/daily-limit.relayer';
 import { NoFeeCampaignRelayer } from '#/modules/relay/domain/relayers/no-fee-campaign.relayer';
 import { RelayFeeRelayer } from '#/modules/relay/domain/relayers/relay-fee.relayer';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 
 @Module({

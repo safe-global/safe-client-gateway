@@ -6,12 +6,13 @@ import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
 import type { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
 import { DailyLimitRelayer } from '#/modules/relay/domain/relayers/daily-limit.relayer';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const mockLoggingService = {
@@ -35,7 +36,9 @@ function fakeAddress(): Address {
 
 describe('DailyLimitRelayer', () => {
   let configurationService: FakeConfigurationService;
+  let cacheService: FakeCacheService;
   let limit: number;
+  let ttlSeconds: number;
   let chainId: string;
   let relayArgs: {
     version: string;
@@ -47,7 +50,7 @@ describe('DailyLimitRelayer', () => {
 
   function createTarget(): DailyLimitRelayer {
     const limiter = new SponsoredRelayLimiter(
-      new FakeCacheService(),
+      cacheService,
       mockLoggingService,
       configurationService,
     );
@@ -60,7 +63,9 @@ describe('DailyLimitRelayer', () => {
   }
 
   beforeEach(() => {
+    cacheService = new FakeCacheService();
     limit = faker.number.int({ min: 1, max: 5 });
+    ttlSeconds = faker.number.int({ min: 1 });
     chainId = faker.string.numeric();
     relayArgs = {
       version: faker.system.semver(),
@@ -71,7 +76,7 @@ describe('DailyLimitRelayer', () => {
     };
     configurationService = new FakeConfigurationService();
     configurationService.set('relay.limit', limit);
-    configurationService.set('relay.ttlSeconds', faker.number.int({ min: 1 }));
+    configurationService.set('relay.ttlSeconds', ttlSeconds);
     configurationService.set('relay.sponsorship.enabled', true);
     configurationService.set(
       'relay.sponsorship.chainCap',
@@ -84,6 +89,24 @@ describe('DailyLimitRelayer', () => {
     configurationService.set(
       'relay.sponsorship.chainCapWarningPercent',
       faker.number.int({ min: 1, max: 100 }),
+    );
+  });
+
+  it('reserves the address for the configured window', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+
+    await target.relay(relayArgs);
+
+    expect(hIncrementIfBelow).toHaveBeenCalledWith(
+      CacheRouter.getRelayCacheDir({ chainId, address }),
+      limit,
+      ttlSeconds,
     );
   });
 

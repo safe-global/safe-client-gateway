@@ -10,8 +10,9 @@ import { CacheRouter } from '#/datasources/cache/cache.router';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
+import { InvalidTransferError } from '#/modules/relay/domain/errors/invalid-transfer.error';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 
 const mockLoggingService = {
   info: vi.fn(),
@@ -30,6 +31,7 @@ describe('SponsoredRelayLimiter', () => {
   let chainId: string;
   let chainCap: number;
   let windowSeconds: number;
+  let chainCapWindowSeconds: number;
   let warningPercent: number;
 
   function createTarget(): SponsoredRelayLimiter {
@@ -56,11 +58,12 @@ describe('SponsoredRelayLimiter', () => {
     chainId = faker.string.numeric();
     chainCap = faker.number.int({ min: 20, max: 100 });
     windowSeconds = faker.number.int({ min: 1 });
+    chainCapWindowSeconds = faker.number.int({ min: 1 });
     configurationService.set('relay.sponsorship.enabled', true);
     configurationService.set('relay.sponsorship.chainCap', chainCap);
     configurationService.set(
       'relay.sponsorship.chainCapWindowSeconds',
-      faker.number.int({ min: 1 }),
+      chainCapWindowSeconds,
     );
     // At most half, so the warning count stays below the cap.
     warningPercent = faker.number.int({ min: 1, max: 50 });
@@ -99,6 +102,45 @@ describe('SponsoredRelayLimiter', () => {
         chainCap,
         addressUsage: limits.map((limit) => ({ ...limit, count: 1 })),
       });
+    });
+
+    it('reserves the addresses for their window and the chain for the chain window', async () => {
+      const target = createTarget();
+      const limits = faker.helpers.multiple(
+        () => ({ address: fakeAddress(), limit: faker.number.int({ min: 1 }) }),
+        { count: { min: 1, max: 3 } },
+      );
+      const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+
+      await target.relayWithinLimits(
+        { chainId, limits, windowSeconds },
+        vi.fn().mockResolvedValue(faker.string.uuid()),
+      );
+
+      expect(hIncrementIfBelow.mock.calls).toEqual([
+        ...limits.map(({ address, limit }) => [
+          CacheRouter.getRelayCacheDir({ chainId, address }),
+          limit,
+          windowSeconds,
+        ]),
+        [
+          CacheRouter.getSponsoredRelaysCacheDir(chainId),
+          chainCap,
+          chainCapWindowSeconds,
+        ],
+      ]);
+    });
+
+    it('refuses a relay that limits no address', async () => {
+      const target = createTarget();
+      const relay = vi.fn();
+
+      await expect(
+        target.relayWithinLimits({ chainId, limits: [], windowSeconds }, relay),
+      ).rejects.toThrow(InvalidTransferError);
+
+      expect(relay).not.toHaveBeenCalled();
+      expect(cacheService.keyCount()).toBe(0);
     });
 
     it('admits at most the limit when requests run concurrently', async () => {

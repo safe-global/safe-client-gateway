@@ -21,6 +21,7 @@ import type {
   SponsoredRelayReservation,
 } from '#/modules/relay/domain/entities/address-relay-limit.entity';
 import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
+import { InvalidTransferError } from '#/modules/relay/domain/errors/invalid-transfer.error';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
 
 /**
@@ -82,7 +83,7 @@ export class SponsoredRelayLimiter {
    * Reserves the relay against every address limit and the chain's cap, then
    * runs `relay`, giving the reservation back if `relay` fails.
    *
-   * @param args.limits - must not be empty: the first address names a refusal.
+   * @throws InvalidTransferError when no address is limited.
    * @throws RelayLimitReachedError when sponsorship is off, an address is at
    *   its limit or the chain is at its cap.
    */
@@ -90,6 +91,10 @@ export class SponsoredRelayLimiter {
     args: SponsoredRelayReservation,
     relay: () => Promise<T>,
   ): Promise<T> {
+    // Fails closed: with no address to count, only the chain cap would apply.
+    if (args.limits.length === 0) {
+      throw new InvalidTransferError();
+    }
     if (!this.isEnabled) {
       this.logDenied({
         chainId: args.chainId,

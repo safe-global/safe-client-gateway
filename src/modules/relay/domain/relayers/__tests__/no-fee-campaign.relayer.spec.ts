@@ -6,13 +6,15 @@ import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { BalancesService } from '#/modules/balances/routes/balances.service';
+import type { NoFeeCampaignConfiguration } from '#/modules/relay/domain/entities/relay.configuration';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
 import type { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
 import { NoFeeCampaignRelayer } from '#/modules/relay/domain/relayers/no-fee-campaign.relayer';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const mockLoggingService = {
@@ -40,6 +42,7 @@ function fakeAddress(): Address {
 
 describe('NoFeeCampaignRelayer', () => {
   let configurationService: FakeConfigurationService;
+  let cacheService: FakeCacheService;
   let limit: number;
   let chainId: string;
   let relayArgs: {
@@ -52,7 +55,7 @@ describe('NoFeeCampaignRelayer', () => {
 
   function createTarget(): NoFeeCampaignRelayer {
     const limiter = new SponsoredRelayLimiter(
-      new FakeCacheService(),
+      cacheService,
       mockLoggingService,
       configurationService,
     );
@@ -67,6 +70,7 @@ describe('NoFeeCampaignRelayer', () => {
   }
 
   beforeEach(() => {
+    cacheService = new FakeCacheService();
     limit = faker.number.int({ min: 1, max: 5 });
     chainId = faker.number.int({ min: 1, max: 1_000_000 }).toString();
     relayArgs = {
@@ -108,6 +112,41 @@ describe('NoFeeCampaignRelayer', () => {
       faker.number.int({ min: 1, max: 100 }),
     );
     mockBalancesService.getTokenBalance.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reserves the address until the campaign ends', async () => {
+    const nowSeconds = Math.floor(Date.now() / 1_000);
+    const secondsUntilEnd = faker.number.int({ min: 60, max: 1_000_000 });
+    vi.useFakeTimers({ now: nowSeconds * 1_000, toFake: ['Date'] });
+    const campaign =
+      configurationService.getOrThrow<NoFeeCampaignConfiguration>(
+        'relay.noFeeCampaign',
+      )[Number(chainId)];
+    configurationService.set('relay.noFeeCampaign', {
+      [Number(chainId)]: {
+        ...campaign,
+        endsAtTimeStamp: nowSeconds + secondsUntilEnd,
+      },
+    });
+    const target = createTarget();
+    const address = fakeAddress();
+    const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+
+    await target.relay(relayArgs);
+
+    expect(hIncrementIfBelow).toHaveBeenCalledWith(
+      CacheRouter.getRelayCacheDir({ chainId, address }),
+      limit,
+      secondsUntilEnd,
+    );
   });
 
   it('relays at most the campaign limit when requests run concurrently', async () => {

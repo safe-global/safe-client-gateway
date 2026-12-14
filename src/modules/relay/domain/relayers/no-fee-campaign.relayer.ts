@@ -17,7 +17,7 @@ import type { RelayEligibility } from '#/modules/relay/domain/entities/relay-eli
 import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import type { IRelayer } from '#/modules/relay/domain/interfaces/relayer.interface';
 import { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import type { Raw } from '#/validation/entities/raw.entity';
 
 @Injectable()

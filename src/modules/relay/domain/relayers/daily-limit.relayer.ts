@@ -7,7 +7,7 @@ import type { Relay } from '#/modules/relay/domain/entities/relay.entity';
 import type { RelayEligibility } from '#/modules/relay/domain/entities/relay-eligibility.entity';
 import type { IRelayer } from '#/modules/relay/domain/interfaces/relayer.interface';
 import { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
-import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter';
+import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import type { Raw } from '#/validation/entities/raw.entity';
 
 @Injectable()
