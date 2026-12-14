@@ -42,12 +42,13 @@ export class NoFeeCampaignRelayer implements IRelayer {
     chainId: string;
     address: Address;
   }): Promise<RelayEligibility> {
-    const [limit, currentCount] = await Promise.all([
+    const [limit, currentCount, isAvailable] = await Promise.all([
       this.getAddressLimit(args),
       this.getRelayCount(args),
+      this.sponsoredRelayLimiter.isAvailable(args.chainId),
     ]);
     return {
-      result: currentCount < limit,
+      result: isAvailable && currentCount < limit,
       currentCount,
       limit,
     };
@@ -101,15 +102,8 @@ export class NoFeeCampaignRelayer implements IRelayer {
     chainId: string;
     address: Address;
   }): Promise<{ remaining: number; limit: number }> {
-    const [limit, currentCount, isAvailable] = await Promise.all([
-      this.getAddressLimit(args),
-      this.getRelayCount(args),
-      this.sponsoredRelayLimiter.isAvailable(args.chainId),
-    ]);
-    return {
-      remaining: isAvailable ? Math.max(limit - currentCount, 0) : 0,
-      limit,
-    };
+    const { result, currentCount, limit } = await this.canRelay(args);
+    return { remaining: result ? limit - currentCount : 0, limit };
   }
 
   /** The address's limit for the campaign, 0 outside it. */

@@ -137,5 +137,42 @@ describe('DailyLimitRelayer', () => {
     await expect(
       target.getRelaysRemaining({ chainId, address }),
     ).resolves.toEqual({ remaining: 0, limit });
+    await expect(target.canRelay({ chainId, address })).resolves.toEqual({
+      result: false,
+      currentCount: 0,
+      limit,
+    });
+  });
+
+  it('refuses without relaying once the chain cap is reached', async () => {
+    const chainCap = faker.number.int({ min: 1, max: 5 });
+    configurationService.set('relay.sponsorship.chainCap', chainCap);
+    const target = createTarget();
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+    for (let i = 0; i < chainCap; i++) {
+      mockLimitAddressesMapper.getLimitAddresses.mockResolvedValueOnce([
+        fakeAddress(),
+      ]);
+      await target.relay(relayArgs);
+    }
+    mockRelayApi.relay.mockClear();
+    const address = fakeAddress();
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(
+      new RelayLimitReachedError(address, chainCap, chainCap),
+    );
+
+    expect(mockRelayApi.relay).not.toHaveBeenCalled();
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: 0, limit });
+    await expect(target.canRelay({ chainId, address })).resolves.toEqual({
+      result: false,
+      currentCount: 0,
+      limit,
+    });
   });
 });
