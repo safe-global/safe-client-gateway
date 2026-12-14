@@ -53,6 +53,8 @@ export type GuardRequest = StoredConfigurationRequest & { guard: Address };
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
  * @param args.executedCalls The applies and cancels the Safe executed last.
+ * @param args.eventCalls The applies and cancels of the Ethereum transactions
+ * that emitted the Safe's apply and invalidation events.
  * @param args.indexingGracePeriodMs How long after its last change a fully
  * confirmed transaction the Safe nonce has passed may still be awaiting its
  * execution in the Transaction Service.
@@ -67,6 +69,7 @@ export function resolveConfigurationRequests(args: {
   events: PolicyIndexerRootEvents;
   queuedCalls: ReadonlyArray<RootCall>;
   executedCalls: ReadonlyArray<RootCall>;
+  eventCalls: ReadonlyArray<RootCall>;
   indexingGracePeriodMs: number;
   now: number;
 }): Array<ConfigurationRequest> {
@@ -147,7 +150,12 @@ export function resolveConfigurationRequests(args: {
         (!next || isAfter(next, event)),
     );
     for (const event of owned) {
-      item.transactions[event.kind].push(executedLinkOf(event));
+      const call = callOf(event, closing, args.eventCalls);
+      item.transactions[event.kind].push(
+        call
+          ? linkedOf(call.transaction, args.safeNonce)
+          : executedLinkOf(event),
+      );
     }
     const unindexed =
       owned.length > 0 || next
@@ -290,6 +298,25 @@ function requestEventOf(args: {
     (sibling) => sibling.safeTxHash === args.transaction.safeTxHash,
   );
   return emitted[emitted.length - ordered.length + index] ?? null;
+}
+
+/** The apply or cancel whose Safe transaction emitted {@link event}. */
+function callOf(
+  event: ClosingEvent,
+  closing: ReadonlyArray<ClosingEvent>,
+  calls: ReadonlyArray<RootCall>,
+): RootCall | null {
+  const isLike = (other: Pick<RootCall, 'kind' | 'guard' | 'root'>): boolean =>
+    other.kind === event.kind && sameRoot(other, event);
+  const emitted = closing.filter(
+    (other) => other.transactionHash === event.transactionHash && isLike(other),
+  );
+  const made = calls
+    .filter(
+      (call) => isIn(call.transaction, event.transactionHash) && isLike(call),
+    )
+    .sort((a, b) => byNonce(a.transaction, b.transaction));
+  return made[made.length - emitted.length + emitted.indexOf(event)] ?? null;
 }
 
 /** Whether {@link transaction} executed in the Ethereum transaction {@link hash}. */
