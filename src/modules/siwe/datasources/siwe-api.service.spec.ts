@@ -2,7 +2,7 @@
 import { faker } from '@faker-js/faker';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
-import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { SiweApi } from '#/modules/siwe/datasources/siwe-api.service';
 
 describe('SiweApiService', () => {
@@ -26,7 +26,7 @@ describe('SiweApiService', () => {
       await service.storeNonce(nonce);
 
       await expect(
-        fakeCacheService.hGet(new CacheDir(`auth_nonce_${nonce}`, '')),
+        fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
       ).resolves.toBe(nonce);
     });
   });
@@ -39,7 +39,7 @@ describe('SiweApiService', () => {
       await expect(service.consumeNonce(nonce)).resolves.toBe(true);
 
       await expect(
-        fakeCacheService.hGet(new CacheDir(`auth_nonce_${nonce}`, '')),
+        fakeCacheService.hGet(CacheRouter.getAuthNonceCacheDir(nonce)),
       ).resolves.toBeNull();
     });
 
