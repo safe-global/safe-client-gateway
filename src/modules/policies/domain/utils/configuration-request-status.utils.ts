@@ -18,8 +18,8 @@ import type { StoredConfigurationRequest } from '#/modules/policies/domain/entit
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 
-/** A queued `applyConfiguration` or `invalidateRoot` of a root. */
-export type QueuedRootCall = {
+/** An `applyConfiguration` or `invalidateRoot` of a root, by a Safe transaction. */
+export type RootCall = {
   kind: 'apply' | 'cancel';
   guard: Address;
   root: Hex;
@@ -37,7 +37,9 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * to it by that transaction's hash, then ordered by block and log index: a
  * request owns the guard state of its root from its `RootConfigured` until the
  * root's next `RootConfigured`, and the first apply or invalidation in between
- * closes it. A request whose transaction neither service holds is left out.
+ * closes it. An executed apply or cancel of its root the indexer has not
+ * reached yet keeps it processing. A request whose transaction neither service
+ * holds is left out.
  *
  * A setup, whose transaction applies the root at once with
  * `configureImmediately`, emits no `RootConfigured`: it is applied once the
@@ -48,6 +50,7 @@ type ClosingEvent = PolicyIndexerRootEvent & { kind: 'apply' | 'cancel' };
  * @param args.rejectedNonces The nonces at which a rejection was executed.
  * @param args.events The Safe's root events, scoped to its chain.
  * @param args.queuedCalls The applies and cancels in the Safe's queue.
+ * @param args.executedCalls The applies and cancels the Safe executed last.
  * @param args.indexingGracePeriodMs How long after its last change a fully
  * confirmed transaction the Safe nonce has passed may still be awaiting its
  * execution in the Transaction Service.
@@ -61,7 +64,8 @@ export function resolveConfigurationRequests(args: {
   setups: ReadonlyMap<Hex, Address>;
   rejectedNonces: ReadonlySet<number>;
   events: PolicyIndexerRootEvents;
-  queuedCalls: ReadonlyArray<QueuedRootCall>;
+  queuedCalls: ReadonlyArray<RootCall>;
+  executedCalls: ReadonlyArray<RootCall>;
   indexingGracePeriodMs: number;
   now: number;
 }): Array<ConfigurationRequest> {
@@ -162,13 +166,29 @@ export function resolveConfigurationRequests(args: {
     for (const event of owned) {
       item.transactions[event.kind].push(executedLinkOf(event));
     }
-    item.status = windowStatus({
-      expiresAt: item.expiresAt,
-      readyAt: requested.readyAt,
-      closedBy: owned[0] ?? null,
-      supersededBy: next ?? null,
-      now: args.now,
-    });
+    const unindexed =
+      owned.length > 0 || next
+        ? []
+        : args.executedCalls.filter(
+            (call) =>
+              sameRoot(call, requested) &&
+              isPastIndexer(call.transaction, indexedBlock),
+          );
+    for (const call of unindexed) {
+      item.transactions[call.kind].push(
+        linkedOf(call.transaction, args.safeNonce),
+      );
+    }
+    item.status =
+      unindexed.length > 0
+        ? ConfigurationRequestStatus.Processing
+        : windowStatus({
+            expiresAt: item.expiresAt,
+            readyAt: requested.readyAt,
+            closedBy: owned[0] ?? null,
+            supersededBy: next ?? null,
+            now: args.now,
+          });
     return [item];
   });
 
@@ -222,6 +242,19 @@ function isLikelyPendingIndexing(
   );
 }
 
+/** Whether {@link transaction} succeeded in a block the indexer has not reached. */
+function isPastIndexer(
+  transaction: MultisigTransaction,
+  indexedBlock: number | null,
+): boolean {
+  return (
+    transaction.isSuccessful !== false &&
+    (indexedBlock === null ||
+      transaction.blockNumber === null ||
+      transaction.blockNumber > indexedBlock)
+  );
+}
+
 /** The `RootConfigured` of {@link root} that {@link transaction} emitted. */
 function requestEventOf(
   configured: ReadonlyArray<PolicyIndexerRootConfigured>,
@@ -270,13 +303,13 @@ function windowStatus(args: {
 
 /**
  * The active request a queued apply or cancel of a root belongs to: the one
- * holding the root on the guard, else the latest still waiting to. Never the
- * request the call is part of, as when a request again first invalidates the
- * root.
+ * holding the root on the guard, else the latest executed one whose event is
+ * not indexed yet, else the latest still waiting to. Never the request the
+ * call is part of, as when a request again first invalidates the root.
  */
 function ownerOf(
   requests: ReadonlyArray<ConfigurationRequest>,
-  call: QueuedRootCall,
+  call: RootCall,
 ): ConfigurationRequest | null {
   const candidates = requests.filter(
     (request) =>
@@ -287,6 +320,7 @@ function ownerOf(
   );
   return (
     candidates.find((request) => request.guard !== null) ??
+    candidates.findLast((request) => request.transactions.request.isExecuted) ??
     candidates.at(-1) ??
     null
   );
