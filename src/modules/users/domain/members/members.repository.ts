@@ -392,31 +392,39 @@ export class MembersRepository implements IMembersRepository {
       return { reinvite: false };
     }
 
-    const isReinvitable =
-      args.onPendingInvite === 'renew' &&
-      (existingMember.status === 'INVITED' ||
-        existingMember.status === 'DECLINED');
-    if (!isReinvitable) {
+    if (args.onPendingInvite !== 'renew') {
       throw duplicateInviteError();
     }
 
-    // Guarded on the status read above, so a concurrent accept, removal or
-    // re-invite of a declined member makes this update a no-op.
-    const { affected } = await entityManager.update(
-      DbMember,
-      { id: existingMember.id, status: existingMember.status },
-      {
+    if (existingMember.status === 'INVITED') {
+      await entityManager.update(DbMember, existingMember.id, {
         name: encryptedName,
         role,
-        status: 'INVITED',
         invitedBy,
         inviteExpiresAt,
-      },
-    );
-    if (!affected) {
-      throw duplicateInviteError();
+      });
+      return { reinvite: true };
     }
-    return { reinvite: true };
+
+    if (existingMember.status === 'DECLINED') {
+      // Guarded on the status so that only one concurrent re-invite wins the row.
+      const { affected } = await entityManager.update(
+        DbMember,
+        { id: existingMember.id, status: 'DECLINED' },
+        {
+          name: encryptedName,
+          role,
+          status: 'INVITED',
+          invitedBy,
+          inviteExpiresAt,
+        },
+      );
+      if (affected) {
+        return { reinvite: true };
+      }
+    }
+
+    throw duplicateInviteError();
   }
 
   public async renewInvite(args: {

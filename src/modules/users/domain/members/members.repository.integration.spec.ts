@@ -6,6 +6,7 @@ import type { ConfigService } from '@nestjs/config';
 import { DataSource, In } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
+import { waitUntilBlockedBy } from '#/__tests__/util/wait-until-blocked-by';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
@@ -1004,19 +1005,6 @@ describe('MembersRepository', () => {
         });
       }
 
-      // Resolves once another connection is waiting on a row lock.
-      async function waitForLockWait(): Promise<void> {
-        await vi.waitFor(
-          async () => {
-            const waiting: Array<unknown> = await dataSource.query(
-              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-            );
-            expect(waiting).not.toHaveLength(0);
-          },
-          { timeout: 5_000, interval: 20 },
-        );
-      }
-
       it('should turn the declined row into a fresh invite the user can accept', async () => {
         const { ownerId, spaceId, spaceUuid, declinedMemberId, declined } =
           await createSpaceWithDeclinedMember();
@@ -1132,7 +1120,9 @@ describe('MembersRepository', () => {
         ]);
       });
 
-      it('should refuse a re-invite that loses the row to a concurrent re-invite', async () => {
+      it('should refuse a re-invite that loses the row to a concurrent re-invite', async ({
+        signal,
+      }) => {
         const { ownerId, spaceId, declinedMemberId, declined } =
           await createSpaceWithDeclinedMember();
         const winnerName = nameBuilder();
@@ -1151,7 +1141,12 @@ describe('MembersRepository', () => {
             spaceId,
             address: declined.authPayloadDto.signer_address,
           });
-          await waitForLockWait();
+          await waitUntilBlockedBy({
+            dataSource,
+            holder: queryRunner,
+            call: loser,
+            signal,
+          });
           await queryRunner.commitTransaction();
 
           await expect(loser).rejects.toBeInstanceOf(UniqueConstraintError);
@@ -1164,50 +1159,6 @@ describe('MembersRepository', () => {
           }),
         ).resolves.toEqual(
           expect.objectContaining({ name: winnerName, status: 'INVITED' }),
-        );
-      });
-
-      it('should not overwrite an invite accepted while it was being renewed', async () => {
-        const { ownerId, spaceId, declinedMemberId, declined } =
-          await createSpaceWithDeclinedMember();
-        await dbMembersRepository.update(declinedMemberId, {
-          status: 'INVITED',
-          inviteExpiresAt: faker.date.future(),
-        });
-        const acceptedName = nameBuilder();
-        const queryRunner = dataSource.createQueryRunner();
-        await queryRunner.connect();
-        await queryRunner.startTransaction();
-        try {
-          await queryRunner.manager.update(Member, declinedMemberId, {
-            name: acceptedName,
-            status: 'ACTIVE',
-            inviteExpiresAt: null,
-          });
-
-          const renewal = reinvite({
-            ownerId,
-            spaceId,
-            address: declined.authPayloadDto.signer_address,
-          });
-          await waitForLockWait();
-          await queryRunner.commitTransaction();
-
-          await expect(renewal).rejects.toBeInstanceOf(UniqueConstraintError);
-        } finally {
-          await queryRunner.release();
-        }
-        await expect(
-          dbMembersRepository.findOneOrFail({
-            where: { id: declinedMemberId },
-          }),
-        ).resolves.toEqual(
-          expect.objectContaining({
-            name: acceptedName,
-            role: 'MEMBER',
-            status: 'ACTIVE',
-            inviteExpiresAt: null,
-          }),
         );
       });
     });

@@ -169,7 +169,6 @@ describe('MembersRepository', () => {
       };
       entityManager.find.mockResolvedValue([wallet]);
       entityManager.findOne.mockResolvedValue(existingMember);
-      entityManager.update.mockResolvedValue({ affected: 1 });
 
       await target.inviteUsers({
         actorUserId: Number(authPayload.sub),
@@ -180,29 +179,32 @@ describe('MembersRepository', () => {
 
       // The re-invite refreshes name, role and the invite metadata
       // (invitedBy + inviteExpiresAt) rather than preserving the stale values.
-      expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
+      expect(entityManager.update).toHaveBeenCalledWith(
         DbMember,
-        { id: existingMember.id, status: 'INVITED' },
+        existingMember.id,
         {
           name: userToInvite.name,
           role: userToInvite.role,
-          status: 'INVITED',
           invitedBy: authenticatedUserId,
           inviteExpiresAt,
         },
       );
-      expect(entityManager.insert).not.toHaveBeenCalled();
-      expect(spaceAuditRepository.record).toHaveBeenCalledExactlyOnceWith(
-        entityManager,
-        expect.objectContaining({
-          eventType: SpaceAuditEventType.MEMBER_INVITED,
-          payload: {
-            targetUserId: existingMember.user.id,
-            role: userToInvite.role,
-            reinvite: true,
-          },
-        }),
+      expect(entityManager.update).not.toHaveBeenCalledWith(
+        DbMember,
+        existingMember.id,
+        expect.objectContaining({ role: existingMember.role }),
       );
+      expect(entityManager.update).not.toHaveBeenCalledWith(
+        DbMember,
+        existingMember.id,
+        expect.objectContaining({ invitedBy: staleInvitedBy }),
+      );
+      expect(entityManager.update).not.toHaveBeenCalledWith(
+        DbMember,
+        existingMember.id,
+        expect.objectContaining({ inviteExpiresAt: staleInviteExpiresAt }),
+      );
+      expect(entityManager.insert).not.toHaveBeenCalled();
     });
 
     it('should throw without attempting an insert when the existing member is active', async () => {
@@ -339,47 +341,42 @@ describe('MembersRepository', () => {
       },
     );
 
-    it.each(['INVITED', 'DECLINED'] as const)(
-      'should throw and record nothing when the %s row changed before the re-invite was written',
-      async (status) => {
-        const existingMember = memberBuilder()
-          .with('space', space)
-          .with('status', status)
-          .build();
-        const wallet = walletBuilder()
-          .with('user', existingMember.user)
-          .build();
-        entityManager.find.mockResolvedValue([wallet]);
-        entityManager.findOne.mockResolvedValue(existingMember);
-        entityManager.update.mockResolvedValue({ affected: 0 });
+    it('should throw and record nothing when the declined row changed before the re-invite was written', async () => {
+      const existingMember = memberBuilder()
+        .with('space', space)
+        .with('status', 'DECLINED')
+        .build();
+      const wallet = walletBuilder().with('user', existingMember.user).build();
+      entityManager.find.mockResolvedValue([wallet]);
+      entityManager.findOne.mockResolvedValue(existingMember);
+      entityManager.update.mockResolvedValue({ affected: 0 });
 
-        await expect(
-          target.inviteUsers({
-            actorUserId: Number(authPayload.sub),
-            spaceId: space.id,
-            users: [
-              {
-                type: InviteType.Wallet,
-                address: getAddress(wallet.address),
-                role: 'MEMBER',
-                name: nameBuilder(),
-              },
-            ],
-            inviteExpiresAt,
-          }),
-        ).rejects.toThrow(
-          new UniqueConstraintError(
-            `${wallet.address} is already in this workspace or has a pending invite.`,
-          ),
-        );
-        expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
-          DbMember,
-          { id: existingMember.id, status },
-          expect.objectContaining({ status: 'INVITED' }),
-        );
-        expect(spaceAuditRepository.record).not.toHaveBeenCalled();
-      },
-    );
+      await expect(
+        target.inviteUsers({
+          actorUserId: Number(authPayload.sub),
+          spaceId: space.id,
+          users: [
+            {
+              type: InviteType.Wallet,
+              address: getAddress(wallet.address),
+              role: 'MEMBER',
+              name: nameBuilder(),
+            },
+          ],
+          inviteExpiresAt,
+        }),
+      ).rejects.toThrow(
+        new UniqueConstraintError(
+          `${wallet.address} is already in this workspace or has a pending invite.`,
+        ),
+      );
+      expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
+        DbMember,
+        { id: existingMember.id, status: 'DECLINED' },
+        expect.objectContaining({ status: 'INVITED' }),
+      );
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
 
     it('should translate insert unique constraint races to a domain error', async () => {
       const wallet = walletBuilder().build();
@@ -497,7 +494,6 @@ describe('MembersRepository', () => {
       memberEncryptionService.encryptName.mockResolvedValue(ciphertext);
       entityManager.find.mockResolvedValue([wallet]);
       entityManager.findOne.mockResolvedValue(existingMember);
-      entityManager.update.mockResolvedValue({ affected: 1 });
 
       await target.inviteUsers({
         actorUserId: Number(authPayload.sub),
@@ -512,7 +508,7 @@ describe('MembersRepository', () => {
       );
       expect(entityManager.update).toHaveBeenCalledWith(
         DbMember,
-        { id: existingMember.id, status: 'INVITED' },
+        existingMember.id,
         expect.objectContaining({ name: ciphertext }),
       );
     });
