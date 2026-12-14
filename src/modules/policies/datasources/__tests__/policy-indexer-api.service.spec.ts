@@ -9,6 +9,10 @@ import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
+import {
+  rawIndexerConfigurationRootBuilder,
+  rawIndexerRootRequestBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import type { RawIndexerMeta } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerMetaBuilder,
@@ -77,6 +81,7 @@ function requestWith(groups: Array<ReturnType<typeof pairGroup>>): object {
         guardPolicyBindings: groups,
         guardPolicyKinds: [...guardPolicyKinds],
         roots: groups,
+        rootRequests: groups.map(({ safe }) => ({ safe })),
       },
     }),
   });
@@ -196,6 +201,7 @@ describe('PolicyIndexerApi', () => {
         'SafeDelegate',
         'GuardPolicyBinding',
         'ConfigurationRoot(',
+        'RootRequest:',
       ]) {
         expect(mockNetworkService.post).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -250,6 +256,7 @@ describe('PolicyIndexerApi', () => {
               guardPolicyBindings: [],
               guardPolicyKinds: [],
               roots: [],
+              rootRequests: [],
             },
           }),
         }),
@@ -414,6 +421,37 @@ describe('PolicyIndexerApi', () => {
           rawPolicyIndexerResponse({
             _meta: [sepoliaMeta],
             SafeAllowance: [myRow],
+          }),
+        ),
+        expirationTimeSeconds,
+      );
+    });
+
+    it('should place a root request by the chain in its id', async () => {
+      // Event rows carry no chainId, so the id is all that tells chains apart.
+      const mine = safeRef(SEPOLIA);
+      const sepoliaMeta = meta(SEPOLIA);
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', mine.address)
+        .build();
+      const myRequest = rawIndexerRootRequestBuilder(root).build();
+      const otherChainRequest = {
+        ...myRequest,
+        id: myRequest.id.replace(/^\d+_/, '137_'),
+      };
+      mockIndexerState({
+        _meta: [sepoliaMeta],
+        RootRequest: [myRequest, otherChainRequest],
+      });
+
+      await target.getState({ safes: [mine], guardPolicyKinds });
+
+      expect(mockCacheService.hSet).toHaveBeenCalledWith(
+        cacheDirOf(mine),
+        JSON.stringify(
+          rawPolicyIndexerResponse({
+            _meta: [sepoliaMeta],
+            RootRequest: [myRequest],
           }),
         ),
         expirationTimeSeconds,
