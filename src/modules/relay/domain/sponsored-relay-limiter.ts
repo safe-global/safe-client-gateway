@@ -18,6 +18,7 @@ import { asError } from '#/logging/utils';
 import type {
   AddressRelayLimit,
   AddressRelayUsage,
+  SponsoredRelayReservation,
 } from '#/modules/relay/domain/entities/address-relay-limit.entity';
 import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
@@ -86,11 +87,7 @@ export class SponsoredRelayLimiter {
    *   its limit or the chain is at its cap.
    */
   async relayWithinLimits<T>(
-    args: {
-      chainId: string;
-      limits: ReadonlyArray<AddressRelayLimit>;
-      windowSeconds: number;
-    },
+    args: SponsoredRelayReservation,
     relay: () => Promise<T>,
   ): Promise<T> {
     if (!this.isEnabled) {
@@ -102,17 +99,18 @@ export class SponsoredRelayLimiter {
     }
     const addressUsage = await this.reserveAddressSlots(args);
     const addressSlots = this.getAddressSlots(args.chainId, addressUsage);
-    const chainSlot = await this.reserveChainSlot({
+    const chainCount = await this.reserveChainSlot({
       chainId: args.chainId,
       addressUsage,
       addressSlots,
     });
-    try {
-      return await relay();
-    } catch (error) {
+    const chainSlot = CacheRouter.getSponsoredRelaysCacheDir(args.chainId);
+    const result = await relay().catch(async (error: unknown) => {
       await this.release(args.chainId, [...addressSlots, chainSlot]);
       throw error;
-    }
+    });
+    this.logAdmitted({ chainId: args.chainId, addressUsage, chainCount });
+    return result;
   }
 
   private getAddressSlots(
@@ -130,11 +128,9 @@ export class SponsoredRelayLimiter {
   }
 
   /** Reserves every address slot or, releasing what it reserved, none. */
-  private async reserveAddressSlots(args: {
-    chainId: string;
-    limits: ReadonlyArray<AddressRelayLimit>;
-    windowSeconds: number;
-  }): Promise<Array<AddressRelayUsage>> {
+  private async reserveAddressSlots(
+    args: SponsoredRelayReservation,
+  ): Promise<Array<AddressRelayUsage>> {
     const slots = this.getAddressSlots(args.chainId, args.limits);
     // Settled, so no reservation is still in flight when the others are released.
     const results = await Promise.allSettled(
@@ -186,11 +182,12 @@ export class SponsoredRelayLimiter {
     return new RelayLimitReachedError(address, count, limit);
   }
 
+  /** @returns the chain's count, including this relay. */
   private async reserveChainSlot(args: {
     chainId: string;
     addressUsage: Array<AddressRelayUsage>;
     addressSlots: Array<CacheDir>;
-  }): Promise<CacheDir> {
+  }): Promise<number> {
     const slot = CacheRouter.getSponsoredRelaysCacheDir(args.chainId);
     let chain: BoundedIncrement;
     try {
@@ -216,12 +213,7 @@ export class SponsoredRelayLimiter {
         this.chainCap,
       );
     }
-    this.logAdmitted({
-      chainId: args.chainId,
-      addressUsage: args.addressUsage,
-      chainCount: chain.count,
-    });
-    return slot;
+    return chain.count;
   }
 
   private async release(
@@ -257,8 +249,7 @@ export class SponsoredRelayLimiter {
       ...usage,
       addressUsage: args.addressUsage,
     });
-    // Reached by one admission per window, unless a failed relay gives its
-    // slot back and a later one reaches the same count again.
+    // Exact counts: a relay that fails at a threshold can shift, skip or repeat its event.
     if (args.chainCount === this.chainCap) {
       this.loggingService.error({
         type: LogType.SponsoredRelayCapExhausted,

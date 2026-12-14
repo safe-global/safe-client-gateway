@@ -381,10 +381,11 @@ describe('RedisCacheService', () => {
       );
       const limit = faker.number.int({ min: 1, max: 10 });
       const attempts = limit + faker.number.int({ min: 5, max: 20 });
+      const expireTime = faker.number.int({ min: 60, max: 1_000 });
 
       const results = await Promise.all(
         Array.from({ length: attempts }, () =>
-          redisCacheService.hIncrementIfBelow(cacheDir, limit, 60),
+          redisCacheService.hIncrementIfBelow(cacheDir, limit, expireTime),
         ),
       );
 
@@ -409,15 +410,20 @@ describe('RedisCacheService', () => {
         faker.string.alphanumeric(),
         faker.string.sample(),
       );
+      const limit = faker.number.int({ min: 2 });
       const expireTime = faker.number.int({ min: 100, max: 1_000 });
+      const shortenedExpireTime = faker.number.int({
+        min: 10,
+        max: expireTime - 1,
+      });
 
-      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
-      await redisClient.expire(cacheDir.key, expireTime - 50);
-      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+      await redisCacheService.hIncrementIfBelow(cacheDir, limit, expireTime);
+      await redisClient.expire(cacheDir.key, shortenedExpireTime);
+      await redisCacheService.hIncrementIfBelow(cacheDir, limit, expireTime);
 
       const ttl = await redisClient.ttl(cacheDir.key);
       expect(ttl).toBeGreaterThan(0);
-      expect(ttl).toBeLessThanOrEqual(expireTime - 50);
+      expect(ttl).toBeLessThanOrEqual(shortenedExpireTime);
     });
 
     it('increments a counter stored before as a hash field', async () => {
@@ -426,12 +432,13 @@ describe('RedisCacheService', () => {
         faker.string.sample(),
       );
       const initial = faker.number.int({ min: 1, max: 5 });
-      await redisCacheService.hSet(cacheDir, initial.toString(), 60);
+      const expireTime = faker.number.int({ min: 60, max: 1_000 });
+      await redisCacheService.hSet(cacheDir, initial.toString(), expireTime);
 
       const result = await redisCacheService.hIncrementIfBelow(
         cacheDir,
         initial + 1,
-        60,
+        expireTime,
       );
 
       expect(result).toEqual({ incremented: true, count: initial + 1 });
@@ -443,7 +450,11 @@ describe('RedisCacheService', () => {
         faker.string.sample(),
       );
 
-      const result = await redisCacheService.hIncrementIfBelow(cacheDir, 0, 60);
+      const result = await redisCacheService.hIncrementIfBelow(
+        cacheDir,
+        0,
+        faker.number.int({ min: 60, max: 1_000 }),
+      );
 
       expect(result).toEqual({ incremented: false, count: 0 });
       await expect(redisClient.exists(cacheDir.key)).resolves.toBe(0);
@@ -456,9 +467,10 @@ describe('RedisCacheService', () => {
         faker.string.alphanumeric(),
         faker.string.sample(),
       );
+      const limit = faker.number.int({ min: 2 });
       const expireTime = faker.number.int({ min: 100, max: 1_000 });
-      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
-      await redisCacheService.hIncrementIfBelow(cacheDir, 10, expireTime);
+      await redisCacheService.hIncrementIfBelow(cacheDir, limit, expireTime);
+      await redisCacheService.hIncrementIfBelow(cacheDir, limit, expireTime);
 
       await redisCacheService.hDecrementIfPositive(cacheDir);
 
@@ -475,7 +487,11 @@ describe('RedisCacheService', () => {
         faker.string.alphanumeric(),
         faker.string.sample(),
       );
-      await redisCacheService.hIncrementIfBelow(cacheDir, 10, 60);
+      await redisCacheService.hIncrementIfBelow(
+        cacheDir,
+        faker.number.int({ min: 1 }),
+        faker.number.int({ min: 60, max: 1_000 }),
+      );
 
       await redisCacheService.hDecrementIfPositive(cacheDir);
       await redisCacheService.hDecrementIfPositive(cacheDir);

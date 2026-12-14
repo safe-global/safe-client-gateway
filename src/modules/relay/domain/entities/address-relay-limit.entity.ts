@@ -11,3 +11,10 @@ export type AddressRelayLimit = {
 export type AddressRelayUsage = AddressRelayLimit & {
   count: number;
 };
+
+/** The address limits one sponsored relay is reserved against on a chain. */
+export type SponsoredRelayReservation = {
+  chainId: string;
+  limits: ReadonlyArray<AddressRelayLimit>;
+  windowSeconds: number;
+};

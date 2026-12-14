@@ -30,6 +30,7 @@ describe('SponsoredRelayLimiter', () => {
   let chainId: string;
   let chainCap: number;
   let windowSeconds: number;
+  let warningPercent: number;
 
   function createTarget(): SponsoredRelayLimiter {
     return new SponsoredRelayLimiter(
@@ -61,7 +62,12 @@ describe('SponsoredRelayLimiter', () => {
       'relay.sponsorship.chainCapWindowSeconds',
       faker.number.int({ min: 1 }),
     );
-    configurationService.set('relay.sponsorship.chainCapWarningPercent', 50);
+    // At most half, so the warning count stays below the cap.
+    warningPercent = faker.number.int({ min: 1, max: 50 });
+    configurationService.set(
+      'relay.sponsorship.chainCapWarningPercent',
+      warningPercent,
+    );
   });
 
   describe('relayWithinLimits', () => {
@@ -200,6 +206,9 @@ describe('SponsoredRelayLimiter', () => {
 
       await expect(getAddressCount(address)).resolves.toBe('0');
       await expect(getChainCount()).resolves.toBe('0');
+      expect(mockLoggingService.info).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: LogType.SponsoredRelayAdmitted }),
+      );
     });
 
     it('logs a release that fails and still rethrows the relay error', async () => {
@@ -214,7 +223,9 @@ describe('SponsoredRelayLimiter', () => {
         target.relayWithinLimits(
           {
             chainId,
-            limits: [{ address: fakeAddress(), limit: 1 }],
+            limits: [
+              { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+            ],
             windowSeconds,
           },
           vi.fn().mockRejectedValue(error),
@@ -228,7 +239,37 @@ describe('SponsoredRelayLimiter', () => {
       });
     });
 
-    it('releases the reserved addresses when the cache fails mid-reservation', async () => {
+    it('releases the addresses and rethrows when an address reservation fails', async () => {
+      const target = createTarget();
+      const reserved = fakeAddress();
+      const failed = fakeAddress();
+      const cacheError = new Error(faker.lorem.sentence());
+      const relay = vi.fn();
+      vi.spyOn(cacheService, 'hIncrementIfBelow')
+        .mockImplementationOnce(FakeCacheService.prototype.hIncrementIfBelow)
+        .mockRejectedValueOnce(cacheError);
+
+      await expect(
+        target.relayWithinLimits(
+          {
+            chainId,
+            limits: [
+              { address: reserved, limit: faker.number.int({ min: 1 }) },
+              { address: failed, limit: faker.number.int({ min: 1 }) },
+            ],
+            windowSeconds,
+          },
+          relay,
+        ),
+      ).rejects.toThrow(cacheError);
+
+      expect(relay).not.toHaveBeenCalled();
+      await expect(getAddressCount(reserved)).resolves.toBe('0');
+      await expect(getAddressCount(failed)).resolves.toBeNull();
+      await expect(getChainCount()).resolves.toBeNull();
+    });
+
+    it('releases the addresses and rethrows when the chain reservation fails', async () => {
       const target = createTarget();
       const address = fakeAddress();
       const cacheError = new Error(faker.lorem.sentence());
@@ -239,7 +280,11 @@ describe('SponsoredRelayLimiter', () => {
 
       await expect(
         target.relayWithinLimits(
-          { chainId, limits: [{ address, limit: 1 }], windowSeconds },
+          {
+            chainId,
+            limits: [{ address, limit: faker.number.int({ min: 1 }) }],
+            windowSeconds,
+          },
           relay,
         ),
       ).rejects.toThrow(cacheError);
@@ -255,7 +300,9 @@ describe('SponsoredRelayLimiter', () => {
         await target.relayWithinLimits(
           {
             chainId,
-            limits: [{ address: fakeAddress(), limit: 1 }],
+            limits: [
+              { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+            ],
             windowSeconds,
           },
           relay,
@@ -266,7 +313,11 @@ describe('SponsoredRelayLimiter', () => {
 
       await expect(
         target.relayWithinLimits(
-          { chainId, limits: [{ address, limit: 1 }], windowSeconds },
+          {
+            chainId,
+            limits: [{ address, limit: faker.number.int({ min: 1 }) }],
+            windowSeconds,
+          },
           relay,
         ),
       ).rejects.toThrow(
@@ -291,7 +342,9 @@ describe('SponsoredRelayLimiter', () => {
       await target.relayWithinLimits(
         {
           chainId,
-          limits: [{ address: fakeAddress(), limit: 1 }],
+          limits: [
+            { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+          ],
           windowSeconds,
         },
         relay,
@@ -300,7 +353,9 @@ describe('SponsoredRelayLimiter', () => {
       await target.relayWithinLimits(
         {
           chainId: `${chainId}1`,
-          limits: [{ address: fakeAddress(), limit: 1 }],
+          limits: [
+            { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+          ],
           windowSeconds,
         },
         relay,
@@ -318,7 +373,9 @@ describe('SponsoredRelayLimiter', () => {
           .relayWithinLimits(
             {
               chainId,
-              limits: [{ address: fakeAddress(), limit: 1 }],
+              limits: [
+                { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+              ],
               windowSeconds,
             },
             relay,
@@ -330,7 +387,7 @@ describe('SponsoredRelayLimiter', () => {
       expect(mockLoggingService.warn).toHaveBeenCalledWith({
         type: LogType.SponsoredRelayCapWarning,
         chainId,
-        chainCount: Math.ceil(chainCap / 2),
+        chainCount: Math.ceil((chainCap * warningPercent) / 100),
         chainCap,
       });
       expect(mockLoggingService.error).toHaveBeenCalledTimes(1);
@@ -383,7 +440,9 @@ describe('SponsoredRelayLimiter', () => {
       await target.relayWithinLimits(
         {
           chainId,
-          limits: [{ address: fakeAddress(), limit: 1 }],
+          limits: [
+            { address: fakeAddress(), limit: faker.number.int({ min: 1 }) },
+          ],
           windowSeconds,
         },
         vi.fn().mockResolvedValue(faker.string.uuid()),
