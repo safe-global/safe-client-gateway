@@ -295,19 +295,19 @@ function resolveGuardRemoval(
   const isSetUpAgain = requests.some(
     (request) =>
       request.kind === ConfigurationRequestKind.Setup &&
+      request.status !== ConfigurationRequestStatus.Failed &&
       (request.transactions.request.executedAt ?? 0) > appliedAt,
   );
   if (
     !isGuardOn ||
     isSetUpAgain ||
-    attempts.some((transaction) => transaction.isExecuted)
+    attempts.some((transaction) => transaction.isSuccessful === true)
   ) {
     removal.status = ConfigurationRequestStatus.Removed;
   } else {
-    removal.status =
-      attempts.length > 0
-        ? ConfigurationRequestStatus.GuardRemovalPending
-        : ConfigurationRequestStatus.GuardRemoval;
+    removal.status = attempts.some((transaction) => !transaction.isExecuted)
+      ? ConfigurationRequestStatus.GuardRemovalPending
+      : ConfigurationRequestStatus.GuardRemoval;
   }
 }
 

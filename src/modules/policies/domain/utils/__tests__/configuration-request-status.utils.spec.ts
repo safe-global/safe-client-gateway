@@ -1222,6 +1222,17 @@ describe('resolveConfigurationRequests', () => {
       ]);
     });
 
+    it('should not report a removal as removed when its setGuard(0) reverted', () => {
+      const removal = {
+        ...guardRemovalTransaction({ executedAt: now - 5 }),
+        isSuccessful: false,
+      };
+
+      const [item] = resolveRemoval({ guardRemovals: [removal] });
+
+      expect(item.status).toBe(ConfigurationRequestStatus.GuardRemoval);
+    });
+
     it('should not link a setGuard(0) that executed before the removal applied', () => {
       const [item] = resolveRemoval({
         guardRemovals: [guardRemovalTransaction({ executedAt: now - 20 })],
