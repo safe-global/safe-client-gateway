@@ -44,6 +44,11 @@ const zerionChains = (
     attributes: { external_id: numberToHex(chainId), name: id, icon: null },
   })),
 });
+const rowValues = (count: number): Array<number> =>
+  faker.helpers.uniqueArray(
+    () => faker.number.int({ min: 1, max: 1_000_000 }),
+    count,
+  );
 const zerionChainsResponse = zerionChains({
   ethereum: 1,
   polygon: 137,
@@ -335,12 +340,13 @@ describe('Safes V2 Controller Overview', () => {
         .build();
       const safeInfo = safeBuilder().with('threshold', 2).build();
       const currency = 'USD';
+      const [ethereumValue, polygonValue, baseValue] = rowValues(3);
 
       const zerionPositionsResponse = {
         data: [
-          zerionRow('ethereum', 5000),
-          zerionRow('polygon', 2500),
-          zerionRow('base', 2500),
+          zerionRow('ethereum', ethereumValue),
+          zerionRow('polygon', polygonValue),
+          zerionRow('base', baseValue),
         ],
       };
 
@@ -412,7 +418,7 @@ describe('Safes V2 Controller Overview', () => {
                 name: null,
                 logoUri: null,
               })),
-              fiatTotal: '2500',
+              fiatTotal: String(polygonValue),
               queued: 1,
               awaitingConfirmation: 1,
             },
@@ -437,8 +443,13 @@ describe('Safes V2 Controller Overview', () => {
         .build();
       const safeInfo = safeBuilder().build();
 
+      const [ethereumValue, polygonValue] = rowValues(2);
+
       const zerionPositionsResponse = {
-        data: [zerionRow('ethereum', 5000), zerionRow('polygon', 2500)],
+        data: [
+          zerionRow('ethereum', ethereumValue),
+          zerionRow('polygon', polygonValue),
+        ],
       };
       const queuedTransactions = pageBuilder()
         .with('results', [])
@@ -496,10 +507,10 @@ describe('Safes V2 Controller Overview', () => {
           expect(
             body.find((o: { chainId: string }) => o.chainId === '137')
               ?.fiatTotal,
-          ).toBe('2500');
+          ).toBe(String(polygonValue));
           expect(
             body.find((o: { chainId: string }) => o.chainId === '1')?.fiatTotal,
-          ).toBe('5000');
+          ).toBe(String(ethereumValue));
         });
 
       // The portfolio is per-wallet: one identity ⇒ exactly one network fetch.
@@ -821,9 +832,10 @@ describe('Safes V2 Controller Overview', () => {
         .build();
       const safeInfo1 = safeBuilder().build();
       const safeInfo2 = safeBuilder().build();
+      const [polygonValue] = rowValues(1);
 
       const zerionPositionsResponse = {
-        data: [zerionRow('polygon', 2500)],
+        data: [zerionRow('polygon', polygonValue)],
       };
 
       const queuedTransactions = pageBuilder()
@@ -901,7 +913,10 @@ describe('Safes V2 Controller Overview', () => {
           // safeInfo1 degrades to the balances fallback, safeInfo2 keeps its Zerion value
           expect(body).toMatchObject([
             { address: { value: safeInfo1.address }, fiatTotal: '100' },
-            { address: { value: safeInfo2.address }, fiatTotal: '2500' },
+            {
+              address: { value: safeInfo2.address },
+              fiatTotal: String(polygonValue),
+            },
           ]);
         });
     });
@@ -978,7 +993,7 @@ describe('Safes V2 Controller Overview', () => {
       const currency = 'USD';
 
       const zerionPositionsResponse = {
-        data: [zerionRow('polygon', 5000)],
+        data: [zerionRow('polygon', faker.number.int({ min: 1 }))],
       };
 
       const queuedTransactions = pageBuilder()
