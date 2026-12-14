@@ -96,6 +96,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
     );
   }
 
+  public async countBySpace(spaceId: number): Promise<number> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    return await repository.countBy({ spaceId });
+  }
+
   /**
    * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first, in one query matched like {@link create}

@@ -13,8 +13,6 @@ export const SafePolicyGuardAbi = parseAbi([
   'function requestConfiguration(bytes32 configureRoot)',
   'function applyConfiguration(Configuration[] configurations)',
   'function invalidateRoot(bytes32 configureRoot)',
-  'function DELAY() view returns (uint256)',
-  'function EXPIRY() view returns (uint256)',
 ]);
 
 @Injectable()

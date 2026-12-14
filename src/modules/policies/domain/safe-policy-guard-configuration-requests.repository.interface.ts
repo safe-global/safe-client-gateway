@@ -28,6 +28,9 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     root: Hex;
   }): Promise<boolean>;
 
+  /** How many requests a Space stores, across all its Safes and statuses. */
+  countBySpace(spaceId: number): Promise<number>;
+
   /**
    * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first.
