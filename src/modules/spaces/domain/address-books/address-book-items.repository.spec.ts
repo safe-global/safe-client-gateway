@@ -7,12 +7,12 @@ import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
-import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { AddressBookItem as DbAddressBookItem } from '#/modules/spaces/datasources/address-books/entities/address-book-item.entity.db';
 import { Space as DbSpace } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
 import { AddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository';
 import { addressBookItemBuilder } from '#/modules/spaces/domain/address-books/entities/__tests__/address-book-item.db.builder';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import type { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
@@ -263,7 +263,7 @@ describe('AddressBookItemsRepository', () => {
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
 
-    it('throws UniqueConstraintError when the insert hits the unique address index', async () => {
+    it('throws AddressBookItemConflictError when the insert hits the unique address index', async () => {
       const { address, name, chainIds } = addressBookItemBuilder().build();
       itemRepository.insert.mockRejectedValue(
         new QueryFailedError(
@@ -279,11 +279,7 @@ describe('AddressBookItemsRepository', () => {
           spaceId,
           addressBookItems: [{ address, name, chainIds }],
         }),
-      ).rejects.toThrow(
-        new UniqueConstraintError(
-          'A contact with this address already exists in this Workspace.',
-        ),
-      );
+      ).rejects.toThrow(new AddressBookItemConflictError());
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
 

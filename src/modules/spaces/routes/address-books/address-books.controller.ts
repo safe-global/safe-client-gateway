@@ -132,6 +132,10 @@ export class AddressBooksController {
     description:
       'Invalid space identifier, address book items limit exceeded, or space tag limit reached',
   })
+  @ApiConflictResponse({
+    description:
+      'A contact with one of the new addresses was saved at the same time',
+  })
   @ApiUnprocessableEntityResponse({
     description:
       'Invalid body - an invalid address, name or chain ID, an invalid tag name, or more tags on an entry than allowed',

@@ -17,12 +17,12 @@ import { type Address, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
-import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { AddressBookItem as DbAddressBookItem } from '#/modules/spaces/datasources/address-books/entities/address-book-item.entity.db';
 import { Space as DbSpace } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
 import type { AddressBookDbItem } from '#/modules/spaces/domain/address-books/entities/address-book-item.db.entity';
 import { AddressBookItem } from '#/modules/spaces/domain/address-books/entities/address-book-item.entity';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import { Space } from '#/modules/spaces/domain/entities/space.entity';
@@ -365,9 +365,7 @@ export class AddressBookItemsRepository implements IAddressBookItemsRepository {
     } catch (err) {
       // A concurrent transaction can commit the same address after the lookup above
       if (isUniqueConstraintError(err)) {
-        throw new UniqueConstraintError(
-          'A contact with this address already exists in this Workspace.',
-        );
+        throw new AddressBookItemConflictError();
       }
       throw err;
     }

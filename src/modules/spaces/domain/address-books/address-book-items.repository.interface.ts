@@ -37,6 +37,8 @@ export interface IAddressBookItemsRepository {
    *   to attribute creation to the original requester.
    * @param args.entityManager - If provided, the upsert joins this (caller-owned)
    *   transaction instead of opening its own.
+   * @throws {AddressBookItemConflictError} If a concurrent transaction saves a
+   *   contact for one of the new addresses first.
    */
   upsertMany(args: {
     userId: User['id'];
