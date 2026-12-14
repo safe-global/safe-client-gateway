@@ -16,6 +16,7 @@ import { SafesV2Service } from '#/modules/safe/routes/v2/safes.v2.service';
 import { SafeQueueModule } from '#/modules/safe-queue/safe-queue.module';
 import { SpaceSafesRepositoryModule } from '#/modules/spaces/domain/safes/space-safes-repository.module';
 import { TransactionVerifierHelper } from '#/modules/transactions/routes/helpers/transaction-verifier.helper';
+import { ZerionModule } from '#/modules/zerion/zerion.module';
 import { AddressInfoModule } from '#/routes/common/address-info/address-info.module';
 
 @Module({
@@ -28,6 +29,7 @@ import { AddressInfoModule } from '#/routes/common/address-info/address-info.mod
     TransactionApiManagerModule,
     DelegatesV3RepositoryModule,
     ContractsModule,
+    ZerionModule,
     SafeQueueModule,
     SpaceSafesRepositoryModule,
   ],
