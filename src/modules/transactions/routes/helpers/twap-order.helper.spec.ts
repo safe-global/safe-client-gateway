@@ -117,12 +117,10 @@ describe('TwapOrderHelper', () => {
         const twapStruct =
           composableCowDecoder.decodeTwapStruct(directCalldata);
         const executionDate = faker.date.past();
-        const chainId = faker.string.numeric();
 
         const result = target.generateTwapOrderParts({
           twapStruct,
           executionDate,
-          chainId,
         });
 
         expect(result).toStrictEqual([

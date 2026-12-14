@@ -118,11 +118,10 @@ export class TwapOrderHelper {
   }
 
   /**
-   * Generates TWAP order parts based on the given TWAP struct and its execution date.
+   * Generates the parts of a TWAP order whose part count is within the lookup limit.
    *
    * @param args.twapStruct - {@link TwapStruct} (decoded `staticInput` of `createWithContext`)
    * @param args.executionDate - date of the TWAP execution
-   * @param args.chainId - chain ID of the TWAP
    * @returns array of {@link GPv2OrderParameters} that represent the TWAP order parts
    *
    * Implementation based on CoW Swap app
@@ -131,43 +130,67 @@ export class TwapOrderHelper {
   public generateTwapOrderParts(args: {
     twapStruct: TwapStruct;
     executionDate: Date;
-    chainId: string;
   }): Array<GPv2OrderParameters> {
     return Array.from({ length: Number(args.twapStruct.n) }, (_, index) => {
-      return {
-        sellToken: args.twapStruct.sellToken,
-        buyToken: args.twapStruct.buyToken,
-        receiver: args.twapStruct.receiver,
-        sellAmount: args.twapStruct.partSellAmount,
-        buyAmount: args.twapStruct.minPartLimit,
-        validTo: this.calculateValidTo({
-          part: index,
-          startTime: Math.ceil(args.executionDate.getTime() / 1_000),
-          span: Number(args.twapStruct.span),
-          frequency: Number(args.twapStruct.t),
-        }),
-        appData: args.twapStruct.appData,
-        feeAmount: BigInt('0'),
-        kind: OrderKind.Sell,
-        partiallyFillable: false,
-        sellTokenBalance: SellTokenBalance.Erc20,
-        buyTokenBalance: BuyTokenBalance.Erc20,
-      };
+      return this.generateTwapOrderPart({ ...args, index: BigInt(index) });
     });
   }
 
-  private calculateValidTo(args: {
-    part: number;
-    startTime: number;
-    frequency: number;
-    span: number;
-  }): number {
-    const validityPeriod =
-      args.span === 0
-        ? (args.part + 1) * args.frequency - 1
-        : args.part * args.frequency + args.span - 1;
+  public generateTwapOrderPart(args: {
+    twapStruct: TwapStruct;
+    executionDate: Date;
+    index: bigint;
+  }): GPv2OrderParameters {
+    const { twapStruct, executionDate, index } = args;
 
-    return args.startTime + validityPeriod;
+    return {
+      sellToken: twapStruct.sellToken,
+      buyToken: twapStruct.buyToken,
+      receiver: twapStruct.receiver,
+      sellAmount: twapStruct.partSellAmount,
+      buyAmount: twapStruct.minPartLimit,
+      validTo: Number(this.calculateValidTo(twapStruct, executionDate, index)),
+      appData: twapStruct.appData,
+      feeAmount: 0n,
+      kind: OrderKind.Sell,
+      partiallyFillable: false,
+      sellTokenBalance: SellTokenBalance.Erc20,
+      buyTokenBalance: BuyTokenBalance.Erc20,
+    };
+  }
+
+  public findActiveTwapOrderPart(args: {
+    twapStruct: TwapStruct;
+    executionDate: Date;
+  }): GPv2OrderParameters | null {
+    const { twapStruct, executionDate } = args;
+    const firstValidTo = this.calculateValidTo(twapStruct, executionDate, 0n);
+    const now = BigInt(Math.floor(Date.now() / 1_000));
+    if (now < firstValidTo) {
+      return this.generateTwapOrderPart({ ...args, index: 0n });
+    }
+
+    if (twapStruct.t === 0n) {
+      return null;
+    }
+
+    // Each deadline advances by t seconds. The active part is the first
+    // whose deadline is strictly after now.
+    const index = (now - firstValidTo) / twapStruct.t + 1n;
+    return index < twapStruct.n
+      ? this.generateTwapOrderPart({ ...args, index })
+      : null;
+  }
+
+  private calculateValidTo(
+    twapStruct: TwapStruct,
+    executionDate: Date,
+    index: bigint,
+  ): bigint {
+    const startTime = BigInt(Math.ceil(executionDate.getTime() / 1_000));
+    const partDuration =
+      twapStruct.span === 0n ? twapStruct.t : twapStruct.span;
+    return startTime + index * twapStruct.t + partDuration - 1n;
   }
 }
 
