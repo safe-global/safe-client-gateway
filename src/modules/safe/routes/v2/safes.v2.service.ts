@@ -3,7 +3,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
 import { ZodError } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { LimitReachedError } from '#/datasources/network/entities/errors/limit-reached.error';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { getNumberString } from '#/domain/common/utils/utils';
 import {
@@ -381,13 +380,6 @@ export class SafesV2Service {
         event: 'Portfolio schema drift',
         safeAddress: address,
         detail: error.message,
-      });
-    } else if (error instanceof LimitReachedError) {
-      this.loggingService.debug({
-        type: LogType.PortfolioRequestError,
-        source: 'SafesV2Service',
-        event: 'Portfolio over budget',
-        safeAddress: address,
       });
     } else {
       this.loggingService.warn({
