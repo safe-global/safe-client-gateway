@@ -2337,7 +2337,10 @@ describe('Space Policies Controller', () => {
         expect.objectContaining({
           root,
           status: 'configuration-in-signing',
-          configurations: stored.body.configurations,
+          configurations: stored.body.configurations.map((configuration) => ({
+            ...configuration,
+            tokenMetadata: null,
+          })),
         }),
       ]);
     });
