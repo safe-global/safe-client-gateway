@@ -134,7 +134,7 @@ export class AddressBooksController {
   })
   @ApiConflictResponse({
     description:
-      'A contact with one of the new addresses was saved at the same time',
+      'A contact with one of the new addresses was saved by another request, or an address appears more than once in the request',
   })
   @ApiUnprocessableEntityResponse({
     description:

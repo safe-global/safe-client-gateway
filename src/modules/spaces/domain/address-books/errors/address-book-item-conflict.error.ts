@@ -2,12 +2,13 @@
 import { ConflictException } from '@nestjs/common';
 
 /**
- * A contact for the address was saved after the lookup for existing contacts.
+ * A new contact hit the address unique index: another transaction saved it after
+ * the lookup for existing contacts, or the input repeats the address.
  * Not a `UniqueConstraintError`: callers that skip a duplicate Safe must not skip this.
  */
 export class AddressBookItemConflictError extends ConflictException {
   public constructor(
-    message = 'A contact with this address already exists in this Workspace.',
+    message = 'A contact with this address was saved by another request, or the address appears more than once in this request.',
   ) {
     super(message);
   }
