@@ -93,14 +93,15 @@ describe('mapSafeQueueToMultisigTransaction', () => {
       const ownerConfirmation = safeQueueConfirmationBuilder()
         .with('owner', owner)
         .build();
+      const safe = safeBuilder().with('owners', [owner]).build();
       const tx = safeQueueMultisigTransactionBuilder()
         .with('txHash', null)
+        .with('nonce', safe.nonce)
         .with('confirmations', [
           safeQueueConfirmationBuilder().with('owner', formerOwner).build(),
           ownerConfirmation,
         ])
         .build();
-      const safe = safeBuilder().with('owners', [owner]).build();
 
       const result = mapSafeQueueToMultisigTransaction(tx, safe);
 
@@ -112,6 +113,26 @@ describe('mapSafeQueueToMultisigTransaction', () => {
           submissionDate: ownerConfirmation.created,
           transactionHash: null,
         },
+      ]);
+    });
+
+    it('keeps confirmations of former owners on an unindexed transaction below the Safe nonce', () => {
+      const formerOwner = getAddress(faker.finance.ethereumAddress());
+      const safe = safeBuilder()
+        .with('nonce', faker.number.int({ min: 1, max: 100 }))
+        .build();
+      const tx = safeQueueMultisigTransactionBuilder()
+        .with('txHash', null)
+        .with('nonce', safe.nonce - 1)
+        .with('confirmations', [
+          safeQueueConfirmationBuilder().with('owner', formerOwner).build(),
+        ])
+        .build();
+
+      const result = mapSafeQueueToMultisigTransaction(tx, safe);
+
+      expect(result.confirmations).toEqual([
+        expect.objectContaining({ owner: formerOwner }),
       ]);
     });
 

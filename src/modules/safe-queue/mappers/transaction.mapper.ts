@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { type Hex, isAddressEqual } from 'viem';
+import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import type {
   Confirmation,
   MultisigTransaction,
@@ -31,17 +32,20 @@ function mapConfirmation(
   };
 }
 
-// A former owner's signature no longer counts on chain for a pending transaction
+// A former owner's signature no longer counts on chain for a queued transaction
 function mapConfirmations(
   tx: SafeQueueMultisigTransactionEntity,
   safe: Safe,
 ): Array<Confirmation> {
-  const confirmations =
-    tx.txHash === null
-      ? tx.confirmations.filter(({ owner }) =>
-          safe.owners.some((safeOwner) => isAddressEqual(safeOwner, owner)),
-        )
-      : tx.confirmations;
+  const isQueued = isQueuedTransaction({
+    safe,
+    transaction: { isExecuted: tx.txHash !== null, nonce: tx.nonce },
+  });
+  const confirmations = isQueued
+    ? tx.confirmations.filter(({ owner }) =>
+        safe.owners.some((safeOwner) => isAddressEqual(safeOwner, owner)),
+      )
+    : tx.confirmations;
   return confirmations.map((c) => mapConfirmation(c, tx.txHash));
 }
 
