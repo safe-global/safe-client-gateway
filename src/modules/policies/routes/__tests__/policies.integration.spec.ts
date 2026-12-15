@@ -532,9 +532,8 @@ describe('Space Policies Controller', () => {
       },
       policies: {
         ...defaultConfiguration.policies,
-        // Pinned: the faker mirror randomises it, and this file stores several
-        // requests for one Safe - the cap is per Safe, not per space.
-        maxConfigurationRequestsPerSpaceSafe: 20,
+        // Pinned: the faker mirror randomises it, and one test fills it.
+        maxConfigurationRequestsPerSpace: 20,
       },
     });
 
@@ -1560,6 +1559,39 @@ describe('Space Policies Controller', () => {
       expect(
         (pending as Array<Record<string, unknown>>).map((item) => item.root),
       ).toContain(root);
+    });
+
+    it('should refuse a request once the Space stores the maximum', async () => {
+      const maximum = 20;
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      for (let stored = 0; stored < maximum; stored++) {
+        const { transaction, body } = await payload({ safe });
+        queuedTransactions.push(transaction);
+        await request(app.getHttpServer())
+          .post(requestsUrl(spaceId))
+          .set('Cookie', [`access_token=${accessToken}`])
+          .send(body)
+          .expect(201);
+      }
+      const { body } = await payload({ safe });
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.message).toBe(
+            `This Workspace only allows a maximum of ${maximum} stored policy configuration requests.`,
+          ),
+        );
     });
 
     it('should accept the same transaction and root twice', async () => {

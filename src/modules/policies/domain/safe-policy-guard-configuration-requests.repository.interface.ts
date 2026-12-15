@@ -13,7 +13,7 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
    * Stores the configurations of a request for a Safe in a Space, one per
    * Safe transaction and root. Storing the same transaction and root again is
    * a no-op. The caller must have verified the transaction, that `root` is the
-   * hash of `configurations`, and enforce the per-Safe cap.
+   * hash of `configurations`, and enforce the per-Space cap.
    */
   create(args: NewPolicyConfigurationRequest): Promise<void>;
 
@@ -24,6 +24,9 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     safeTxHash: Hex;
     root: Hex;
   }): Promise<boolean>;
+
+  /** How many requests a Space stores, across all its Safes and statuses. */
+  countBySpace(spaceId: number): Promise<number>;
 
   /** The distinct roots stored for {@link args.safe} in one Space. */
   findRootsBySafe(args: {
