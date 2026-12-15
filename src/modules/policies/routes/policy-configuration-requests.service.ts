@@ -29,6 +29,7 @@ import type {
   CreatePolicyConfigurationRequestPayload,
   CreatePolicyConfigurationRequestResponse,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import type { PolicyConfigurationRequestDto } from '#/modules/policies/routes/entities/policy-configuration-request.dto.entity';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -121,6 +122,23 @@ export class PolicyConfigurationRequestsService {
     });
 
     return { root };
+  }
+
+  /**
+   * The configurations stored behind {@link args.root} for a Safe in a Space.
+   */
+  public get(_args: {
+    spaceId: Space['id'];
+    safe: SafeRef;
+    authPayload: AuthPayload;
+    root: Hex;
+  }): Promise<PolicyConfigurationRequestDto> {
+    // PLACEHOLDER: no root is found yet. The next step checks the caller and
+    // reads the stored configurations.
+    throw new HttpExceptionNoLog(
+      'No configuration request is stored for this root',
+      HttpStatus.NOT_FOUND,
+    );
   }
 
   /**
