@@ -19,7 +19,10 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import configuration from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheService } from '#/datasources/cache/cache.service.interface';
-import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
+import {
+  NetworkRequestError,
+  NetworkResponseError,
+} from '#/datasources/network/entities/network.error.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
 import {
@@ -2980,7 +2983,29 @@ describe('Relay controller', () => {
         );
       });
 
-      it('should not count a relay the provider rejected', async () => {
+      it.each([
+        {
+          outcome: 'not count a relay the provider refused',
+          rejection: (url: string): Error =>
+            new NetworkResponseError(
+              new URL(url),
+              { status: 422 } as Response,
+              { message: faker.lorem.sentence() },
+            ),
+          status: 422,
+          used: 0,
+        },
+        {
+          outcome: 'keep counting a relay that timed out',
+          rejection: (url: string): Error =>
+            new NetworkRequestError(
+              new URL(url),
+              new Error(faker.lorem.sentence()),
+            ),
+          status: 503,
+          used: 1,
+        },
+      ])('should $outcome', async ({ rejection, status, used }) => {
         // Version supported by all contracts
         const version = '1.3.0';
         const chain = chainBuilder()
@@ -3006,15 +3031,7 @@ describe('Relay controller', () => {
         networkService.post.mockImplementation(({ url }) => {
           switch (url) {
             case `${relayUrl}/safe-transactions`:
-              return Promise.reject(
-                new NetworkResponseError(
-                  new URL(url),
-                  {
-                    status: 503,
-                  } as Response,
-                  { message: faker.lorem.sentence() },
-                ),
-              );
+              return Promise.reject(rejection(url));
             default:
               return Promise.reject(`No matching rule for url: ${url}`);
           }
@@ -3023,12 +3040,12 @@ describe('Relay controller', () => {
         await request(app.getHttpServer())
           .post(`/v1/chains/${chain.chainId}/relay`)
           .send({ to: safeAddress, data, version })
-          .expect(503);
+          .expect(status);
 
         await request(app.getHttpServer())
           .get(`/v1/chains/${chain.chainId}/relay/${safeAddress}`)
           .expect(({ body }) => {
-            expect(body).toMatchObject({ remaining: relayLimit });
+            expect(body).toMatchObject({ remaining: relayLimit - used });
           });
       });
     });

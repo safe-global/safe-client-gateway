@@ -8,6 +8,7 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import { LogType } from '#/domain/common/entities/log-type.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
 import { InvalidTransferError } from '#/modules/relay/domain/errors/invalid-transfer.error';
@@ -23,6 +24,13 @@ const mockLoggingService = {
 
 function fakeAddress(): Address {
   return getAddress(faker.finance.ethereumAddress());
+}
+
+function providerRefusal(): DataSourceError {
+  return new DataSourceError(
+    faker.lorem.sentence(),
+    faker.number.int({ min: 400, max: 499 }),
+  );
 }
 
 describe('SponsoredRelayLimiter', () => {
@@ -229,10 +237,10 @@ describe('SponsoredRelayLimiter', () => {
       await expect(getChainCount()).resolves.toBeNull();
     });
 
-    it('releases the reservation and rethrows when the relay fails', async () => {
+    it('releases the reservation and rethrows when the provider refuses the relay', async () => {
       const target = createTarget();
       const address = fakeAddress();
-      const error = new Error(faker.lorem.sentence());
+      const error = providerRefusal();
       const relay = vi.fn().mockRejectedValue(error);
 
       await expect(
@@ -253,9 +261,51 @@ describe('SponsoredRelayLimiter', () => {
       );
     });
 
+    it.each([
+      [
+        'the provider fails',
+        (): Error =>
+          new DataSourceError(
+            faker.lorem.sentence(),
+            faker.number.int({ min: 500, max: 599 }),
+          ),
+      ],
+      [
+        'the error has no status',
+        (): Error => new DataSourceError(faker.lorem.sentence()),
+      ],
+      [
+        'the relay throws otherwise',
+        (): Error => new Error(faker.lorem.sentence()),
+      ],
+    ])('keeps the reservation and rethrows when %s', async (_, createError) => {
+      const target = createTarget();
+      const address = fakeAddress();
+      const limit = faker.number.int({ min: 1 });
+      const error = createError();
+
+      await expect(
+        target.relayWithinLimits(
+          { chainId, limits: [{ address, limit }], windowSeconds },
+          vi.fn().mockRejectedValue(error),
+        ),
+      ).rejects.toThrow(error);
+
+      await expect(getAddressCount(address)).resolves.toBe('1');
+      await expect(getChainCount()).resolves.toBe('1');
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        type: LogType.SponsoredRelayUnconfirmed,
+        chainId,
+        chainCount: 1,
+        chainCap,
+        addressUsage: [{ address, limit, count: 1 }],
+        message: error.message,
+      });
+    });
+
     it('logs a release that fails and still rethrows the relay error', async () => {
       const target = createTarget();
-      const error = new Error(faker.lorem.sentence());
+      const error = providerRefusal();
       const releaseError = new Error(faker.lorem.sentence());
       vi.spyOn(cacheService, 'hDecrementIfPositive').mockRejectedValue(
         releaseError,

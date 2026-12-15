@@ -7,6 +7,7 @@ import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { BalancesService } from '#/modules/balances/routes/balances.service';
@@ -171,10 +172,13 @@ describe('NoFeeCampaignRelayer', () => {
     ).resolves.toEqual({ remaining: 0, limit });
   });
 
-  it('does not count a relay the provider rejected', async () => {
+  it('does not count a relay the provider refused', async () => {
     const target = createTarget();
     const address = fakeAddress();
-    const error = new Error(faker.lorem.sentence());
+    const error = new DataSourceError(
+      faker.lorem.sentence(),
+      faker.number.int({ min: 400, max: 499 }),
+    );
     mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
     mockRelayApi.relay.mockRejectedValue(error);
 
@@ -183,6 +187,21 @@ describe('NoFeeCampaignRelayer', () => {
     await expect(
       target.getRelaysRemaining({ chainId, address }),
     ).resolves.toEqual({ remaining: limit, limit });
+  });
+
+  it('keeps counting a relay that may have been sent', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    // The relay API reports a timeout or a lost connection as a 503.
+    const error = new DataSourceError(faker.lorem.sentence(), 503);
+    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockRelayApi.relay.mockRejectedValue(error);
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(error);
+
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: limit - 1, limit });
   });
 
   it('refuses without relaying when sponsorship is disabled', async () => {

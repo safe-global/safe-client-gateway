@@ -45,6 +45,7 @@ export enum LogType {
   SponsoredRelayCapWarning = 'SPONSORED_RELAY_CAP_WARNING',
   SponsoredRelayDenied = 'SPONSORED_RELAY_DENIED',
   SponsoredRelayNotReleased = 'SPONSORED_RELAY_NOT_RELEASED',
+  SponsoredRelayUnconfirmed = 'SPONSORED_RELAY_UNCONFIRMED',
   RateLimit = 'RATE_LIMIT',
   TxRelayEligibility = 'TX_RELAY_ELIGIBILITY',
   TransactionPropose = 'TRANSACTION_PROPOSE',

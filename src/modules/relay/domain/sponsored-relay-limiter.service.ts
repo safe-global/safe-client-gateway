@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Address } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
@@ -10,6 +10,7 @@ import {
 import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { LogType } from '#/domain/common/entities/log-type.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
   LoggingService,
@@ -81,7 +82,9 @@ export class SponsoredRelayLimiter {
 
   /**
    * Reserves the relay against every address limit and the chain's cap, then
-   * runs `relay`, giving the reservation back if `relay` fails.
+   * runs `relay`. The reservation is given back only when the provider
+   * refused the relay; on any other failure the relay may have been sent, so
+   * it stays counted.
    *
    * @throws InvalidTransferError when no address is limited.
    * @throws RelayLimitReachedError when sponsorship is off, an address is at
@@ -109,13 +112,55 @@ export class SponsoredRelayLimiter {
       addressUsage,
       addressSlots,
     });
-    const chainSlot = CacheRouter.getSponsoredRelaysCacheDir(args.chainId);
     const result = await relay().catch(async (error: unknown) => {
-      await this.release(args.chainId, [...addressSlots, chainSlot]);
+      await this.settleFailedRelay({
+        chainId: args.chainId,
+        addressUsage,
+        addressSlots,
+        chainCount,
+        error,
+      });
       throw error;
     });
     this.logAdmitted({ chainId: args.chainId, addressUsage, chainCount });
     return result;
+  }
+
+  /**
+   * A 4xx from the provider means it refused the relay. A timeout, a lost
+   * connection, a 5xx or an unreadable response does not prove it was not sent.
+   */
+  private static isRefusedByProvider(error: unknown): boolean {
+    return (
+      error instanceof DataSourceError &&
+      error.code !== undefined &&
+      error.code >= HttpStatus.BAD_REQUEST &&
+      error.code < HttpStatus.INTERNAL_SERVER_ERROR
+    );
+  }
+
+  private async settleFailedRelay(args: {
+    chainId: string;
+    addressUsage: Array<AddressRelayUsage>;
+    addressSlots: Array<CacheDir>;
+    chainCount: number;
+    error: unknown;
+  }): Promise<void> {
+    if (SponsoredRelayLimiter.isRefusedByProvider(args.error)) {
+      await this.release(args.chainId, [
+        ...args.addressSlots,
+        CacheRouter.getSponsoredRelaysCacheDir(args.chainId),
+      ]);
+      return;
+    }
+    this.loggingService.warn({
+      type: LogType.SponsoredRelayUnconfirmed,
+      chainId: args.chainId,
+      chainCount: args.chainCount,
+      chainCap: this.chainCap,
+      addressUsage: args.addressUsage,
+      message: asError(args.error).message,
+    });
   }
 
   private getAddressSlots(
