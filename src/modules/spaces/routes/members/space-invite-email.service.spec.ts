@@ -277,6 +277,69 @@ describe('SpaceInviteEmailService', () => {
       ).resolves.toBeNull();
     });
 
+    it('should not charge the cooldown or the invitee limit for a recipient over the workspace limit', async () => {
+      const spaceId = faker.number.int({ min: 1 });
+      const recipient = inviteEmailRecipientBuilder().build();
+      const workspaceKey =
+        CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(spaceId);
+      await fakeCacheService.setCounter(
+        workspaceKey,
+        maxEmailsPerWorkspace,
+        emailWindowSeconds,
+      );
+
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+
+      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
+      await expect(fakeCacheService.getCounter(workspaceKey)).resolves.toBe(
+        maxEmailsPerWorkspace,
+      );
+      await expect(
+        fakeCacheService.getCounter(
+          CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+            spaceId,
+            userId: recipient.userId,
+          }),
+        ),
+      ).resolves.toBe(0);
+
+      await fakeCacheService.setCounter(
+        workspaceKey,
+        maxEmailsPerWorkspace - 1,
+        emailWindowSeconds,
+      );
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+
+      expect(sesEmailQueueServiceMock.enqueue).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ to: recipient.email }),
+      );
+    });
+
+    it('should not charge the cooldown for a recipient over the invitee limit', async () => {
+      const spaceId = faker.number.int({ min: 1 });
+      const recipient = inviteEmailRecipientBuilder().build();
+      await fakeCacheService.setCounter(
+        CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
+          spaceId,
+          userId: recipient.userId,
+        }),
+        maxEmailsPerInvitee,
+        emailWindowSeconds,
+      );
+
+      await service.enqueueInviteEmails({ recipients: [recipient], spaceId });
+
+      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
+      await expect(
+        fakeCacheService.getCounter(
+          CacheRouter.getSpaceInviteEmailCooldownCacheKey({
+            spaceId,
+            userId: recipient.userId,
+          }),
+        ),
+      ).resolves.toBe(0);
+    });
+
     it('should swallow and log errors raised while resolving the space', async () => {
       const spaceId = faker.number.int({ min: 1 });
       spacesRepositoryMock.findOneOrFail.mockRejectedValueOnce(
