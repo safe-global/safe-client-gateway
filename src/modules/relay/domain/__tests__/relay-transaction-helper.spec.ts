@@ -36,6 +36,8 @@ import {
 } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { setModuleGuardEncoder } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import {
   erc20TransferEncoder,
   erc20TransferFromEncoder,
@@ -93,6 +95,7 @@ describe('RelayTransactionHelper', () => {
       new ProxyFactoryDecoder(),
       new DelayModifierDecoder(),
       new SignerFactoryDecoder(),
+      new SafeGuardManagerDecoder(),
     );
   });
 
@@ -254,6 +257,45 @@ describe('RelayTransactionHelper', () => {
         ).toBe(true);
       },
     );
+
+    it('should, when the Safe removes its own module guard, return true', () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const data = execTransactionEncoder()
+        .with('to', safeAddress)
+        .with('value', BigInt(0))
+        .with(
+          'data',
+          setModuleGuardEncoder().with('moduleGuard', zeroAddress).encode(),
+        )
+        .encode();
+
+      expect(helper.isValidExecTransactionCall({ to: safeAddress, data })).toBe(
+        true,
+      );
+    });
+
+    it('should, when a setModuleGuard call to the Safe itself is cut short, return false and log that it does not decode', () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const truncated = slice(
+        setModuleGuardEncoder().encode(),
+        0,
+        faker.number.int({ min: 4, max: 35 }),
+      );
+      const data = execTransactionEncoder()
+        .with('to', safeAddress)
+        .with('value', BigInt(0))
+        .with('data', truncated)
+        .encode();
+
+      expect(helper.isValidExecTransactionCall({ to: safeAddress, data })).toBe(
+        false,
+      );
+      expect(mockLoggingService.debug).toHaveBeenCalledWith({
+        type: LogType.TxRelayEligibility,
+        message: 'setModuleGuard call does not decode',
+        error: expect.any(String),
+      });
+    });
 
     it('should return false for non-execTransaction calldata', () => {
       const safeAddress = getAddress(faker.finance.ethereumAddress());
