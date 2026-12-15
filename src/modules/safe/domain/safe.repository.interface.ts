@@ -184,11 +184,12 @@ export interface ISafeRepository {
     offset?: number;
   }): Promise<Page<MultisigTransaction>>;
 
+  /** Deletes a queued transaction and returns the Safe it belonged to. */
   deleteTransaction(args: {
     chainId: string;
     safeTxHash: string;
     signature: string;
-  }): Promise<void>;
+  }): Promise<Address>;
 
   getTransfer(args: { chainId: string; transferId: string }): Promise<Transfer>;
 
@@ -238,6 +239,16 @@ export interface ISafeRepository {
 
   /** Whether the queue service holds this transaction, read uncached. */
   hasMultisigTransaction(args: { safeTxHash: string }): Promise<boolean>;
+
+  /**
+   * Whether the transaction is deleted: found neither by the queue service,
+   * read uncached, nor by the tx service, read through its cache. An executed
+   * transaction is never deleted. Any other lookup error is thrown.
+   */
+  isMultisigTransactionDeleted(args: {
+    chainId: string;
+    safeTxHash: string;
+  }): Promise<boolean>;
 
   /**
    * Returns the nonce information for a Safe which includes its current nonce

@@ -42,6 +42,7 @@ describe('PolicyConfigurationRequestsService', () => {
       findRootsBySafe: vi.fn(),
       findBySafes: vi.fn(),
       delete: vi.fn(),
+      deleteByTransaction: vi.fn(),
     };
   const membersRepository: MockedObject<Pick<IMembersRepository, 'findOne'>> = {
     findOne: vi.fn(),

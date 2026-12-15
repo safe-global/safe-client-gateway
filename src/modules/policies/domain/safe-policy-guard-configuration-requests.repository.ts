@@ -202,6 +202,28 @@ export class SafePolicyGuardConfigurationRequestsRepository
   }
 
   /**
+   * Deletes the rows of one Safe transaction in every Space holding the Safe:
+   * the blind indexes are not scoped to a Space, so they match across Spaces.
+   */
+  public async deleteByTransaction(args: {
+    chainId: string;
+    safeAddress: Address;
+    safeTxHash: Hex;
+  }): Promise<void> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    await repository.delete({
+      ...this.anySpaceSafeMatch({
+        chainId: args.chainId,
+        safeAddress: args.safeAddress,
+        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
+          args.safeAddress,
+        ),
+      }),
+      ...this.hashMatch(this.normalizeHash(args.safeTxHash)),
+    });
+  }
+
+  /**
    * Matches the row of one transaction and root of a Safe, as stored by
    * {@link create}: the hash in plaintext without encryption, else its index.
    */
@@ -213,41 +235,53 @@ export class SafePolicyGuardConfigurationRequestsRepository
     safeTxHash: Hex;
     root: Hex;
   }): FindOptionsWhere<PolicyConfigurationRequest> {
-    const safeTxHashIndex =
-      this.spaceEncryptionService.policyRequestSafeTxHashIndex(args.safeTxHash);
     return {
       ...this.safeMatch(args),
-      ...(safeTxHashIndex === null
-        ? { safeTxHash: args.safeTxHash }
-        : { safeTxHashIndex }),
+      ...this.hashMatch(args.safeTxHash),
       root: args.root,
     };
+  }
+
+  /** The hash in plaintext without encryption, else its blind index. */
+  private hashMatch(
+    safeTxHash: Hex,
+  ): FindOptionsWhere<PolicyConfigurationRequest> {
+    const safeTxHashIndex =
+      this.spaceEncryptionService.policyRequestSafeTxHashIndex(safeTxHash);
+    return safeTxHashIndex === null ? { safeTxHash } : { safeTxHashIndex };
   }
 
   private normalizeHash(safeTxHash: Hex): Hex {
     return `0x${safeTxHash.slice(2).toLowerCase()}`;
   }
 
-  /**
-   * Matches the rows of one Safe in one Space. Encryption disabled: the
-   * address is plaintext and the index NULL. Otherwise only the blind index
-   * can be compared.
-   */
+  /** Matches the rows of one Safe in one Space. */
   private safeMatch(args: {
     spaceId: number;
     chainId: string;
     safeAddress: Address;
     safeAddressIndex: string | null;
   }): FindOptionsWhere<PolicyConfigurationRequest> {
+    return { spaceId: args.spaceId, ...this.anySpaceSafeMatch(args) };
+  }
+
+  /**
+   * Matches the rows of one Safe in any Space. Encryption disabled: the
+   * address is plaintext and the index NULL. Otherwise only the blind index
+   * can be compared.
+   */
+  private anySpaceSafeMatch(args: {
+    chainId: string;
+    safeAddress: Address;
+    safeAddressIndex: string | null;
+  }): FindOptionsWhere<PolicyConfigurationRequest> {
     return args.safeAddressIndex === null
       ? {
-          spaceId: args.spaceId,
           chainId: args.chainId,
           safeAddressIndex: IsNull(),
           safeAddress: args.safeAddress,
         }
       : {
-          spaceId: args.spaceId,
           chainId: args.chainId,
           safeAddressIndex: args.safeAddressIndex,
         };
