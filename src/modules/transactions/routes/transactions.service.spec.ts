@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -13,6 +13,7 @@ import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import type { IDataDecoderRepository } from '#/modules/data-decoder/domain/v2/data-decoder.repository.interface';
+import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
@@ -40,10 +41,15 @@ import { TransactionsService } from '#/modules/transactions/routes/transactions.
 import type { AddressInfoHelper } from '#/routes/common/address-info/address-info.helper';
 
 const mockSafeRepository = {
+  deleteTransaction: vi.fn(),
   getSafe: vi.fn(),
   getTransactionQueueForSafes: vi.fn(),
   proposeTransaction: vi.fn(),
 } as unknown as MockedObject<SafeRepository>;
+
+const mockConfigurationRequestsRepository = {
+  deleteByTransaction: vi.fn(),
+} as unknown as MockedObject<ISafePolicyGuardConfigurationRequestsRepository>;
 
 const mockFeatureFlagService = {
   isFeatureEnabled: vi.fn(),
@@ -87,6 +93,7 @@ describe('TransactionsService', () => {
       configurationService,
       {} as AddressInfoHelper,
       mockFeatureFlagService,
+      mockConfigurationRequestsRepository,
     );
     mockQueuedItemsMapper.getQueuedItems.mockResolvedValue([]);
   });
@@ -567,6 +574,69 @@ describe('TransactionsService', () => {
       expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(
         SAFE_QUEUE_SERVICE_MAX_SAFES + 1,
       );
+    });
+  });
+
+  describe('deleteTransaction', () => {
+    const chainId = faker.string.numeric();
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+    function deleteArgs(): {
+      chainId: string;
+      safeTxHash: Hex;
+      signature: string;
+    } {
+      return {
+        chainId,
+        safeTxHash: faker.string.hexadecimal({ length: 64 }) as Hex,
+        signature: faker.string.hexadecimal({ length: 130 }),
+      };
+    }
+
+    it('should delete the policy configuration requests of the deleted transaction', async () => {
+      const args = deleteArgs();
+      mockSafeRepository.deleteTransaction.mockResolvedValue(safeAddress);
+
+      await target.deleteTransaction(args);
+
+      expect(mockSafeRepository.deleteTransaction).toHaveBeenCalledWith(args);
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).toHaveBeenCalledExactlyOnceWith({
+        chainId,
+        safeAddress,
+        safeTxHash: args.safeTxHash,
+      });
+    });
+
+    it('should keep the requests when the transaction is not deleted', async () => {
+      const error = new DataSourceError('Forbidden', HttpStatus.FORBIDDEN);
+      mockSafeRepository.deleteTransaction.mockRejectedValue(error);
+
+      await expect(target.deleteTransaction(deleteArgs())).rejects.toBe(error);
+
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should delete the transaction and log when its requests cannot be deleted', async () => {
+      const args = deleteArgs();
+      const error = new Error(faker.lorem.sentence());
+      mockSafeRepository.deleteTransaction.mockResolvedValue(safeAddress);
+      mockConfigurationRequestsRepository.deleteByTransaction.mockRejectedValue(
+        error,
+      );
+
+      await expect(target.deleteTransaction(args)).resolves.toBeUndefined();
+
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        message:
+          'Could not delete the policy configuration requests of a deleted transaction',
+        chainId,
+        safeTxHash: args.safeTxHash,
+        error: error.message,
+      });
     });
   });
 

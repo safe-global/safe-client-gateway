@@ -32,6 +32,7 @@ import { SafeConfigOwnerChanges } from '#/modules/hooks/routes/entities/schemas/
 import type { MessagesRepository } from '#/modules/messages/domain/messages.repository';
 import type { IPushNotificationService } from '#/modules/notifications/domain/push/push-notification.service.interface';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import type { QueuesRepository } from '#/modules/queues/domain/queues-repository';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import type { SafeRepository } from '#/modules/safe/domain/safe.repository';
@@ -89,6 +90,7 @@ const mockSafeRepository = vi.mocked({
   clearSpaceTransactionQueues: vi.fn(),
   clearSafesByOwner: vi.fn(),
   getSafe: vi.fn(),
+  isMultisigTransactionDeleted: vi.fn(),
 } as MockedObject<SafeRepository>);
 
 const mockStakingRepository = vi.mocked({
@@ -116,6 +118,10 @@ const mockPolicyIndexerRepository = vi.mocked({
   getState: vi.fn(),
   clearState: vi.fn(),
 } as MockedObject<IPolicyIndexerRepository>);
+
+const mockConfigurationRequestsRepository = vi.mocked({
+  deleteByTransaction: vi.fn(),
+} as unknown as MockedObject<ISafePolicyGuardConfigurationRequestsRepository>);
 
 const mockQueuesRepository = vi.mocked({
   subscribe: vi.fn(),
@@ -163,6 +169,7 @@ describe('HooksRepository (Unit)', () => {
       mockDelegatesRepository,
       mockMessagesRepository,
       mockPolicyIndexerRepository,
+      mockConfigurationRequestsRepository,
       mockZerionCache,
       mockSafeAppsRepository,
       mockSafeRepository,
@@ -222,6 +229,108 @@ describe('HooksRepository (Unit)', () => {
       expect(
         mockSafeRepository.clearSpaceTransactionQueues,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Policy configuration requests of a deleted transaction', () => {
+    afterEach(() => {
+      mockSafeRepository.clearMultisigTransaction.mockReset();
+      mockSafeRepository.isMultisigTransactionDeleted.mockReset();
+      mockConfigurationRequestsRepository.deleteByTransaction.mockReset();
+    });
+
+    it('should delete the rows once neither service finds the transaction, after clearing its cache', async () => {
+      const event = deletedMultisigTransactionEventBuilder().build();
+      mockSafeRepository.clearMultisigTransaction.mockResolvedValue();
+      mockSafeRepository.isMultisigTransactionDeleted.mockResolvedValue(true);
+
+      await buildEventCacheHelper().onEventClearCache(event);
+
+      expect(
+        mockSafeRepository.isMultisigTransactionDeleted,
+      ).toHaveBeenCalledExactlyOnceWith({
+        chainId: event.chainId,
+        safeTxHash: event.safeTxHash,
+      });
+      expect(
+        mockSafeRepository.clearMultisigTransaction.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        mockSafeRepository.isMultisigTransactionDeleted.mock
+          .invocationCallOrder[0],
+      );
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).toHaveBeenCalledExactlyOnceWith({
+        chainId: event.chainId,
+        safeAddress: event.address,
+        safeTxHash: event.safeTxHash,
+      });
+    });
+
+    it('should keep the rows of a transaction still queued or executed', async () => {
+      const event = deletedMultisigTransactionEventBuilder().build();
+      mockSafeRepository.clearMultisigTransaction.mockResolvedValue();
+      mockSafeRepository.isMultisigTransactionDeleted.mockResolvedValue(false);
+
+      await buildEventCacheHelper().onEventClearCache(event);
+
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should keep the rows and log when the transaction cannot be looked up', async () => {
+      const event = deletedMultisigTransactionEventBuilder().build();
+      const error = new Error(faker.lorem.sentence());
+      mockSafeRepository.clearMultisigTransaction.mockResolvedValue();
+      mockSafeRepository.isMultisigTransactionDeleted.mockRejectedValue(error);
+
+      await buildEventCacheHelper().onEventClearCache(event);
+
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+      expect(mockLoggingService.warn).toHaveBeenCalledWith({
+        message:
+          'Could not delete the policy configuration requests of a deleted transaction',
+        chainId: event.chainId,
+        safeTxHash: event.safeTxHash,
+        error: error.message,
+      });
+    });
+
+    it('should not look the transaction up when its cache cannot be cleared', async () => {
+      const event = deletedMultisigTransactionEventBuilder().build();
+      mockSafeRepository.clearMultisigTransaction.mockRejectedValue(
+        new Error(faker.lorem.sentence()),
+      );
+
+      await expect(
+        buildEventCacheHelper().onEventClearCache(event),
+      ).rejects.toThrow();
+
+      expect(
+        mockSafeRepository.isMultisigTransactionDeleted,
+      ).not.toHaveBeenCalled();
+      expect(
+        mockConfigurationRequestsRepository.deleteByTransaction,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should log a failure to delete the rows', async () => {
+      const event = deletedMultisigTransactionEventBuilder().build();
+      const error = new Error(faker.lorem.sentence());
+      mockSafeRepository.clearMultisigTransaction.mockResolvedValue();
+      mockSafeRepository.isMultisigTransactionDeleted.mockResolvedValue(true);
+      mockConfigurationRequestsRepository.deleteByTransaction.mockRejectedValue(
+        error,
+      );
+
+      await buildEventCacheHelper().onEventClearCache(event);
+
+      expect(mockLoggingService.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ error: error.message }),
+      );
     });
   });
 

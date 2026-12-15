@@ -6,7 +6,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import sortBy from 'lodash/sortBy';
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import {
   getAddress,
   isAddress,
@@ -29,6 +29,7 @@ import {
 import { asError } from '#/logging/utils';
 import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag.service.interface';
 import { IDataDecoderRepository } from '#/modules/data-decoder/domain/v2/data-decoder.repository.interface';
+import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import type { ChainMultisigTransaction } from '#/modules/safe/domain/entities/chain-multisig-transaction.entity';
 import type { ChainSafe } from '#/modules/safe/domain/entities/chain-safe.entity';
 import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe-address.entity';
@@ -110,6 +111,8 @@ export class TransactionsService {
     private readonly addressInfoHelper: AddressInfoHelper,
     @Inject(IFeatureFlagService)
     private readonly featureFlagService: IFeatureFlagService,
+    @Inject(ISafePolicyGuardConfigurationRequestsRepository)
+    private readonly configurationRequestsRepository: ISafePolicyGuardConfigurationRequestsRepository,
   ) {
     this.isFilterValueParsingEnabled = this.configurationService.getOrThrow(
       'features.filterValueParsing',
@@ -296,12 +299,33 @@ export class TransactionsService {
     };
   }
 
+  /**
+   * Deletes a queued transaction, then the policy configuration requests of
+   * it. The transaction is already gone when they are deleted, so a failure is
+   * logged, not thrown: the hook event of the deletion deletes them too.
+   */
   async deleteTransaction(args: {
     chainId: string;
-    safeTxHash: string;
+    safeTxHash: Hex;
     signature: string;
   }): Promise<void> {
-    return await this.safeRepository.deleteTransaction(args);
+    const safeAddress = await this.safeRepository.deleteTransaction(args);
+
+    try {
+      await this.configurationRequestsRepository.deleteByTransaction({
+        chainId: args.chainId,
+        safeAddress,
+        safeTxHash: args.safeTxHash,
+      });
+    } catch (error) {
+      this.loggingService.warn({
+        message:
+          'Could not delete the policy configuration requests of a deleted transaction',
+        chainId: args.chainId,
+        safeTxHash: args.safeTxHash,
+        error: asError(error).message,
+      });
+    }
   }
 
   async addConfirmation(args: {

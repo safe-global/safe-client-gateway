@@ -1335,11 +1335,13 @@ describe('SafeRepository', () => {
       );
       mockSafeQueueService.deleteTransaction.mockResolvedValue(undefined);
 
-      await repository.deleteTransaction({
-        chainId,
-        safeTxHash: tx.safeTxHash,
-        signature,
-      });
+      await expect(
+        repository.deleteTransaction({
+          chainId,
+          safeTxHash: tx.safeTxHash,
+          signature,
+        }),
+      ).resolves.toBe(tx.safe);
 
       expect(mockSafeQueueService.deleteTransaction).toHaveBeenCalledWith({
         chainId,
@@ -1427,7 +1429,7 @@ describe('SafeRepository', () => {
           safeTxHash: tx.safeTxHash,
           signature,
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(tx.safe);
 
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         `Failed to clear the caches of a queued transaction. chainId=${chainId}, safeTxHash=${tx.safeTxHash}, errors=Error: Failed to clear multisig transaction`,
@@ -1705,6 +1707,142 @@ describe('SafeRepository', () => {
 
       await expect(
         repository.hasMultisigTransaction({ safeTxHash }),
+      ).rejects.toBe(error);
+    });
+  });
+
+  describe('isMultisigTransactionDeleted', () => {
+    const chainId = faker.string.numeric();
+    const notFound = (): DataSourceError =>
+      new DataSourceError('Not found', HttpStatus.NOT_FOUND);
+
+    function txServiceTransaction(isExecuted: boolean): void {
+      mockTransactionApi.getMultisigTransaction.mockResolvedValue(
+        rawify(
+          multisigTransactionToJson(
+            multisigTransactionBuilder().with('isExecuted', isExecuted).build(),
+          ),
+        ),
+      );
+    }
+
+    it.each([
+      ['queued', null],
+      ['executed', faker.string.hexadecimal({ length: 64 }) as Hex],
+    ])(
+      'should not be deleted while the queue service holds it %s, without asking the tx service',
+      async (_, txHash) => {
+        const queued = safeQueueMultisigTransactionBuilder()
+          .with('chainId', chainId)
+          .with('txHash', txHash)
+          .build();
+        mockSafeQueueService.getMultisigTransactionWithNoCache.mockResolvedValue(
+          rawify(queued),
+        );
+        mockTransactionApi.getMultisigTransaction.mockRejectedValue(notFound());
+
+        await expect(
+          repository.isMultisigTransactionDeleted({
+            chainId,
+            safeTxHash: queued.safeTxHash,
+          }),
+        ).resolves.toBe(false);
+
+        expect(
+          mockSafeQueueService.getMultisigTransactionWithNoCache,
+        ).toHaveBeenCalledExactlyOnceWith({ safeTxHash: queued.safeTxHash });
+        expect(
+          mockTransactionApi.getMultisigTransaction,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['queued', false],
+      ['executed', true],
+    ])(
+      'should not be deleted while only the tx service holds it %s',
+      async (_, isExecuted) => {
+        const safeTxHash = faker.string.hexadecimal({ length: 64 });
+        mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+          notFound(),
+        );
+        txServiceTransaction(isExecuted);
+
+        await expect(
+          repository.isMultisigTransactionDeleted({ chainId, safeTxHash }),
+        ).resolves.toBe(false);
+
+        expect(
+          mockTransactionApi.getMultisigTransaction,
+        ).toHaveBeenCalledExactlyOnceWith(safeTxHash);
+      },
+    );
+
+    it('should be deleted once neither service finds it', async () => {
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+        notFound(),
+      );
+      mockTransactionApi.getMultisigTransaction.mockRejectedValue(notFound());
+
+      await expect(
+        repository.isMultisigTransactionDeleted({
+          chainId,
+          safeTxHash: faker.string.hexadecimal({ length: 64 }),
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it('should not count a transaction the queue service holds on another chain', async () => {
+      const queued = safeQueueMultisigTransactionBuilder()
+        .with('chainId', faker.string.numeric({ length: 6 }))
+        .build();
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockResolvedValue(
+        rawify(queued),
+      );
+      mockTransactionApi.getMultisigTransaction.mockRejectedValue(notFound());
+
+      await expect(
+        repository.isMultisigTransactionDeleted({
+          chainId: faker.string.numeric({ length: 5 }),
+          safeTxHash: queued.safeTxHash,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it('should rethrow a queue service error other than not found', async () => {
+      const error = new DataSourceError(
+        'Service unavailable',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+        error,
+      );
+
+      await expect(
+        repository.isMultisigTransactionDeleted({
+          chainId,
+          safeTxHash: faker.string.hexadecimal({ length: 64 }),
+        }),
+      ).rejects.toBe(error);
+      expect(mockTransactionApi.getMultisigTransaction).not.toHaveBeenCalled();
+    });
+
+    it('should rethrow a tx service error other than not found', async () => {
+      const error = new DataSourceError(
+        'Service unavailable',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      mockSafeQueueService.getMultisigTransactionWithNoCache.mockRejectedValue(
+        notFound(),
+      );
+      mockTransactionApi.getMultisigTransaction.mockRejectedValue(error);
+
+      await expect(
+        repository.isMultisigTransactionDeleted({
+          chainId,
+          safeTxHash: faker.string.hexadecimal({ length: 64 }),
+        }),
       ).rejects.toBe(error);
     });
   });
