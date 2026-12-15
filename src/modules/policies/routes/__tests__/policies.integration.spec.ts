@@ -148,6 +148,7 @@ describe('Space Policies Controller', () => {
   const [knownSafePolicyGuard] =
     getSafePolicyGuardDeployments(SEPOLIA_CHAIN_ID);
   const owner = privateKeyToAccount(generatePrivateKey());
+  const coOwner = getAddress(faker.finance.ethereumAddress());
   const SEPOLIA_ALLOWANCE_MODULE = getAddress(
     '0xCFbFaC74C26F8647cBDb8c5caf80BB5b32E43134',
   );
@@ -251,7 +252,7 @@ describe('Space Policies Controller', () => {
     };
     const safe = safeBase()
       .with('address', safeAddress)
-      .with('owners', [owner.address])
+      .with('owners', [owner.address, coOwner])
       .build();
     const polygonSafe = safeBase().with('address', polygonSafeAddress).build();
 
@@ -1807,9 +1808,11 @@ describe('Space Policies Controller', () => {
         .with('data', args.data)
         .with(
           'confirmations',
-          Array.from({ length: args.confirmations }, () =>
-            confirmationBuilder().build(),
-          ),
+          [owner.address, coOwner]
+            .slice(0, args.confirmations)
+            .map((signer) =>
+              confirmationBuilder().with('owner', signer).build(),
+            ),
         )
         .build();
     }
