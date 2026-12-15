@@ -246,6 +246,101 @@ describe('Add transaction confirmations - Transactions Controller', () => {
     },
   );
 
+  it('should confirm a transaction that holds a confirmation of an owner removed while it was queued', async () => {
+    const chain = chainBuilder().build();
+    const [formerOwner, owner] = Array.from({ length: 2 }, () => {
+      return privateKeyToAccount(generatePrivateKey());
+    });
+    const safe = safeBuilder()
+      .with('owners', [formerOwner.address, owner.address])
+      .build();
+    const transaction = await multisigTransactionBuilder()
+      .with('safe', safe.address)
+      .with('nonce', safe.nonce)
+      .with('isExecuted', false)
+      .with('proposer', formerOwner.address)
+      .buildWithConfirmations({
+        signers: [formerOwner, owner],
+        chainId: chain.chainId,
+        safe,
+      });
+    const [formerOwnerConfirmation, ownerConfirmation] =
+      transaction.confirmations as NonNullable<
+        typeof transaction.confirmations
+      >;
+    const queueTransaction = safeQueueMultisigTransactionFrom(
+      { ...transaction, confirmations: [formerOwnerConfirmation] },
+      chain.chainId,
+    ).build();
+    safe.owners = [owner.address];
+    const addConfirmationDto = addConfirmationDtoBuilder()
+      .with('signature', ownerConfirmation.signature as Address)
+      .build();
+    const getChainUrl = `${safeConfigUrl}/api/v1/chains/${chain.chainId}`;
+    const getQueueTransactionUrl = `${queueBaseUri}/api/v1/multisig-transactions/${transaction.safeTxHash}`;
+    const getSafeUrl = `${chain.transactionService}/api/v1/safes/${safe.address}/`;
+    const getSafeAppsUrl = `${safeConfigUrl}/api/v1/safe-apps/`;
+    const getContractUrlPattern = `${safeDecoderUrl}/api/v1/contracts/`;
+    const getTokenUrlPattern = `${chain.transactionService}/api/v1/tokens/`;
+    const postConfirmationUrl = `${queueBaseUri}/api/v1/multisig-transactions/${transaction.safeTxHash}/signatures`;
+    networkService.get.mockImplementation(({ url }) => {
+      if (url === getChainUrl) {
+        return Promise.resolve({ data: rawify(chain), status: 200 });
+      }
+      if (url === getQueueTransactionUrl) {
+        return Promise.resolve({ data: rawify(queueTransaction), status: 200 });
+      }
+      if (url === getSafeUrl) {
+        return Promise.resolve({ data: rawify(safe), status: 200 });
+      }
+      if (url === getSafeAppsUrl) {
+        return Promise.resolve({
+          data: rawify([safeAppBuilder().build()]),
+          status: 200,
+        });
+      }
+      if (url.startsWith(getContractUrlPattern)) {
+        return Promise.resolve({
+          data: rawify(pageBuilder().with('results', []).build()),
+          status: 200,
+        });
+      }
+      if (url.startsWith(getTokenUrlPattern)) {
+        return Promise.resolve({
+          data: rawify(tokenBuilder().build()),
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Could not match ${url}`));
+    });
+    networkService.post.mockImplementation(({ url }) => {
+      if (url === postConfirmationUrl) {
+        return Promise.resolve({ data: rawify({}), status: 200 });
+      }
+      if (url === `${safeDecoderUrl}/api/v1/data-decoder`) {
+        return Promise.resolve({
+          data: rawify(dataDecodedBuilder().build()),
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Could not match ${url}`));
+    });
+
+    await request(app.getHttpServer())
+      .post(
+        `/v1/chains/${chain.chainId}/transactions/${transaction.safeTxHash}/confirmations`,
+      )
+      .send(addConfirmationDto)
+      .expect(200);
+
+    expect(networkService.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: postConfirmationUrl,
+        data: { signatures: [addConfirmationDto.signature] },
+      }),
+    );
+  });
+
   describe('Verification', () => {
     it('should throw for executed transactions', async () => {
       const chain = chainBuilder().build();

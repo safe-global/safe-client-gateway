@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { getAddress } from 'viem';
+import { getAddress, type Hex } from 'viem';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
-import { safeQueueMultisigTransactionBuilder } from '#/modules/safe-queue/entities/__tests__/queue-multisig-transaction.builder';
+import {
+  safeQueueConfirmationBuilder,
+  safeQueueMultisigTransactionBuilder,
+} from '#/modules/safe-queue/entities/__tests__/queue-multisig-transaction.builder';
 import { ProposalRoute } from '#/modules/safe-queue/entities/proposal-route.entity';
 import { mapSafeQueueToMultisigTransaction } from '#/modules/safe-queue/mappers/transaction.mapper';
 
@@ -81,6 +84,56 @@ describe('mapSafeQueueToMultisigTransaction', () => {
     expect(result).not.toHaveProperty('proposedVia');
     expect(result.confirmations?.[0]).not.toHaveProperty('created');
     expect(result.confirmations?.[0]).not.toHaveProperty('modified');
+  });
+
+  describe('confirmations', () => {
+    it('drops confirmations of former owners from a pending transaction', () => {
+      const owner = getAddress(faker.finance.ethereumAddress());
+      const formerOwner = getAddress(faker.finance.ethereumAddress());
+      const ownerConfirmation = safeQueueConfirmationBuilder()
+        .with('owner', owner)
+        .build();
+      const tx = safeQueueMultisigTransactionBuilder()
+        .with('txHash', null)
+        .with('confirmations', [
+          safeQueueConfirmationBuilder().with('owner', formerOwner).build(),
+          ownerConfirmation,
+        ])
+        .build();
+      const safe = safeBuilder().with('owners', [owner]).build();
+
+      const result = mapSafeQueueToMultisigTransaction(tx, safe);
+
+      expect(result.confirmations).toEqual([
+        {
+          owner,
+          signature: ownerConfirmation.signature,
+          signatureType: ownerConfirmation.signatureType,
+          submissionDate: ownerConfirmation.created,
+          transactionHash: null,
+        },
+      ]);
+    });
+
+    it('keeps confirmations of former owners on an executed transaction', () => {
+      const formerOwner = getAddress(faker.finance.ethereumAddress());
+      const tx = safeQueueMultisigTransactionBuilder()
+        .with('txHash', faker.string.hexadecimal({ length: 64 }) as Hex)
+        .with('confirmations', [
+          safeQueueConfirmationBuilder().with('owner', formerOwner).build(),
+        ])
+        .build();
+      const safe = safeBuilder().build();
+
+      const result = mapSafeQueueToMultisigTransaction(tx, safe);
+
+      expect(result.confirmations).toEqual([
+        expect.objectContaining({
+          owner: formerOwner,
+          transactionHash: tx.txHash,
+        }),
+      ]);
+    });
   });
 
   describe('proposer fields', () => {

@@ -415,15 +415,23 @@ describe('Safes Controller (Safe Queue Service)', () => {
       const walletAddress: Address = getAddress(
         faker.finance.ethereumAddress(),
       );
+      const threshold = faker.number.int({ min: 2, max: 5 });
+      const otherOwners = faker.helpers.multiple(
+        () => getAddress(faker.finance.ethereumAddress()),
+        { count: threshold },
+      );
       const safe = safeBuilder()
-        .with('threshold', faker.number.int({ min: 2, max: 5 }))
+        .with('threshold', threshold)
+        .with('owners', [walletAddress, ...otherOwners])
         .build();
       const otherOwnerConfirmations = (
         count: number,
       ): Array<SafeQueueConfirmation> =>
-        faker.helpers.multiple(() => safeQueueConfirmationBuilder().build(), {
-          count,
-        });
+        otherOwners
+          .slice(0, count)
+          .map((owner) =>
+            safeQueueConfirmationBuilder().with('owner', owner).build(),
+          );
       const confirmationsPerTransaction: Array<Array<SafeQueueConfirmation>> = [
         [safeQueueConfirmationBuilder().with('owner', walletAddress).build()],
         otherOwnerConfirmations(safe.threshold),

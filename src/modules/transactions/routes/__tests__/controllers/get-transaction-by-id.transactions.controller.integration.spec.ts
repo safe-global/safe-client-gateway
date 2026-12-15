@@ -43,6 +43,7 @@ import {
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import { safeAppBuilder } from '#/modules/safe-apps/domain/entities/__tests__/safe-app.builder';
+import { safeQueueMultisigTransactionFrom } from '#/modules/safe-queue/entities/__tests__/queue-multisig-transaction.builder';
 import { tokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { rawify } from '#/validation/entities/raw.entity';
@@ -997,6 +998,110 @@ describe('Get by id - Transactions Controller', () => {
       });
 
     expect(networkService.get).not.toHaveBeenCalled();
+  });
+
+  it('should leave out the confirmation of an owner removed while the transaction was queued', async () => {
+    const chain = chainBuilder().build();
+    const [formerOwner, ...owners] = Array.from({ length: 3 }, () => {
+      return privateKeyToAccount(generatePrivateKey());
+    });
+    const safe = safeBuilder()
+      .with('threshold', 2)
+      .with(
+        'owners',
+        [formerOwner, ...owners].map((owner) => owner.address),
+      )
+      .build();
+    const tx = await multisigTransactionBuilder()
+      .with('safe', safe.address)
+      .with('isExecuted', false)
+      .with('nonce', safe.nonce)
+      .with('proposer', formerOwner.address)
+      .buildWithConfirmations({
+        chainId: chain.chainId,
+        safe,
+        signers: [formerOwner, owners[0]],
+      });
+    safe.owners = owners.map((owner) => owner.address);
+    const queueTransaction = safeQueueMultisigTransactionFrom(
+      tx,
+      chain.chainId,
+    ).build();
+    const ownerConfirmation = queueTransaction.confirmations[1];
+    const getChainUrl = `${safeConfigUrl}/api/v1/chains/${chain.chainId}`;
+    const getQueueTransactionUrl = `${queueBaseUri}/api/v1/multisig-transactions/${tx.safeTxHash}`;
+    const getSafeUrl = `${chain.transactionService}/api/v1/safes/${safe.address}/`;
+    const getSafeAppsUrl = `${safeConfigUrl}/api/v1/safe-apps/`;
+    const getContractUrlPattern = `${safeDecoderUrl}/api/v1/contracts/`;
+    const getTokenUrlPattern = `${chain.transactionService}/api/v1/tokens/`;
+    networkService.get.mockImplementation(({ url }) => {
+      if (url === getChainUrl) {
+        return Promise.resolve({ data: rawify(chain), status: 200 });
+      }
+      if (url === getQueueTransactionUrl) {
+        return Promise.resolve({ data: rawify(queueTransaction), status: 200 });
+      }
+      if (url === getSafeUrl) {
+        return Promise.resolve({ data: rawify(safe), status: 200 });
+      }
+      if (url === getSafeAppsUrl) {
+        return Promise.resolve({
+          data: rawify([safeAppBuilder().build()]),
+          status: 200,
+        });
+      }
+      if (url.startsWith(getContractUrlPattern)) {
+        return Promise.resolve({
+          data: rawify(pageBuilder().with('results', []).build()),
+          status: 200,
+        });
+      }
+      if (url.startsWith(getTokenUrlPattern)) {
+        return Promise.resolve({
+          data: rawify(tokenBuilder().build()),
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Could not match ${url}`));
+    });
+    networkService.post.mockImplementation(({ url }) => {
+      if (url === `${safeDecoderUrl}/api/v1/data-decoder`) {
+        return Promise.resolve({
+          data: rawify(dataDecodedBuilder().build()),
+          status: 200,
+        });
+      }
+      return Promise.reject(new Error(`Could not match ${url}`));
+    });
+
+    await request(app.getHttpServer())
+      .get(
+        `/v1/chains/${chain.chainId}/transactions/multisig_${safe.address}_${tx.safeTxHash}`,
+      )
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body).toMatchObject({
+          txId: `multisig_${safe.address}_${tx.safeTxHash}`,
+          txStatus: 'AWAITING_CONFIRMATIONS',
+          detailedExecutionInfo: {
+            proposer: expect.objectContaining({ value: formerOwner.address }),
+            signers: owners.map((owner) =>
+              expect.objectContaining({ value: owner.address }),
+            ),
+            confirmationsRequired: 2,
+            confirmations: [
+              {
+                signer: expect.objectContaining({ value: owners[0].address }),
+                signature: ownerConfirmation.signature,
+                submittedAt: ownerConfirmation.created.getTime(),
+              },
+            ],
+          },
+        });
+      });
+    expect(loggingService.error).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TRANSACTION_VALIDITY' }),
+    );
   });
 
   describe('Verification', () => {

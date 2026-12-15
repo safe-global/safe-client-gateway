@@ -1050,11 +1050,12 @@ describe('List queued transactions by Safe - Transactions Controller', () => {
       const chainResponse = chainBuilder().build();
       const privateKey = generatePrivateKey();
       const signer = privateKeyToAccount(privateKey);
+      const otherOwner = getAddress(faker.finance.ethereumAddress());
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const safeResponse = safeBuilder()
         .with('address', safeAddress)
         .with('nonce', 1)
-        .with('owners', [signer.address])
+        .with('owners', [signer.address, otherOwner])
         .build();
       const getTransaction = (nonce: number): Promise<MultisigTransaction> => {
         return multisigTransactionBuilder()
@@ -1070,7 +1071,7 @@ describe('List queued transactions by Safe - Transactions Controller', () => {
       const nonce1 = await getTransaction(1);
       (
         nonce1.confirmations as NonNullable<typeof nonce1.confirmations>
-      )[0].owner = getAddress(faker.finance.ethereumAddress());
+      )[0].owner = otherOwner;
       const nonce2 = await getTransaction(2);
       const transactions: Array<MultisigTransaction> = [
         multisigToJson(nonce1) as MultisigTransaction,
@@ -1139,65 +1140,75 @@ describe('List queued transactions by Safe - Transactions Controller', () => {
       });
     });
 
-    it('should throw and log if a signer is not an owner of the Safe', async () => {
+    it('should leave out the confirmation of an owner removed while the transaction was queued', async () => {
       const chainResponse = chainBuilder().build();
-      const privateKey = generatePrivateKey();
-      const signer = privateKeyToAccount(privateKey);
+      const [formerOwner, ...owners] = Array.from({ length: 3 }, () => {
+        return privateKeyToAccount(generatePrivateKey());
+      });
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const safeResponse = safeBuilder()
         .with('address', safeAddress)
         .with('nonce', 1)
-        .with('owners', [signer.address])
+        .with('threshold', 2)
+        .with(
+          'owners',
+          [formerOwner, ...owners].map((owner) => owner.address),
+        )
         .build();
-      const getTransaction = (nonce: number): Promise<MultisigTransaction> => {
-        return multisigTransactionBuilder()
-          .with('safe', safeAddress)
-          .with('isExecuted', false)
-          .with('nonce', nonce)
-          .buildWithConfirmations({
-            safe: safeResponse,
-            chainId: chainResponse.chainId,
-            signers: [signer],
-          });
-      };
-      const nonce1 = await getTransaction(1);
-      const nonce2 = await getTransaction(2);
-      const transactions: Array<MultisigTransaction> = [
-        multisigToJson(nonce1) as MultisigTransaction,
-        multisigToJson(nonce2) as MultisigTransaction,
-      ];
-      safeResponse.owners = [getAddress(faker.finance.ethereumAddress())];
+      const transaction = await multisigTransactionBuilder()
+        .with('safe', safeAddress)
+        .with('isExecuted', false)
+        .with('nonce', 1)
+        .with('proposer', formerOwner.address)
+        .buildWithConfirmations({
+          safe: safeResponse,
+          chainId: chainResponse.chainId,
+          signers: [formerOwner],
+        });
+      safeResponse.owners = owners.map((owner) => owner.address);
+      const safeAppsResponse = [safeAppBuilder().build()];
+      const contractResponse = pageBuilder()
+        .with('results', [contractBuilder().build()])
+        .build();
       const tokenResponse = erc20TokenBuilder().build();
       const getChainUrl = `${safeConfigUrl}/api/v1/chains/${chainResponse.chainId}`;
+      const getSafeAppsUrl = `${safeConfigUrl}/api/v1/safe-apps/`;
       const getMultisigTransactionsUrl = `${queueBaseUri}/api/v1/multisig-transactions/queue`;
       const getSafeUrl = `${chainResponse.transactionService}/api/v1/safes/${safeAddress}/`;
+      const getContractUrlPattern = `${safeDecoderUrl}/api/v1/contracts/`;
       const getTokenUrlPattern = `${chainResponse.transactionService}/api/v1/tokens/`;
       networkService.get.mockImplementation(({ url }) => {
         if (url === getChainUrl) {
-          return Promise.resolve({
-            data: rawify(chainResponse),
-            status: 200,
-          });
+          return Promise.resolve({ data: rawify(chainResponse), status: 200 });
         }
         if (url === getMultisigTransactionsUrl) {
           return Promise.resolve({
             data: rawify({
-              count: 6,
+              count: 1,
               next: null,
               previous: null,
-              results: transactions.map((transaction) =>
+              results: [
                 safeQueueMultisigTransactionFrom(
-                  transaction,
+                  multisigToJson(transaction) as MultisigTransaction,
                   chainResponse.chainId,
                 ).build(),
-              ),
+              ],
             }),
             status: 200,
           });
         }
         if (url === getSafeUrl) {
+          return Promise.resolve({ data: rawify(safeResponse), status: 200 });
+        }
+        if (url === getSafeAppsUrl) {
           return Promise.resolve({
-            data: rawify(safeResponse),
+            data: rawify(safeAppsResponse),
+            status: 200,
+          });
+        }
+        if (url.includes(getContractUrlPattern)) {
+          return Promise.resolve({
+            data: rawify(contractResponse),
             status: 200,
           });
         }
@@ -1211,23 +1222,32 @@ describe('List queued transactions by Safe - Transactions Controller', () => {
         .get(
           `/v1/chains/${chainResponse.chainId}/safes/${safeAddress}/transactions/queued`,
         )
-        .expect(502)
-        .expect({
-          message: 'Invalid signature',
-          statusCode: 502,
+        .expect(200)
+        .then(({ body }) => {
+          expect(body.results).toEqual([
+            { type: 'LABEL', label: 'Next' },
+            {
+              type: 'TRANSACTION',
+              transaction: expect.objectContaining({
+                id: `multisig_${safeAddress}_${transaction.safeTxHash}`,
+                txStatus: 'AWAITING_CONFIRMATIONS',
+                executionInfo: {
+                  type: 'MULTISIG',
+                  nonce: 1,
+                  confirmationsRequired: 2,
+                  confirmationsSubmitted: 0,
+                  missingSigners: owners.map((owner) =>
+                    expect.objectContaining({ value: owner.address }),
+                  ),
+                },
+              }),
+              conflictType: 'None',
+            },
+          ]);
         });
-
-      expect(loggingService.error).toHaveBeenCalledWith({
-        event: 'Recovered address does not match signer',
-        chainId: chainResponse.chainId,
-        safeAddress: safeResponse.address,
-        safeVersion: safeResponse.version,
-        safeTxHash: nonce1.safeTxHash,
-        signerAddress: nonce1.confirmations?.[0].owner,
-        signature: nonce1.confirmations?.[0].signature,
-        type: 'TRANSACTION_VALIDITY',
-        source: 'API',
-      });
+      expect(loggingService.error).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TRANSACTION_VALIDITY' }),
+      );
     });
   });
 });

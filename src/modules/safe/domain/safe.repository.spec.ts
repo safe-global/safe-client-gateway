@@ -2023,6 +2023,7 @@ describe('SafeRepository', () => {
         .with('modified', proposedAt)
         .with('confirmations', [
           safeQueueConfirmationBuilder()
+            .with('owner', faker.helpers.arrayElement(safe.owners))
             .with('created', confirmedLatest)
             .build(),
         ])

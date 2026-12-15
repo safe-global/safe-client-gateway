@@ -166,7 +166,9 @@ describe('Safes V2 Controller Overview', () => {
         [tokenAddress]: { [currency.toLowerCase()]: 12.5 },
         [secondTokenAddress]: { [currency.toLowerCase()]: 10 },
       };
-      const confirmation = confirmationBuilder().build();
+      const confirmation = confirmationBuilder()
+        .with('owner', safeInfo.owners[0])
+        .build();
       const multisigTransactions = [
         safeQueueMultisigTransactionFrom(
           multisigTransactionBuilder()
