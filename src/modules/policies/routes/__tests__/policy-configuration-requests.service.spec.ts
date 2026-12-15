@@ -48,6 +48,7 @@ describe('PolicyConfigurationRequestsService', () => {
     {
       create: vi.fn(),
       findRootsBySafe: vi.fn(),
+      findByRoot: vi.fn(),
       findBySafes: vi.fn(),
       delete: vi.fn(),
     };
@@ -509,7 +510,7 @@ describe('PolicyConfigurationRequestsService', () => {
       .build();
 
     beforeEach(() => {
-      configurationRequestsRepository.findBySafes.mockResolvedValue([stored]);
+      configurationRequestsRepository.findByRoot.mockResolvedValue(stored);
     });
 
     it('should return the configurations stored behind a root, matching it lower-cased', async () => {
@@ -521,14 +522,16 @@ describe('PolicyConfigurationRequestsService', () => {
         root: stored.root,
         configurations: stored.configurations,
       });
-      expect(configurationRequestsRepository.findBySafes).toHaveBeenCalledWith({
+      expect(configurationRequestsRepository.findByRoot).toHaveBeenCalledWith({
         spaceId,
-        safes: [safe],
+        safe,
+        root: stored.root,
       });
     });
 
     it('should reject a root that is not stored', async () => {
       const root = configurationRoot([policyConfigurationBuilder().build()]);
+      configurationRequestsRepository.findByRoot.mockResolvedValue(null);
 
       await expect(target.get({ ...request, root })).rejects.toThrow(
         new HttpExceptionNoLog(
@@ -550,9 +553,7 @@ describe('PolicyConfigurationRequestsService', () => {
         ),
       );
       expect(spaceSafesRepository.existsInSpace).not.toHaveBeenCalled();
-      expect(
-        configurationRequestsRepository.findBySafes,
-      ).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.findByRoot).not.toHaveBeenCalled();
     });
 
     it('should reject a Safe that is not in the space, before reading anything', async () => {
@@ -566,9 +567,7 @@ describe('PolicyConfigurationRequestsService', () => {
           HttpStatus.FORBIDDEN,
         ),
       );
-      expect(
-        configurationRequestsRepository.findBySafes,
-      ).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.findByRoot).not.toHaveBeenCalled();
     });
 
     it('should only read: no plan check, no upstream call, no write', async () => {

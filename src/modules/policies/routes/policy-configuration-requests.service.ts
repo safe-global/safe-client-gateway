@@ -129,15 +129,11 @@ export class PolicyConfigurationRequestsService {
   ): Promise<PolicyConfigurationRequestDto> {
     await this.assertMemberOfSafeSpace(args);
 
-    const root = this.toStoredRoot(args.root);
-    // PLACEHOLDER: reads every request stored for the Safe. The next step
-    // reads the one root.
-    const stored = (
-      await this.configurationRequestsRepository.findBySafes({
-        spaceId: args.spaceId,
-        safes: [args.safe],
-      })
-    ).find((request) => request.root === root);
+    const stored = await this.configurationRequestsRepository.findByRoot({
+      spaceId: args.spaceId,
+      safe: args.safe,
+      root: this.toStoredRoot(args.root),
+    });
     if (!stored) {
       throw new HttpExceptionNoLog(
         PolicyConfigurationRequestsService.ROOT_NOT_STORED_MESSAGE,
