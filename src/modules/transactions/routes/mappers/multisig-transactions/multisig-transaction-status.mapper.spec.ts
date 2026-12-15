@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
@@ -106,6 +107,31 @@ describe('Multisig Transaction status mapper (Unit)', () => {
       .with('modified', new Date('2026-02-19T14:22:02.139Z'))
       .build();
     const safe = { ...safeBuilder().build(), nonce: 47 };
+
+    expect(mapper.mapTransactionStatus(transaction, safe)).toBe(
+      TransactionStatus.AwaitingExecution,
+    );
+  });
+
+  it('should, when an owner confirms the transaction by executing it, return AWAITING_EXECUTION during the indexing grace period', () => {
+    const now = faker.date.recent();
+    vi.setSystemTime(now);
+    const nonce = faker.number.int({ min: 0, max: 1_000 });
+    const confirmations = [confirmationBuilder().build()];
+    const transaction = multisigTransactionBuilder()
+      .with('isExecuted', false)
+      .with('nonce', nonce)
+      .with('confirmations', confirmations)
+      .with('confirmationsRequired', confirmations.length + 1)
+      .with(
+        'modified',
+        new Date(
+          now.getTime() -
+            faker.number.int({ min: 0, max: INDEXING_GRACE_PERIOD_MS - 1 }),
+        ),
+      )
+      .build();
+    const safe = { ...safeBuilder().build(), nonce: nonce + 1 };
 
     expect(mapper.mapTransactionStatus(transaction, safe)).toBe(
       TransactionStatus.AwaitingExecution,

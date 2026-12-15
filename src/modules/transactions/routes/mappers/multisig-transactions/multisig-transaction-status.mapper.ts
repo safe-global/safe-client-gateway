@@ -48,12 +48,13 @@ export class MultisigTransactionStatusMapper {
    * but the Transaction Service has not yet indexed isExecuted for this tx.
    *
    * A transaction is likely pending indexing (not truly cancelled) when:
-   * 1. It already gathered enough confirmations to be executed, AND
+   * 1. It gathered enough confirmations to be executed, counting the executing
+   *    owner, whose confirmation is only stored once the execution is indexed, AND
    * 2. It was modified recently (within the indexing grace period)
    */
   private isLikelyPendingIndexing(transaction: MultisigTransaction): boolean {
     const hasEnoughConfirmations =
-      (transaction.confirmations?.length ?? 0) >=
+      (transaction.confirmations?.length ?? 0) + 1 >=
       transaction.confirmationsRequired;
 
     const recentlyModified =
