@@ -28,12 +28,6 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
   /** How many requests a Space stores, across all its Safes and statuses. */
   countBySpace(spaceId: number): Promise<number>;
 
-  /** The distinct roots stored for {@link args.safe} in one Space. */
-  findRootsBySafe(args: {
-    spaceId: number;
-    safe: SafeRef;
-  }): Promise<Array<Hex>>;
-
   /**
    * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first.
@@ -42,9 +36,6 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     spaceId: number;
     safes: ReadonlyArray<SafeRef>;
   }): Promise<Array<SafePolicyGuardConfiguration>>;
-
-  /** Deletes the request stored under {@link args.root} for a Safe in a Space. */
-  delete(args: { spaceId: number; safe: SafeRef; root: Hex }): Promise<void>;
 
   /**
    * Deletes the rows of one Safe transaction, in every Space holding the
