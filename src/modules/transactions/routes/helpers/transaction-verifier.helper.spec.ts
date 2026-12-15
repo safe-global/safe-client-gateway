@@ -493,6 +493,39 @@ describe('TransactionVerifierHelper', () => {
       });
     });
 
+    it('should throw and log if a signer is not an owner of the Safe', async () => {
+      const chainId = faker.string.numeric();
+      const signer = privateKeyToAccount(generatePrivateKey());
+      const safe = safeBuilder().with('owners', [signer.address]).build();
+      const transaction = await multisigTransactionBuilder()
+        .with('safe', safe.address)
+        .with('isExecuted', false)
+        .with('nonce', safe.nonce)
+        .buildWithConfirmations({
+          chainId,
+          signers: [signer],
+          safe,
+        });
+      safe.owners = [getAddress(faker.finance.ethereumAddress())];
+
+      expect(() => {
+        return target.verifyApiTransaction({ chainId, safe, transaction });
+      }).toThrow(new HttpExceptionNoLog('Invalid signature', 502));
+
+      expect(mockLoggingRepository.error).toHaveBeenCalledTimes(1);
+      expect(mockLoggingRepository.error).toHaveBeenNthCalledWith(1, {
+        event: 'Recovered address does not match signer',
+        chainId,
+        safeAddress: safe.address,
+        safeVersion: safe.version,
+        safeTxHash: transaction.safeTxHash,
+        signerAddress: signer.address,
+        signature: transaction.confirmations?.[0].signature,
+        type: 'TRANSACTION_VALIDITY',
+        source: 'API',
+      });
+    });
+
     it('should not block eth_sign', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(

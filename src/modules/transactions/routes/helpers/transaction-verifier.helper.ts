@@ -291,7 +291,7 @@ export class TransactionVerifierHelper {
         return isAddressEqual(owner, signature.owner);
       });
       if (
-        // We can be certain of no ownership changes as we only verify the queue
+        // The queue mapper drops former owners' confirmations; this guards the transaction-service fallback
         !(isOwner && isAddressEqual(signature.owner, confirmation.owner))
       ) {
         this.logInvalidSignature({

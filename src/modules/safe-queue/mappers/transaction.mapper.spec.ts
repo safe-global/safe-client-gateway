@@ -138,13 +138,14 @@ describe('mapSafeQueueToMultisigTransaction', () => {
 
     it('keeps confirmations of former owners on an executed transaction', () => {
       const formerOwner = getAddress(faker.finance.ethereumAddress());
+      const safe = safeBuilder().build();
       const tx = safeQueueMultisigTransactionBuilder()
         .with('txHash', faker.string.hexadecimal({ length: 64 }) as Hex)
+        .with('nonce', safe.nonce)
         .with('confirmations', [
           safeQueueConfirmationBuilder().with('owner', formerOwner).build(),
         ])
         .build();
-      const safe = safeBuilder().build();
 
       const result = mapSafeQueueToMultisigTransaction(tx, safe);
 
