@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { BadRequestException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 
 const AUTH0_LOGOUT_PATH = '/v2/logout';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -88,7 +89,7 @@ export function getRedirectConfig(
  * @param config - Pre-loaded redirect configuration (from {@link getRedirectConfig}).
  * @param redirectUrl - Optional redirect URL supplied by the client.
  * @returns The resolved absolute URL string.
- * @throws {BadRequestException} If the URL is malformed, ambiguous, carries
+ * @throws {HttpExceptionNoLog} 400 if the URL is malformed, ambiguous, carries
  *   credentials or targets a disallowed scheme, domain or origin.
  */
 export function resolveAndValidateRedirectUrl(
@@ -109,8 +110,10 @@ export function resolveAndValidateRedirectUrl(
     }
     return target.toString();
   } catch {
-    throw new BadRequestException(
+    throw new HttpExceptionNoLog(
       'Invalid redirect URL: must be properly formed and on an allowed domain',
+      HttpStatus.BAD_REQUEST,
+      'Bad Request',
     );
   }
 }

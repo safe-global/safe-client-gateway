@@ -2,13 +2,10 @@
 
 import { createHash } from 'node:crypto';
 import { faker } from '@faker-js/faker';
-import {
-  BadRequestException,
-  ForbiddenException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IAuthRepository } from '#/modules/auth/domain/auth.repository.interface';
 import { oidcAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -854,10 +851,10 @@ describe('OidcAuthService', () => {
       expect(decoded.redirectUrl).toBe(expectedUrl);
     });
 
-    it('should throw BadRequestException for cross-origin redirectUrl', () => {
+    it('should throw a 400 for cross-origin redirectUrl', () => {
       expect(() =>
         target.createOidcAuthorizationRequest('https://evil.com/phish'),
-      ).toThrow(BadRequestException);
+      ).toThrow(HttpExceptionNoLog);
     });
 
     describe('with allowedRedirectDomain, test env', () => {
@@ -921,7 +918,7 @@ describe('OidcAuthService', () => {
       it('should reject a different domain', () => {
         expect(() =>
           domainTarget.createOidcAuthorizationRequest('https://evil.com/phish'),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       it('should reject a domain that only contains the suffix as a substring', () => {
@@ -929,7 +926,7 @@ describe('OidcAuthService', () => {
           domainTarget.createOidcAuthorizationRequest(
             `https://evil-${allowedDomain}/phish`,
           ),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       it('should accept a deeply nested subdomain', () => {
@@ -967,7 +964,7 @@ describe('OidcAuthService', () => {
           domainTarget.createOidcAuthorizationRequest(
             `http://${allowedDomain}/settings`,
           ),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       it('should reject a URL with userinfo even if hostname matches', () => {
@@ -975,7 +972,7 @@ describe('OidcAuthService', () => {
           domainTarget.createOidcAuthorizationRequest(
             `https://attacker.com@${allowedDomain}/phish`,
           ),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       it('should reject a URL with a port', () => {
@@ -983,7 +980,7 @@ describe('OidcAuthService', () => {
           domainTarget.createOidcAuthorizationRequest(
             `https://${allowedDomain}:8080/settings`,
           ),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
     });
 
@@ -1016,7 +1013,7 @@ describe('OidcAuthService', () => {
           prodTarget.createOidcAuthorizationRequest(
             'https://preview.5afe.dev/settings',
           ),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
     });
   });

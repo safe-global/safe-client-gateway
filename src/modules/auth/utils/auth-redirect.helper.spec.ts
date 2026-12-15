@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { BadRequestException } from '@nestjs/common';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
   buildAuth0LogoutBaseUrl,
   getRedirectConfig,
@@ -134,7 +134,23 @@ describe('Auth-redirect helper functions', () => {
         const evilUrl = faker.internet.url({ appendSlash: false });
 
         expect(() => resolveAndValidateRedirectUrl(config, evilUrl)).toThrow(
-          BadRequestException,
+          HttpExceptionNoLog,
+        );
+      });
+
+      it('should answer a rejected URL with a 400 and the Bad Request body', () => {
+        const evilUrl = faker.internet.url({ appendSlash: false });
+
+        expect(() => resolveAndValidateRedirectUrl(config, evilUrl)).toThrow(
+          expect.objectContaining({
+            status: 400,
+            response: {
+              statusCode: 400,
+              error: 'Bad Request',
+              message:
+                'Invalid redirect URL: must be properly formed and on an allowed domain',
+            },
+          }),
         );
       });
 
@@ -144,7 +160,7 @@ describe('Auth-redirect helper functions', () => {
 
         expect(() =>
           resolveAndValidateRedirectUrl(config, subdomainUrl),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
     });
 
@@ -274,7 +290,7 @@ describe('Auth-redirect helper functions', () => {
         },
       ])('should reject $reason', ({ url }) => {
         expect(() => resolveAndValidateRedirectUrl(config, url(host))).toThrow(
-          BadRequestException,
+          HttpExceptionNoLog,
         );
       });
     });
@@ -324,14 +340,14 @@ describe('Auth-redirect helper functions', () => {
         },
       ])('should reject $reason', ({ url }) => {
         expect(() => resolveAndValidateRedirectUrl(config, url())).toThrow(
-          BadRequestException,
+          HttpExceptionNoLog,
         );
       });
 
       it('should reject different domain', () => {
         expect(() =>
           resolveAndValidateRedirectUrl(config, faker.internet.url()),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       describe('loopback exception', () => {
@@ -378,7 +394,7 @@ describe('Auth-redirect helper functions', () => {
           },
         ])('should reject $reason', ({ url }) => {
           expect(() => resolveAndValidateRedirectUrl(config, url())).toThrow(
-            BadRequestException,
+            HttpExceptionNoLog,
           );
         });
 
@@ -394,7 +410,7 @@ describe('Auth-redirect helper functions', () => {
               prodConfig,
               `http://localhost:${faker.internet.port()}`,
             ),
-          ).toThrow(BadRequestException);
+          ).toThrow(HttpExceptionNoLog);
         });
       });
     });

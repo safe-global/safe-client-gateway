@@ -3,7 +3,6 @@
 import { faker } from '@faker-js/faker';
 import {
   BadGatewayException,
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpStatus,
@@ -386,7 +385,7 @@ describe('BillingService', () => {
           authPayload,
           returnUrl: faker.internet.url(),
         }),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(HttpExceptionNoLog);
 
       expect(
         billingRepositoryMock.getCustomerSessionUrl,
@@ -903,7 +902,7 @@ describe('BillingService', () => {
           authPayload,
           returnUrl: faker.internet.url(),
         }),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(HttpExceptionNoLog);
 
       expect(
         billingRepositoryMock.createCheckoutSession,
