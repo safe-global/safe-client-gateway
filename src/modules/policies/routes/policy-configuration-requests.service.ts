@@ -9,7 +9,6 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
-import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
@@ -30,8 +29,8 @@ import type {
   CreatePolicyConfigurationRequestResponse,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
 import type { PolicyConfigurationRequestDto } from '#/modules/policies/routes/entities/policy-configuration-request.dto.entity';
+import type { SpaceSafeRequest } from '#/modules/policies/routes/entities/space-safe-request.entity';
 import { PolicyConfigurationRequestVerifier } from '#/modules/policies/routes/helpers/policy-configuration-request-verifier.helper';
-import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import {
   assertMember,
@@ -41,6 +40,9 @@ import { IMembersRepository } from '#/modules/users/domain/members/members.repos
 
 @Injectable()
 export class PolicyConfigurationRequestsService {
+  private static readonly ROOT_NOT_STORED_MESSAGE =
+    'No configuration request is stored for this root';
+
   private readonly maxPerSpaceSafe: number;
 
   public constructor(
@@ -72,19 +74,12 @@ export class PolicyConfigurationRequestsService {
    * current owner. Re-submitting a stored root is a no-op. Only a workspace
    * whose plan grants `policies` may store one (402 otherwise).
    */
-  public async create(args: {
-    spaceId: Space['id'];
-    safe: SafeRef;
-    authPayload: AuthPayload;
-    payload: CreatePolicyConfigurationRequestPayload;
-  }): Promise<CreatePolicyConfigurationRequestResponse> {
-    const userId = getAuthenticatedUserIdOrFail(args.authPayload);
-    await assertMember(this.membersRepository, args.spaceId, userId);
-    await assertSafeInSpace(this.spaceSafesRepository, {
-      spaceId: args.spaceId,
-      chainId: args.safe.chainId,
-      address: args.safe.address,
-    });
+  public async create(
+    args: SpaceSafeRequest & {
+      payload: CreatePolicyConfigurationRequestPayload;
+    },
+  ): Promise<CreatePolicyConfigurationRequestResponse> {
+    const userId = await this.assertMemberOfSafeSpace(args);
     // Before the payload is read or anything upstream is called. Reads stay
     // ungated, so an allowlist stored under the plan still shows without it.
     await this.entitlements.assertFeatureGranted({
@@ -125,20 +120,32 @@ export class PolicyConfigurationRequestsService {
   }
 
   /**
-   * The configurations stored behind {@link args.root} for a Safe in a Space.
+   * The configurations stored behind {@link args.root} for a Safe in a Space,
+   * for a member of that Space. Reads only CGW's own store, and is not gated
+   * by the plan: configurations stored under it still show without it.
    */
-  public get(_args: {
-    spaceId: Space['id'];
-    safe: SafeRef;
-    authPayload: AuthPayload;
-    root: Hex;
-  }): Promise<PolicyConfigurationRequestDto> {
-    // PLACEHOLDER: no root is found yet. The next step checks the caller and
-    // reads the stored configurations.
-    throw new HttpExceptionNoLog(
-      'No configuration request is stored for this root',
-      HttpStatus.NOT_FOUND,
-    );
+  public async get(
+    args: SpaceSafeRequest & { root: Hex },
+  ): Promise<PolicyConfigurationRequestDto> {
+    await this.assertMemberOfSafeSpace(args);
+
+    const root = this.toStoredRoot(args.root);
+    // PLACEHOLDER: reads every request stored for the Safe. The next step
+    // reads the one root.
+    const stored = (
+      await this.configurationRequestsRepository.findBySafes({
+        spaceId: args.spaceId,
+        safes: [args.safe],
+      })
+    ).find((request) => request.root === root);
+    if (!stored) {
+      throw new HttpExceptionNoLog(
+        PolicyConfigurationRequestsService.ROOT_NOT_STORED_MESSAGE,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    return { root: stored.root, configurations: stored.configurations };
   }
 
   /**
@@ -146,28 +153,17 @@ export class PolicyConfigurationRequestsService {
    * requested, its request rejected or replaced, or expired or invalidated
    * on-chain.
    */
-  public async delete(args: {
-    spaceId: Space['id'];
-    safe: SafeRef;
-    authPayload: AuthPayload;
-    root: Hex;
-  }): Promise<void> {
-    const userId = getAuthenticatedUserIdOrFail(args.authPayload);
-    await assertMember(this.membersRepository, args.spaceId, userId);
-    await assertSafeInSpace(this.spaceSafesRepository, {
-      spaceId: args.spaceId,
-      chainId: args.safe.chainId,
-      address: args.safe.address,
-    });
+  public async delete(args: SpaceSafeRequest & { root: Hex }): Promise<void> {
+    await this.assertMemberOfSafeSpace(args);
 
-    const root: Hex = `0x${args.root.slice(2).toLowerCase()}`;
+    const root = this.toStoredRoot(args.root);
     const stored = await this.configurationRequestsRepository.findRootsBySafe({
       spaceId: args.spaceId,
       safe: args.safe,
     });
     if (!stored.includes(root)) {
       throw new HttpExceptionNoLog(
-        'No configuration request is stored for this root',
+        PolicyConfigurationRequestsService.ROOT_NOT_STORED_MESSAGE,
         HttpStatus.NOT_FOUND,
       );
     }
@@ -177,6 +173,29 @@ export class PolicyConfigurationRequestsService {
       safe: args.safe,
       root,
     });
+  }
+
+  /**
+   * Asserts the caller is a member of the Space, then that the Safe is in it.
+   *
+   * @returns the id of the caller
+   */
+  private async assertMemberOfSafeSpace(
+    args: SpaceSafeRequest,
+  ): Promise<number> {
+    const userId = getAuthenticatedUserIdOrFail(args.authPayload);
+    await assertMember(this.membersRepository, args.spaceId, userId);
+    await assertSafeInSpace(this.spaceSafesRepository, {
+      spaceId: args.spaceId,
+      chainId: args.safe.chainId,
+      address: args.safe.address,
+    });
+    return userId;
+  }
+
+  /** {@link root} as stored: lower-cased, as `keccak256` returns it. */
+  private toStoredRoot(root: Hex): Hex {
+    return `0x${root.slice(2).toLowerCase()}`;
   }
 
   /**

@@ -11,6 +11,7 @@ import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity'
 import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
+import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import type { PolicyIndexerConfigurationRoot } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -498,6 +499,87 @@ describe('PolicyConfigurationRequestsService', () => {
           message: 'Could not read the configuration roots of a Safe',
         }),
       );
+    });
+  });
+
+  describe('get', () => {
+    const stored = safePolicyGuardConfigurationBuilder()
+      .with('chainId', safe.chainId)
+      .with('safeAddress', safe.address)
+      .build();
+
+    beforeEach(() => {
+      configurationRequestsRepository.findBySafes.mockResolvedValue([stored]);
+    });
+
+    it('should return the configurations stored behind a root, matching it lower-cased', async () => {
+      const upperCased: Hex = `0x${stored.root.slice(2).toUpperCase()}`;
+
+      await expect(
+        target.get({ ...request, root: upperCased }),
+      ).resolves.toStrictEqual({
+        root: stored.root,
+        configurations: stored.configurations,
+      });
+      expect(configurationRequestsRepository.findBySafes).toHaveBeenCalledWith({
+        spaceId,
+        safes: [safe],
+      });
+    });
+
+    it('should reject a root that is not stored', async () => {
+      const root = configurationRoot([policyConfigurationBuilder().build()]);
+
+      await expect(target.get({ ...request, root })).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'No configuration request is stored for this root',
+          HttpStatus.NOT_FOUND,
+        ),
+      );
+    });
+
+    it('should reject a caller who is not a member of the space, before reading anything', async () => {
+      membersRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        target.get({ ...request, root: stored.root }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'User is not a member of this workspace',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(spaceSafesRepository.existsInSpace).not.toHaveBeenCalled();
+      expect(
+        configurationRequestsRepository.findBySafes,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should reject a Safe that is not in the space, before reading anything', async () => {
+      spaceSafesRepository.existsInSpace.mockResolvedValue(false);
+
+      await expect(
+        target.get({ ...request, root: stored.root }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Safe is not in this workspace',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(
+        configurationRequestsRepository.findBySafes,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should only read: no plan check, no upstream call, no write', async () => {
+      await target.get({ ...request, root: stored.root });
+
+      expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
+      expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+      expect(verifier.verify).not.toHaveBeenCalled();
+      expect(verifier.assertDiscardable).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
     });
   });
 
