@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { BadRequestException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 
 const AUTH0_LOGOUT_PATH = '/v2/logout';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+const REDIRECT_PROTOCOLS = new Set(['http:', 'https:']);
+// The URL parser turns backslashes into slashes, trims control characters and spaces at the ends, and drops tabs and newlines.
+const AMBIGUOUS_URL_CHARACTERS = /[\\\s\p{Cc}]/u;
 /**
  * Builds the Auth0 {@link https://auth0.com/docs/api/authentication/logout/auth-0-logout}
  * base URL from {@link IConfigurationService}.
@@ -77,15 +81,16 @@ export function getRedirectConfig(
  *
  * - When {@link redirectUrl} is `undefined`, returns
  *   {@link RedirectConfig.postLoginRedirectUri} as-is.
- * - Otherwise, resolves {@link redirectUrl} against the post-login URI
- *   (supporting both absolute and relative paths) and validates the
- *   resulting hostname via {@link isAllowedRedirectUrl}.
+ * - Otherwise, rejects {@link redirectUrl} if it contains a backslash, a
+ *   control character or whitespace, resolves it against the post-login
+ *   URI (supporting both absolute and relative paths) and validates the
+ *   result via {@link isAllowedRedirectUrl}.
  *
  * @param config - Pre-loaded redirect configuration (from {@link getRedirectConfig}).
  * @param redirectUrl - Optional redirect URL supplied by the client.
  * @returns The resolved absolute URL string.
- * @throws {BadRequestException} If the URL is malformed or targets a
- *   disallowed domain/origin.
+ * @throws {HttpExceptionNoLog} 400 if the URL is malformed, ambiguous, carries
+ *   credentials or targets a disallowed scheme, domain or origin.
  */
 export function resolveAndValidateRedirectUrl(
   config: RedirectConfig,
@@ -96,14 +101,19 @@ export function resolveAndValidateRedirectUrl(
   }
 
   try {
+    if (AMBIGUOUS_URL_CHARACTERS.test(redirectUrl)) {
+      throw new Error();
+    }
     const target = new URL(redirectUrl, config.postLoginRedirectUri);
     if (!isAllowedRedirectUrl(target, config)) {
       throw new Error();
     }
     return target.toString();
   } catch {
-    throw new BadRequestException(
+    throw new HttpExceptionNoLog(
       'Invalid redirect URL: must be properly formed and on an allowed domain',
+      HttpStatus.BAD_REQUEST,
+      'Bad Request',
     );
   }
 }
@@ -111,14 +121,17 @@ export function resolveAndValidateRedirectUrl(
 /**
  * Checks whether {@link target} is an allowed redirect destination.
  *
- * **Production** — strict same-origin: the target's origin must exactly
- * match {@link RedirectConfig.postLoginRedirectUri}'s origin.
+ * In every environment, URLs with {@link URL.username} or
+ * {@link URL.password} (e.g. `https://other.example@allowed.example`) and
+ * schemes other than `http:`/`https:` are rejected.
+ *
+ * **Production, or no {@link RedirectConfig.allowedRedirectDomain}** —
+ * strict same-origin: the target's scheme, host and port must exactly match
+ * those of {@link RedirectConfig.postLoginRedirectUri}, compared in their
+ * canonical form ({@link URL.origin}).
  *
  * **Non-production with {@link RedirectConfig.allowedRedirectDomain}** —
- * URLs with {@link URL.username} or {@link URL.password} are always
- * rejected (prevents credential-based open-redirect attacks, e.g.
- * `https://attacker.com@allowed.dev`); beyond that, two hostname classes
- * are allowed:
+ * two hostname classes are allowed:
  *
  * - **Loopback** (`localhost`, `127.0.0.1`, `[::1]`, matched exactly) over
  *   `http:` or `https:` with any port. This is the loopback exception of
@@ -133,21 +146,24 @@ export function resolveAndValidateRedirectUrl(
  * @returns `true` if the redirect target is allowed, `false` otherwise.
  */
 function isAllowedRedirectUrl(target: URL, config: RedirectConfig): boolean {
+  if (
+    target.username ||
+    target.password ||
+    !REDIRECT_PROTOCOLS.has(target.protocol)
+  ) {
+    return false;
+  }
+
   if (config.isProduction || !config.allowedRedirectDomain) {
     return target.origin === new URL(config.postLoginRedirectUri).origin;
   }
 
-  if (target.username || target.password) {
-    return false;
-  }
-
-  const isHttps = target.protocol === 'https:';
   if (LOOPBACK_HOSTNAMES.has(target.hostname)) {
-    return target.protocol === 'http:' || isHttps;
+    return true;
   }
 
   return (
-    isHttps &&
+    target.protocol === 'https:' &&
     !target.port &&
     (target.hostname === config.allowedRedirectDomain ||
       target.hostname.endsWith(`.${config.allowedRedirectDomain}`))
