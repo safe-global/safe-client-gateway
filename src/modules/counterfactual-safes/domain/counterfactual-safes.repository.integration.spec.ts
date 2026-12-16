@@ -5,7 +5,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Repository } from 'typeorm';
 import { DataSource } from 'typeorm';
-import { type Address, getAddress, zeroAddress } from 'viem';
+import { type Address, getAddress, type Hex, zeroAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
@@ -398,21 +398,45 @@ describe('CounterfactualSafesRepository', () => {
       },
     );
 
-    // Clients encode an omitted payment token as the zero address and an omitted
+    // Clients encode an omitted address as the zero address and an omitted
     // payment as 0 in the Safe setup call, so both forms predict the same address.
     it.each([
       {
         name: 'stored omitted and submitted as zero',
-        stored: { paymentToken: null, payment: null },
-        submitted: { paymentToken: zeroAddress, payment: '0' },
+        stored: {
+          fallbackHandler: null,
+          setupTo: null,
+          paymentToken: null,
+          payment: null,
+          paymentReceiver: null,
+        },
+        submitted: {
+          fallbackHandler: zeroAddress,
+          setupTo: zeroAddress,
+          paymentToken: zeroAddress,
+          payment: '0',
+          paymentReceiver: zeroAddress,
+        },
       },
       {
         name: 'stored as zero and submitted omitted',
-        stored: { paymentToken: zeroAddress, payment: '0' },
-        submitted: { paymentToken: null, payment: null },
+        stored: {
+          fallbackHandler: zeroAddress,
+          setupTo: zeroAddress,
+          paymentToken: zeroAddress,
+          payment: '0',
+          paymentReceiver: zeroAddress,
+        },
+        submitted: {
+          fallbackHandler: null,
+          setupTo: null,
+          paymentToken: null,
+          payment: null,
+          paymentReceiver: null,
+        },
       },
     ])(
-      'should share the canonical row when the payment token and payment are $name',
+      'should share the canonical row when the optional setup fields are $name',
       async ({ stored, submitted }) => {
         const user1 = await dbUserRepo.insert({ status: 'ACTIVE' });
         const userId1 = user1.identifiers[0].id as User['id'];
@@ -431,8 +455,7 @@ describe('CounterfactualSafesRepository', () => {
 
         const all = await dbCounterfactualSafeRepo.find();
         expect(all).toHaveLength(1);
-        expect(all[0].paymentToken).toBe(stored.paymentToken);
-        expect(all[0].payment).toBe(stored.payment);
+        expect(all[0]).toMatchObject(stored);
 
         const associations = await dbCounterfactualSafeUserRepo.find({
           relations: { user: true },
@@ -442,6 +465,37 @@ describe('CounterfactualSafesRepository', () => {
         );
       },
     );
+
+    it('should share the canonical row when the setup data differs only in letter case', async () => {
+      const user1 = await dbUserRepo.insert({ status: 'ACTIVE' });
+      const userId1 = user1.identifiers[0].id as User['id'];
+      const user2 = await dbUserRepo.insert({ status: 'ACTIVE' });
+      const userId2 = user2.identifiers[0].id as User['id'];
+      const payload = buildCounterfactualSafePayload();
+      const setupData: Hex = `0x${payload.setupData.slice(2).toLowerCase()}`;
+
+      await counterfactualSafesRepo.create({
+        creatorId: userId1,
+        payload: [{ ...payload, setupData }],
+      });
+      await counterfactualSafesRepo.create({
+        creatorId: userId2,
+        payload: [
+          { ...payload, setupData: `0x${setupData.slice(2).toUpperCase()}` },
+        ],
+      });
+
+      const all = await dbCounterfactualSafeRepo.find();
+      expect(all).toHaveLength(1);
+      expect(all[0].setupData).toBe(setupData);
+
+      const associations = await dbCounterfactualSafeUserRepo.find({
+        relations: { user: true },
+      });
+      expect(associations.map((a) => a.user.id).sort()).toEqual(
+        [userId1, userId2].sort(),
+      );
+    });
   });
 
   describe('findByUserId', () => {
