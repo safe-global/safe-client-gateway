@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import { getLastDayOfMonth } from '#/domain/common/utils/time';
+import {
+  addMonths,
+  getDaysInMonth,
+  toCalendarMonth,
+} from '#/domain/common/utils/time';
 import type { Feature } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/space-subscription.entity';
@@ -119,14 +123,10 @@ export function effectiveEntitlement(args: {
  * Jan 31 + 1 → Feb 28.
  */
 function addMonthsToDate(date: Date, months: number): Date {
-  const targetYear = date.getUTCFullYear();
-  const targetMonth = date.getUTCMonth() + months;
-  const targetDay = Math.min(
-    date.getUTCDate(),
-    getLastDayOfMonth(targetYear, targetMonth).getUTCDate(),
-  );
+  const target = addMonths(toCalendarMonth(date), months);
+  const targetDay = Math.min(date.getUTCDate(), getDaysInMonth(target));
   const shiftedDate = new Date(date);
-  shiftedDate.setUTCFullYear(targetYear, targetMonth, targetDay);
+  shiftedDate.setUTCFullYear(target.year, target.month - 1, targetDay);
   return shiftedDate;
 }
 
