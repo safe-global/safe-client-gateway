@@ -45,16 +45,25 @@ export interface IUsersRepository {
     wallets: Array<Pick<Wallet, 'address' | 'id'>>;
   }>;
 
+  storeAccountAuthorization(binding: string, expiresAt: Date): Promise<void>;
+
+  getAccountAuthorizationExpiration(binding: string): Promise<Date | undefined>;
+
   addWalletToUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
+    authorizationBinding?: string;
   }): Promise<Pick<Wallet, 'id'>>;
 
-  delete(authPayload: AuthPayload): Promise<void>;
+  delete(
+    authPayload: AuthPayload,
+    authorizationBinding?: string,
+  ): Promise<void>;
 
   deleteWalletFromUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
+    authorizationBinding?: string;
   }): Promise<void>;
 
   findByWalletAddressOrFail(address: Address): Promise<User>;

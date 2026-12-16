@@ -12,7 +12,9 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { DB_MAX_SAFE_INTEGER } from '#/domain/common/constants';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
@@ -101,6 +103,7 @@ describe('MembersController', () => {
     const authPayloadDto = siweAuthPayloadDtoBuilder().build();
     const walletResponse = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [`access_token=${jwtService.sign(authPayloadDto)}`])
       .expect(201);
     const userId = walletResponse.body.id;
@@ -260,6 +263,7 @@ describe('MembersController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
 
@@ -331,12 +335,14 @@ describe('MembersController', () => {
 
       const adminUserResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${jwtService.sign(adminAuthPayloadDto)}`])
         .expect(201);
       const adminAccessToken = accessTokenForUserId(adminUserResponse.body.id);
 
       const targetSpaceOwnerResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [
           `access_token=${jwtService.sign(targetSpaceOwnerAuthPayloadDto)}`,
         ])
@@ -852,6 +858,7 @@ describe('MembersController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
 
@@ -1043,6 +1050,7 @@ describe('MembersController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
 
@@ -1385,6 +1393,7 @@ describe('MembersController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
 
@@ -1633,6 +1642,7 @@ describe('MembersController', () => {
       // A real, non-member user to target (exists, but isn't in the space).
       const createUserResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${nonMemberAuthPayload}`])
         .expect(201);
       const userId = createUserResponse.body.id;
@@ -1699,6 +1709,7 @@ describe('MembersController', () => {
 
       const createUserResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
       const userId = createUserResponse.body.id;
@@ -1947,6 +1958,7 @@ describe('MembersController', () => {
 
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(201);
 
@@ -1970,6 +1982,7 @@ describe('MembersController', () => {
 
       const adminUserResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${jwtService.sign(adminAuthPayloadDto)}`])
         .expect(201);
       const accessToken = accessTokenForUserId(adminUserResponse.body.id);

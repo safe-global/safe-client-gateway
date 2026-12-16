@@ -17,7 +17,9 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheService } from '#/datasources/cache/cache.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
@@ -214,6 +216,7 @@ describe('SpaceRelayController', () => {
   }> {
     const walletResponse = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [
         `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
       ])

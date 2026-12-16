@@ -12,6 +12,7 @@ import { MemberEncryptionModule } from '#/modules/users/domain/members/member-en
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
+import { AccountAuthorizationService } from '#/modules/users/routes/account-authorization.service';
 import { UsersController } from '#/modules/users/routes/users.controller';
 import { UsersService } from '#/modules/users/routes/users.service';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
@@ -35,6 +36,7 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
       useClass: MembersRepository,
     },
     UsersService,
+    AccountAuthorizationService,
   ],
   controllers: [UsersController],
   exports: [UsersRepositoryModule, IMembersRepository],

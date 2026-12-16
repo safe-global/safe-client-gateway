@@ -2,7 +2,7 @@
 
 import { faker } from '@faker-js/faker';
 import { UnauthorizedException } from '@nestjs/common';
-import { QueryFailedError } from 'typeorm';
+import { type EntityManager, QueryFailedError } from 'typeorm';
 import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
@@ -234,31 +234,41 @@ describe('UsersRepository', () => {
   });
 
   describe('deleteWalletFromUser', () => {
-    it('should look up ownership by the blind index and delete by the caller plaintext address', async () => {
-      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
-      const walletAddress = getAddress(faker.finance.ethereumAddress());
+    it('matches the encrypted wallet within the authenticated account and deletes its row', async () => {
       const userId = faker.number.int({ min: 1 });
-      const addressIndex = faker.string.alphanumeric(24);
-      walletsRepository.findOneByAddress.mockResolvedValue({
-        user: { id: userId, email: null },
-      } as never);
-      walletsRepository.findOneOrFail.mockResolvedValue({
-        id: faker.number.int({ min: 1 }),
-        address: `kms:v1:${faker.string.alphanumeric(24)}`,
-      } as never);
-      walletEncryptionService.addressIndex.mockReturnValue(addressIndex);
+      const authPayload = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      const signerIndex = faker.string.alphanumeric(24);
+      const walletIndex = faker.string.alphanumeric(24);
+      const walletId = faker.number.int({ min: 1 });
+      const entityManager = {
+        findOne: vi
+          .fn()
+          .mockResolvedValueOnce({ id: userId })
+          .mockResolvedValueOnce({ id: faker.number.int({ min: 1 }) })
+          .mockResolvedValueOnce({ id: walletId }),
+        delete: vi.fn(),
+      };
+      postgresDatabaseService.transaction.mockImplementation((work) =>
+        work(entityManager as unknown as EntityManager),
+      );
+      walletEncryptionService.addressIndex
+        .mockReturnValueOnce(signerIndex)
+        .mockReturnValueOnce(walletIndex);
 
       await target.deleteWalletFromUser({ walletAddress, authPayload });
 
-      expect(walletsRepository.findOneOrFail).toHaveBeenCalledWith({
-        addressIndex,
-        user: { id: userId },
+      expect(entityManager.findOne).toHaveBeenCalledWith(Wallet, {
+        where: { addressIndex: signerIndex, user: { id: userId } },
+        select: { id: true },
       });
-      // deleteByAddress resolves the blind index internally from the plaintext;
-      // the stored row value (possibly ciphertext) must NOT be passed back in.
-      expect(walletsRepository.deleteByAddress).toHaveBeenCalledWith(
-        walletAddress,
-      );
+      expect(entityManager.findOne).toHaveBeenCalledWith(Wallet, {
+        where: { addressIndex: walletIndex, user: { id: userId } },
+        select: { id: true },
+      });
+      expect(entityManager.delete).toHaveBeenCalledWith(Wallet, walletId);
     });
   });
   describe('findOrCreateByExtUserIdAndEmail', () => {

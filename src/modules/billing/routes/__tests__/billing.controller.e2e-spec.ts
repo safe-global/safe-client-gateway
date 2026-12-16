@@ -12,7 +12,9 @@ import {
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import {
   checkoutSessionBuilder,
   checkoutSessionResultBuilder,
@@ -139,6 +141,7 @@ describe('BillingController', () => {
 
     await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [`access_token=${accessToken}`]);
 
     const createSpaceResponse = await request(app.getHttpServer())
@@ -232,6 +235,7 @@ describe('BillingController', () => {
     const otherAccessToken = jwtService.sign(otherAuthPayloadDto);
     await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [`access_token=${otherAccessToken}`]);
 
     await request(app.getHttpServer())
@@ -786,6 +790,7 @@ describe('BillingController', () => {
       );
       await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${otherAccessToken}`]);
 
       await request(app.getHttpServer())

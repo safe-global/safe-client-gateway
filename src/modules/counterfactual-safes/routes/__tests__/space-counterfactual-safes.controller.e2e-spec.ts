@@ -11,10 +11,10 @@ import {
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import configuration from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import { counterfactualSafeBuilder } from '#/modules/counterfactual-safes/datasources/entities/__tests__/counterfactual-safe.entity.db.builder';
@@ -103,15 +103,9 @@ describe('SpaceCounterfactualSafesController', () => {
 
   describe('GET /v1/spaces/:spaceId/counterfactual-safes', () => {
     it('Should return counterfactual safes for a space', async () => {
-      const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const accessToken = jwtService.sign(authPayloadDto);
+      const accessToken = await createWalletUserSession(app, jwtService);
       const chain = chainBuilder().build();
       const cfSafe = buildCounterfactualSafe(chain.chainId);
-
-      // Create user + space
-      await request(app.getHttpServer())
-        .post('/v1/users/wallet')
-        .set('Cookie', [`access_token=${accessToken}`]);
 
       const spaceRes = await request(app.getHttpServer())
         .post('/v1/spaces')
@@ -154,12 +148,7 @@ describe('SpaceCounterfactualSafesController', () => {
     });
 
     it('Should return empty safes for a space with no counterfactual safes', async () => {
-      const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const accessToken = jwtService.sign(authPayloadDto);
-
-      await request(app.getHttpServer())
-        .post('/v1/users/wallet')
-        .set('Cookie', [`access_token=${accessToken}`]);
+      const accessToken = await createWalletUserSession(app, jwtService);
 
       const spaceRes = await request(app.getHttpServer())
         .post('/v1/spaces')
@@ -176,15 +165,10 @@ describe('SpaceCounterfactualSafesController', () => {
     });
 
     it('Should return 403 for a non-member', async () => {
-      const authPayloadDto1 = siweAuthPayloadDtoBuilder().build();
-      const accessToken1 = jwtService.sign(authPayloadDto1);
-      const authPayloadDto2 = siweAuthPayloadDtoBuilder().build();
-      const accessToken2 = jwtService.sign(authPayloadDto2);
+      const accessToken1 = await createWalletUserSession(app, jwtService);
+      const accessToken2 = await createWalletUserSession(app, jwtService);
 
       // User 1 creates a space
-      await request(app.getHttpServer())
-        .post('/v1/users/wallet')
-        .set('Cookie', [`access_token=${accessToken1}`]);
 
       const spaceRes = await request(app.getHttpServer())
         .post('/v1/spaces')
@@ -193,9 +177,6 @@ describe('SpaceCounterfactualSafesController', () => {
       const spaceId = spaceRes.body.uuid as string;
 
       // User 2 tries to access
-      await request(app.getHttpServer())
-        .post('/v1/users/wallet')
-        .set('Cookie', [`access_token=${accessToken2}`]);
 
       await request(app.getHttpServer())
         .get(`/v1/spaces/${spaceId}/counterfactual-safes`)
@@ -210,15 +191,10 @@ describe('SpaceCounterfactualSafesController', () => {
     });
 
     it('Should only return safes that are both in the space and counterfactual', async () => {
-      const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const accessToken = jwtService.sign(authPayloadDto);
+      const accessToken = await createWalletUserSession(app, jwtService);
       const chain = chainBuilder().build();
       const cfSafe = buildCounterfactualSafe(chain.chainId);
       const deployedAddress = getAddress(faker.finance.ethereumAddress());
-
-      await request(app.getHttpServer())
-        .post('/v1/users/wallet')
-        .set('Cookie', [`access_token=${accessToken}`]);
 
       const spaceRes = await request(app.getHttpServer())
         .post('/v1/spaces')

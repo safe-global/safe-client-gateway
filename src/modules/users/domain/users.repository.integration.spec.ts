@@ -36,6 +36,7 @@ import { SpaceSafe } from '#/modules/spaces/datasources/safes/entities/space-saf
 import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import type { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
@@ -76,7 +77,14 @@ describe('UsersRepository', () => {
       database: testDatabaseName,
     }),
     migrationsTableName: testConfiguration.db.orm.migrationsTableName,
-    entities: [Member, Space, SpaceSafe, User, Wallet],
+    entities: [
+      AccountAuthorizationChallenge,
+      Member,
+      Space,
+      SpaceSafe,
+      User,
+      Wallet,
+    ],
   });
 
   beforeAll(async () => {
@@ -495,7 +503,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -507,6 +514,10 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await usersRepository.addWalletToUser({
         authPayload,
         walletAddress,
@@ -586,7 +597,6 @@ describe('UsersRepository', () => {
         .ethereumAddress()
         .toLowerCase();
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -598,6 +608,10 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await usersRepository.addWalletToUser({
         authPayload,
         walletAddress: nonChecksummedAddress as Address,
@@ -683,7 +697,7 @@ describe('UsersRepository', () => {
 
     const authPayloadFor = (userId: User['id']): AuthPayload =>
       new AuthPayload(
-        siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
+        oidcAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
       );
 
     it('should delete a user and their wallets', async () => {
@@ -741,8 +755,11 @@ describe('UsersRepository', () => {
       const spaceId = await insertSpace();
       await insertMember({ userId, spaceId, role: 'ADMIN', status: 'ACTIVE' });
 
+      const binding = faker.string.hexadecimal({ length: 64, prefix: '' });
+      const expiresAt = faker.date.soon();
+      await usersRepository.storeAccountAuthorization(binding, expiresAt);
       await expect(
-        usersRepository.delete(authPayloadFor(userId)),
+        usersRepository.delete(authPayloadFor(userId), binding),
       ).rejects.toThrow(
         new ConflictException(
           'Cannot delete account while last admin of a workspace.',
@@ -750,6 +767,9 @@ describe('UsersRepository', () => {
       );
 
       await expect(dbUserRepository.find()).resolves.toHaveLength(1);
+      await expect(
+        usersRepository.getAccountAuthorizationExpiration(binding),
+      ).resolves.toEqual(expiresAt);
       await expect(dbMemberRepository.find()).resolves.toHaveLength(1);
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
@@ -855,7 +875,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -875,6 +894,10 @@ describe('UsersRepository', () => {
       });
       await expect(dbWalletRepository.find()).resolves.toHaveLength(2);
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userId),
+      });
       await usersRepository.deleteWalletFromUser({
         walletAddress,
         authPayload,
@@ -908,7 +931,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -920,6 +942,10 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await expect(
         usersRepository.deleteWalletFromUser({
           walletAddress,

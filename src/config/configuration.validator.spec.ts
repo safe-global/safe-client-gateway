@@ -131,6 +131,32 @@ describe('Configuration validator', () => {
     },
   );
 
+  it('accepts a list of exact account mutation origins and a short approval lifetime', () => {
+    const origin = faker.internet.url({ appendSlash: false });
+    expect(
+      RootConfigurationSchema.safeParse({
+        ...validConfiguration,
+        AUTH_ACCOUNT_MUTATION_ORIGINS: `${origin}, ${new URL(origin).protocol}//${faker.internet.domainName()}:8443`,
+        AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS: '300',
+      }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    { AUTH_ACCOUNT_MUTATION_ORIGINS: 'https://*.example.com' },
+    { AUTH_ACCOUNT_MUTATION_ORIGINS: 'https://safe.example.com/welcome' },
+    { AUTH_ACCOUNT_MUTATION_ORIGINS: 'null' },
+    { AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS: '0' },
+    { AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS: '901' },
+  ])('rejects invalid account authorization settings %o', (overrides) => {
+    expect(
+      RootConfigurationSchema.safeParse({
+        ...validConfiguration,
+        ...overrides,
+      }).success,
+    ).toBe(false);
+  });
+
   it('should detect an invalid LOG_LEVEL configuration in production environment', () => {
     process.env.NODE_ENV = 'production';
     const invalidConfiguration: Record<string, unknown> = {
