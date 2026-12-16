@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import {
-  BadRequestException,
-  ForbiddenException,
-  HttpStatus,
-} from '@nestjs/common';
+import { ForbiddenException, HttpStatus } from '@nestjs/common';
 import type { Hex } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -635,10 +631,22 @@ describe('AuthService', () => {
       expect(result).toBe(postLoginRedirectUri);
     });
 
-    it('should throw BadRequestException for cross-origin redirect_url', () => {
+    it('should throw a 400 for a redirect_url with credentials on the post-login origin', () => {
+      authRepositoryMock.decodeTokenWithoutVerification.mockReturnValue(
+        oidcAuthPayloadDtoBuilder().build() as JwtPayloadWithClaims<AuthPayloadDto>,
+      );
+      const { protocol, host } = new URL(postLoginRedirectUri);
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/${faker.word.noun()}`;
+
+      expect(() =>
+        target.getLogoutRedirectUrl(faker.string.alphanumeric(), redirectUrl),
+      ).toThrow(HttpExceptionNoLog);
+    });
+
+    it('should throw a 400 for cross-origin redirect_url', () => {
       expect(() =>
         target.getLogoutRedirectUrl(undefined, 'https://evil.com'),
-      ).toThrow(BadRequestException);
+      ).toThrow(HttpExceptionNoLog);
     });
   });
 });

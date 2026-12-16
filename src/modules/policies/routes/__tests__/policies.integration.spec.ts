@@ -51,6 +51,7 @@ import {
   requestConfigurationEncoder,
   setModuleGuardEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import {
   rawIndexerConfigurationRootBuilder,
@@ -102,6 +103,10 @@ const MILLISECONDS_IN_MINUTE = 60_000;
 const POLYGON_CHAIN_ID = '137';
 const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(SEPOLIA_CHAIN_ID),
+);
+// The ERC20TransferPolicy of the policy-engine deployment CGW recognises.
+const ERC20_TRANSFER_POLICY = getAddress(
+  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
 );
 
 function randomSepoliaMultiSendAddress(): Address {
@@ -215,6 +220,8 @@ describe('Space Policies Controller', () => {
       /** Makes the delegates endpoint fail, leaving every other stub intact. */
       delegatesUnavailable?: boolean;
       queuedTransactions?: Array<MultisigTransaction>;
+      /** The Safe's executed transactions, as the Transaction Service lists them. */
+      executedTransactions?: Array<MultisigTransaction>;
       tokens?: Array<Token>;
       tokenNotFoundAddresses?: Array<string>;
       /** The transaction-guard slot; the guard under test unless given. */
@@ -230,6 +237,7 @@ describe('Space Policies Controller', () => {
     const moduleGuard = args.moduleGuard ?? zeroAddress;
     const delegates = args.delegates ?? [];
     const queuedTransactions = args.queuedTransactions ?? [];
+    const executedTransactions = args.executedTransactions ?? [];
     const tokens = args.tokens ?? [];
     const tokenNotFoundAddresses = args.tokenNotFoundAddresses ?? [];
     const safeBase = (): ReturnType<typeof safeBuilder> => {
@@ -308,6 +316,23 @@ describe('Space Policies Controller', () => {
                     SEPOLIA_CHAIN_ID,
                   ).build(),
                 ),
+              )
+              .with('next', null)
+              .build(),
+          ),
+          status: 200,
+        });
+      }
+      if (
+        url ===
+        `${txServiceUrl}/api/v2/safes/${safeAddress}/multisig-transactions/`
+      ) {
+        return Promise.resolve({
+          data: rawify(
+            pageBuilder()
+              .with(
+                'results',
+                executedTransactions.map(multisigTransactionToJson),
               )
               .with('next', null)
               .build(),
@@ -2020,13 +2045,63 @@ describe('Space Policies Controller', () => {
           status: 'ready',
           safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
           guard,
-          configurations: configureImmediately.build().configurations,
+          configurations: withNullTokenMetadata(
+            configureImmediately.build().configurations,
+          ),
           transaction: expect.objectContaining({
             safeTxHash: transaction.safeTxHash,
             confirmations: 2,
             confirmationsRequired: threshold,
           }),
         },
+      ]);
+    });
+
+    it("should attach the token's metadata to an ERC20 transfer allowlist being configured", async () => {
+      const [token, unknownToken] = [
+        erc20TokenBuilder().build(),
+        erc20TokenBuilder().build(),
+      ];
+      const [allowlist, unknownAllowlist] = [token, unknownToken].map(
+        ({ address }) =>
+          policyConfigurationBuilder()
+            .with('target', address)
+            .with('policy', ERC20_TRANSFER_POLICY)
+            .build(),
+      );
+      const transaction = queued({
+        to: guard,
+        data: configureImmediatelyEncoder()
+          .with('configurations', [allowlist, unknownAllowlist])
+          .encode(),
+        confirmations: 1,
+      });
+      mockUpstream({
+        threshold,
+        guard: zeroAddress,
+        queuedTransactions: [transaction],
+        tokens: [token],
+        tokenNotFoundAddresses: [unknownToken.address],
+      });
+      mockIndexer(rawPolicyIndexerResponse());
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      const body = await getPending({
+        accessToken,
+        spaceId,
+        types: PolicyType.Erc20Transfer,
+      });
+
+      expect(body).toEqual([
+        expect.objectContaining({
+          kind: 'immediate-guard-policies',
+          configurations: [
+            { ...allowlist, tokenMetadata: token },
+            { ...unknownAllowlist, tokenMetadata: null },
+          ],
+        }),
       ]);
     });
 
@@ -2142,6 +2217,192 @@ describe('Space Policies Controller', () => {
     });
   });
 
+  describe('GET /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root', () => {
+    function requestUrl(spaceId: string, root: string): string {
+      return `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`;
+    }
+
+    /** Stores a request for `safeAddress` in the space. */
+    async function storeRequest(args: {
+      accessToken: string;
+      spaceId: string;
+      safe: Safe;
+    }): Promise<Awaited<ReturnType<typeof payload>>> {
+      const stored = await payload({ safe: args.safe });
+      await request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${args.spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
+        )
+        .set('Cookie', [`access_token=${args.accessToken}`])
+        .send(stored.body)
+        .expect(201);
+      return stored;
+    }
+
+    function anUnstoredRoot(): Hex {
+      return configurationRoot(unverifiedBody().configurations);
+    }
+
+    it('should return the configurations stored behind a root, in any casing of it', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await storeRequest({ accessToken, spaceId, safe });
+      const expected = { root, configurations: body.configurations };
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(expected);
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, `0x${root.slice(2).toUpperCase()}`))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(expected);
+    });
+
+    it('should serve the read from the store alone, changing nothing', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root } = await storeRequest({ accessToken, spaceId, safe });
+      const repository =
+        app.get<ISafePolicyGuardConfigurationRequestsRepository>(
+          ISafePolicyGuardConfigurationRequestsRepository,
+        );
+      const create = vi.spyOn(repository, 'create');
+      const remove = vi.spyOn(repository, 'delete');
+      networkService.get.mockClear();
+      networkService.post.mockClear();
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      // Still stored: a second read answers the same.
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      expect(create).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(networkService.get).not.toHaveBeenCalled();
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
+    it('should still serve a request stored under the plan once the plan no longer grants policies', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId, id } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await storeRequest({ accessToken, spaceId, safe });
+      await dropPlan(id);
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect({ root, configurations: body.configurations });
+    });
+
+    it('should return 404 for a root that is not stored', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(404)
+        .expect({
+          statusCode: 404,
+          message: 'No configuration request is stored for this root',
+        });
+    });
+
+    it('should not serve a root another space stores for the same Safe', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const owning = await createSpaceWithSafe({ withSafe: true });
+      const other = await createSpaceWithSafe({ withSafe: true });
+      const { root } = await storeRequest({ ...owning, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(other.spaceId, root))
+        .set('Cookie', [`access_token=${other.accessToken}`])
+        .expect(404);
+    });
+
+    it('should return 403 for a caller who is not a member of the space', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const owning = await createSpaceWithSafe({ withSafe: true });
+      const outsider = await createSpaceWithSafe({ withSafe: true });
+      const { root } = await storeRequest({ ...owning, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(owning.spaceId, root))
+        .set('Cookie', [`access_token=${outsider.accessToken}`])
+        .expect(403)
+        .expect({
+          statusCode: 403,
+          message: 'User is not a member of this workspace',
+        });
+    });
+
+    it('should return 403 for a safe that is not in the space', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: false,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(403)
+        .expect({
+          statusCode: 403,
+          message: 'Safe is not in this workspace',
+        });
+    });
+
+    it('should return 403 without authentication', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root } = await storeRequest({ accessToken, spaceId, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .expect(403);
+    });
+
+    it('should return 422 for a root that is not 32 bytes', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, '0x1234'))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(422);
+    });
+
+    it('should return 400 for an invalid space identifier', async () => {
+      mockUpstream();
+      const { accessToken } = await createSpaceWithSafe({ withSafe: true });
+
+      await request(app.getHttpServer())
+        .get(requestUrl('not-a-uuid', anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(400);
+    });
+  });
+
   describe('DELETE /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root', () => {
     /** Stores a request for `safeAddress` and returns its root. */
     async function storeRequest(args: {
@@ -2176,7 +2437,30 @@ describe('Space Policies Controller', () => {
         .map((item) => item.root);
     }
 
-    it('should delete a stored request, then report it as gone', async () => {
+    /** The Sepolia Safe's root on the known guard, its window closing `expiresIn` seconds from now. */
+    function anOnChainRoot(args: {
+      root: Hex;
+      status: string;
+      expiresIn: number;
+    }): ReturnType<
+      ReturnType<typeof rawIndexerConfigurationRootBuilder>['build']
+    > {
+      const now = Math.floor(Date.now() / 1_000);
+      return rawIndexerConfigurationRootBuilder()
+        .with('chainId', Number(SEPOLIA_CHAIN_ID))
+        .with('safe', safeAddress)
+        .with('guard', knownSafePolicyGuard)
+        .with('root', args.root)
+        .with(
+          'readyAt',
+          String(now - faker.number.int({ min: 1, max: 86_400 })),
+        )
+        .with('expiresAt', String(now + args.expiresIn))
+        .with('status', args.status)
+        .build();
+    }
+
+    it('should delete a request whose transaction left the queue unexecuted, then report it as gone', async () => {
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
       mockIndexer(rawPolicyIndexerResponse());
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -2199,7 +2483,7 @@ describe('Space Policies Controller', () => {
         .expect(404);
     });
 
-    it('should delete a queued root, which stays pending without configurations', async () => {
+    it('should refuse to delete a root requested by a queued transaction, keeping its configurations', async () => {
       const queuedTransactions: Array<MultisigTransaction> = [];
       const safe = mockUpstream({
         guard: knownSafePolicyGuard,
@@ -2219,7 +2503,17 @@ describe('Space Policies Controller', () => {
           `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
         )
         .set('Cookie', [`access_token=${accessToken}`])
-        .expect(204);
+        .expect(409)
+        .expect(({ body }) =>
+          expect(body).toEqual(
+            expect.objectContaining({
+              statusCode: 409,
+              message:
+                "The configuration root is requested by a transaction in the Safe's queue: reject or replace it before discarding the configurations",
+              code: 'ROOT_QUEUED',
+            }),
+          ),
+        );
       const { body: pending } = await request(app.getHttpServer())
         .get(`/v1/spaces/${spaceId}/policies/pending`)
         .query({ types: Object.values(PolicyType).join(',') })
@@ -2229,10 +2523,122 @@ describe('Space Policies Controller', () => {
         expect.objectContaining({
           root,
           status: 'configuration-in-signing',
-          configurations: null,
+          configurations: stored.body.configurations.map((configuration) => ({
+            ...configuration,
+            tokenMetadata: null,
+          })),
         }),
       ]);
     });
+
+    it('should refuse to delete a root requested by a transaction executed moments ago, before the indexer sees it', async () => {
+      const executedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        executedTransactions,
+      });
+      mockIndexer(rawPolicyIndexerResponse());
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      const root = await storeRequest({ accessToken, spaceId, safe, stored });
+      executedTransactions.push({
+        ...stored.transaction,
+        isExecuted: true,
+        isSuccessful: true,
+        executionDate: new Date(),
+      });
+
+      await request(app.getHttpServer())
+        .delete(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(409)
+        .expect(({ body }) =>
+          expect(body).toEqual(
+            expect.objectContaining({
+              statusCode: 409,
+              message:
+                'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+              code: 'ROOT_ON_CHAIN',
+            }),
+          ),
+        );
+    });
+
+    it.each([
+      [
+        'pending inside its window',
+        'PENDING',
+        faker.number.int({ min: 60, max: 86_400 }),
+      ],
+      ['applied', 'APPLIED', -faker.number.int({ min: 1, max: 86_400 })],
+    ])(
+      'should refuse to delete a root %s on the policy guard',
+      async (_, status, expiresIn) => {
+        const safe = mockUpstream({ guard: knownSafePolicyGuard });
+        mockIndexer(rawPolicyIndexerResponse());
+        const { accessToken, spaceId } = await createSpaceWithSafe({
+          withSafe: true,
+        });
+        const root = await storeRequest({ accessToken, spaceId, safe });
+        mockIndexer(
+          rawPolicyIndexerResponse({
+            ConfigurationRoot: [anOnChainRoot({ root, status, expiresIn })],
+          }),
+        );
+
+        await request(app.getHttpServer())
+          .delete(
+            `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
+          )
+          .set('Cookie', [`access_token=${accessToken}`])
+          .expect(409)
+          .expect(({ body }) =>
+            expect(body).toEqual(
+              expect.objectContaining({
+                statusCode: 409,
+                message:
+                  'The configuration root is pending or applied on the policy guard, so its configurations cannot be discarded',
+                code: 'ROOT_ON_CHAIN',
+              }),
+            ),
+          );
+      },
+    );
+
+    it.each([
+      [
+        'pending past its window',
+        'PENDING',
+        -faker.number.int({ min: 1, max: 86_400 }),
+      ],
+      ['invalidated', 'INVALIDATED', faker.number.int({ min: 1, max: 86_400 })],
+    ])(
+      'should delete a root %s on the policy guard',
+      async (_, status, expiresIn) => {
+        const safe = mockUpstream({ guard: knownSafePolicyGuard });
+        mockIndexer(rawPolicyIndexerResponse());
+        const { accessToken, spaceId } = await createSpaceWithSafe({
+          withSafe: true,
+        });
+        const root = await storeRequest({ accessToken, spaceId, safe });
+        mockIndexer(
+          rawPolicyIndexerResponse({
+            ConfigurationRoot: [anOnChainRoot({ root, status, expiresIn })],
+          }),
+        );
+
+        await request(app.getHttpServer())
+          .delete(
+            `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
+          )
+          .set('Cookie', [`access_token=${accessToken}`])
+          .expect(204);
+      },
+    );
 
     it('should return 422 for a root that is not 32 bytes', async () => {
       mockUpstream();

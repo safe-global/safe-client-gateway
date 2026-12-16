@@ -16,10 +16,18 @@ import configuration from '#/config/entities/__tests__/configuration';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
+import {
+  zerionAttributesBuilder,
+  zerionBalanceBuilder,
+  zerionFungibleInfoBuilder,
+  zerionImplementationBuilder,
+} from '#/modules/balances/datasources/entities/__tests__/zerion-balance.entity.builder';
+import type { ZerionBalance } from '#/modules/balances/datasources/entities/zerion-balance.entity';
 import { balanceBuilder } from '#/modules/balances/domain/entities/__tests__/balance.builder';
 import { balanceTokenBuilder } from '#/modules/balances/domain/entities/__tests__/balance.token.builder';
 import { DEFAULT_TOKEN_LIST_FEATURE } from '#/modules/balances/domain/trusted-token-list.helper';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
+import { PositionType } from '#/modules/positions/domain/entities/position-type.entity';
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -36,11 +44,38 @@ const zerionChains = (
     attributes: { external_id: numberToHex(chainId), name: id, icon: null },
   })),
 });
+const rowValues = (count: number): Array<number> =>
+  faker.helpers.uniqueArray(
+    () => faker.number.int({ min: 1, max: 1_000_000 }),
+    count,
+  );
 const zerionChainsResponse = zerionChains({
   ethereum: 1,
   polygon: 137,
   base: 8453,
 });
+
+/** A trusted wallet row of Zerion GET /v1/wallets/{address}/positions/ on the given network. */
+const zerionRow = (network: string, value: number): ZerionBalance =>
+  zerionBalanceBuilder()
+    .with(
+      'attributes',
+      zerionAttributesBuilder()
+        .with('value', value)
+        .with('position_type', PositionType.wallet)
+        .with('flags', { displayable: true, is_trash: false })
+        .with(
+          'fungible_info',
+          zerionFungibleInfoBuilder()
+            .with('implementations', [
+              zerionImplementationBuilder().with('chain_id', network).build(),
+            ])
+            .build(),
+        )
+        .build(),
+    )
+    .with('relationships', { chain: { data: { type: 'chains', id: network } } })
+    .build();
 
 describe('Safes V2 Controller Overview', () => {
   let app: INestApplication<Server>;
@@ -298,30 +333,21 @@ describe('Safes V2 Controller Overview', () => {
       expect(networkService.get).not.toHaveBeenCalled();
     });
 
-    it('should use Zerion wallet portfolio API for Zerion-enabled chains', async () => {
+    it('should value Zerion-listed chains from the portfolio snapshot', async () => {
       const chain = chainBuilder()
         .with('chainId', zerionChainId)
         .with('isTestnet', false)
         .build();
       const safeInfo = safeBuilder().with('threshold', 2).build();
       const currency = 'USD';
+      const [ethereumValue, polygonValue, baseValue] = rowValues(3);
 
-      // Mock Zerion wallet portfolio response
-      const zerionPortfolioResponse = {
-        data: {
-          type: 'portfolio',
-          id: safeInfo.address,
-          attributes: {
-            total: {
-              positions: 10000.0,
-            },
-            positions_distribution_by_chain: {
-              ethereum: 5000.0,
-              polygon: 2500.0,
-              base: 2500.0,
-            },
-          },
-        },
+      const zerionPositionsResponse = {
+        data: [
+          zerionRow('ethereum', ethereumValue),
+          zerionRow('polygon', polygonValue),
+          zerionRow('base', baseValue),
+        ],
       };
 
       const walletAddress = getAddress(faker.finance.ethereumAddress());
@@ -348,9 +374,9 @@ describe('Safes V2 Controller Overview', () => {
           case `${chain.transactionService}/api/v1/safes/${safeInfo.address}/`: {
             return Promise.resolve({ data: rawify(safeInfo), status: 200 });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`: {
             return Promise.resolve({
-              data: rawify(zerionPortfolioResponse),
+              data: rawify(zerionPositionsResponse),
               status: 200,
             });
           }
@@ -392,22 +418,21 @@ describe('Safes V2 Controller Overview', () => {
                 name: null,
                 logoUri: null,
               })),
-              fiatTotal: '2500',
+              fiatTotal: String(polygonValue),
               queued: 1,
               awaitingConfirmation: 1,
             },
           ]),
         );
 
-      // Verify Zerion portfolio API was called
       expect(networkService.get).toHaveBeenCalledWith(
         expect.objectContaining({
-          url: expect.stringContaining('/portfolio'),
+          url: `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`,
         }),
       );
     });
 
-    it('fetches the wallet portfolio once for a Safe on multiple Zerion chains', async () => {
+    it('fetches the portfolio snapshot once for a Safe on multiple Zerion chains', async () => {
       const polygonChain = chainBuilder()
         .with('chainId', '137')
         .with('isTestnet', false)
@@ -418,18 +443,13 @@ describe('Safes V2 Controller Overview', () => {
         .build();
       const safeInfo = safeBuilder().build();
 
-      const zerionPortfolioResponse = {
-        data: {
-          type: 'portfolio',
-          id: safeInfo.address,
-          attributes: {
-            total: { positions: 7500.0 },
-            positions_distribution_by_chain: {
-              ethereum: 5000.0,
-              polygon: 2500.0,
-            },
-          },
-        },
+      const [ethereumValue, polygonValue] = rowValues(2);
+
+      const zerionPositionsResponse = {
+        data: [
+          zerionRow('ethereum', ethereumValue),
+          zerionRow('polygon', polygonValue),
+        ],
       };
       const queuedTransactions = pageBuilder()
         .with('results', [])
@@ -452,10 +472,10 @@ describe('Safes V2 Controller Overview', () => {
           case `${ethereumChain.transactionService}/api/v1/safes/${safeInfo.address}/`: {
             return Promise.resolve({ data: rawify(safeInfo), status: 200 });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`: {
             portfolioCallCount += 1;
             return Promise.resolve({
-              data: rawify(zerionPortfolioResponse),
+              data: rawify(zerionPositionsResponse),
               status: 200,
             });
           }
@@ -487,10 +507,10 @@ describe('Safes V2 Controller Overview', () => {
           expect(
             body.find((o: { chainId: string }) => o.chainId === '137')
               ?.fiatTotal,
-          ).toBe('2500');
+          ).toBe(String(polygonValue));
           expect(
             body.find((o: { chainId: string }) => o.chainId === '1')?.fiatTotal,
-          ).toBe('5000');
+          ).toBe(String(ethereumValue));
         });
 
       // The portfolio is per-wallet: one identity ⇒ exactly one network fetch.
@@ -603,10 +623,10 @@ describe('Safes V2 Controller Overview', () => {
         }),
       );
 
-      // Verify Zerion portfolio API was NOT called
+      // Verify the Zerion /positions snapshot was NOT fetched
       expect(testNetworkService.get).not.toHaveBeenCalledWith(
         expect.objectContaining({
-          url: expect.stringContaining('/portfolio'),
+          url: expect.stringContaining('/positions/'),
         }),
       );
 
@@ -805,27 +825,17 @@ describe('Safes V2 Controller Overview', () => {
         });
     });
 
-    it('should degrade a Safe whose Zerion portfolio fails to the balances repository and keep the others', async () => {
+    it('should degrade a Safe whose portfolio snapshot fails to the balances repository and keep the others', async () => {
       const chain = chainBuilder()
         .with('chainId', zerionChainId)
         .with('isTestnet', false)
         .build();
       const safeInfo1 = safeBuilder().build();
       const safeInfo2 = safeBuilder().build();
+      const [polygonValue] = rowValues(1);
 
-      const zerionPortfolioResponse = {
-        data: {
-          type: 'portfolio',
-          id: safeInfo2.address,
-          attributes: {
-            total: {
-              positions: 5000.0,
-            },
-            positions_distribution_by_chain: {
-              polygon: 2500.0,
-            },
-          },
-        },
+      const zerionPositionsResponse = {
+        data: [zerionRow('polygon', polygonValue)],
       };
 
       const queuedTransactions = pageBuilder()
@@ -854,7 +864,7 @@ describe('Safes V2 Controller Overview', () => {
           case `${chain.transactionService}/api/v1/safes/${safeInfo2.address}/`: {
             return Promise.resolve({ data: rawify(safeInfo2), status: 200 });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo1.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo1.address}/positions/`: {
             // Simulate Zerion API failure for first Safe
             return Promise.reject(new Error('Zerion API error'));
           }
@@ -870,9 +880,9 @@ describe('Safes V2 Controller Overview', () => {
               status: 200,
             });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo2.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo2.address}/positions/`: {
             return Promise.resolve({
-              data: rawify(zerionPortfolioResponse),
+              data: rawify(zerionPositionsResponse),
               status: 200,
             });
           }
@@ -903,7 +913,10 @@ describe('Safes V2 Controller Overview', () => {
           // safeInfo1 degrades to the balances fallback, safeInfo2 keeps its Zerion value
           expect(body).toMatchObject([
             { address: { value: safeInfo1.address }, fiatTotal: '100' },
-            { address: { value: safeInfo2.address }, fiatTotal: '2500' },
+            {
+              address: { value: safeInfo2.address },
+              fiatTotal: String(polygonValue),
+            },
           ]);
         });
     });
@@ -935,7 +948,7 @@ describe('Safes V2 Controller Overview', () => {
           case `${chain.transactionService}/api/v1/safes/${safeInfo.address}/`: {
             return Promise.resolve({ data: rawify(safeInfo), status: 200 });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`: {
             // Return invalid response that will fail schema validation
             return Promise.resolve({
               data: rawify(invalidZerionResponse),
@@ -979,19 +992,8 @@ describe('Safes V2 Controller Overview', () => {
       const safeInfo = safeBuilder().build();
       const currency = 'USD';
 
-      const zerionPortfolioResponse = {
-        data: {
-          type: 'portfolio',
-          id: safeInfo.address,
-          attributes: {
-            total: {
-              positions: 5000.0,
-            },
-            positions_distribution_by_chain: {
-              polygon: 5000.0,
-            },
-          },
-        },
+      const zerionPositionsResponse = {
+        data: [zerionRow('polygon', faker.number.int({ min: 1 }))],
       };
 
       const queuedTransactions = pageBuilder()
@@ -1007,9 +1009,9 @@ describe('Safes V2 Controller Overview', () => {
           case `${chain.transactionService}/api/v1/safes/${safeInfo.address}/`: {
             return Promise.resolve({ data: rawify(safeInfo), status: 200 });
           }
-          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/portfolio`: {
+          case `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`: {
             return Promise.resolve({
-              data: rawify(zerionPortfolioResponse),
+              data: rawify(zerionPositionsResponse),
               status: 200,
             });
           }
@@ -1037,10 +1039,9 @@ describe('Safes V2 Controller Overview', () => {
         )
         .expect(200);
 
-      // Verify Zerion portfolio API was called with filter[trash] parameter
       expect(networkService.get).toHaveBeenCalledWith(
         expect.objectContaining({
-          url: expect.stringContaining('/portfolio'),
+          url: `${zerionBaseUri}/v1/wallets/${safeInfo.address}/positions/`,
           networkRequest: expect.objectContaining({
             params: expect.objectContaining({
               'filter[trash]': 'only_non_trash',
@@ -1132,10 +1133,10 @@ describe('Safes V2 Controller Overview', () => {
           url: `${chain.transactionService}/api/v1/safes/${safeInfo.address}/balances/`,
         }),
       );
-      // Verify Zerion portfolio API was NOT called
+      // Verify the Zerion /positions snapshot was NOT fetched
       expect(networkService.get).not.toHaveBeenCalledWith(
         expect.objectContaining({
-          url: expect.stringContaining('/portfolio'),
+          url: expect.stringContaining('/positions/'),
         }),
       );
     });
@@ -1221,10 +1222,10 @@ describe('Safes V2 Controller Overview', () => {
           url: `${chain.transactionService}/api/v1/safes/${safeInfo.address}/balances/`,
         }),
       );
-      // Verify Zerion portfolio API was NOT called
+      // Verify the Zerion /positions snapshot was NOT fetched
       expect(networkService.get).not.toHaveBeenCalledWith(
         expect.objectContaining({
-          url: expect.stringContaining('/portfolio'),
+          url: expect.stringContaining('/positions/'),
         }),
       );
     });

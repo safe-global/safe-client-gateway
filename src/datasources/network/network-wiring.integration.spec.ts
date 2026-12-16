@@ -111,7 +111,7 @@ describe('NetworkService wiring', () => {
     );
   });
 
-  it.each(['CoingeckoApi', 'ZerionWalletPortfolioApi'])(
+  it.each(['CoingeckoApi'])(
     'wires %s to the global NetworkService only',
     (providerName) => {
       const networkModules = getNetworkConsumers()

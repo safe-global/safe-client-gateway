@@ -106,7 +106,6 @@ describe('PortfolioSummariesV2Controller', () => {
         features: {
           ...defaultConfiguration.features,
           zerion: true,
-          safesPortfolioSnapshot: true,
         },
         mappings: {
           ...defaultConfiguration.mappings,

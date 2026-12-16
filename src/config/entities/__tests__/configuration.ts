@@ -82,17 +82,6 @@ export default (): ReturnType<typeof configuration> => ({
             'USD',
           ]),
         ),
-        limitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
-        // High enough that the shared budget stays inert in app-boot tests;
-        // rate-limit specs override these with their own small values.
-        limitCalls: faker.number.int({ min: 1000, max: 100000 }),
-        perAddressLimitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
-        // Disabled by default (matches the production default).
-        perAddressLimitCalls: 0,
-        walletPortfolioTtlSeconds: faker.number.int({
-          min: 60,
-          max: 3600,
-        }),
       },
     },
   },
@@ -265,7 +254,6 @@ export default (): ReturnType<typeof configuration> => ({
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
-    safesPortfolioSnapshot: false,
     debugLogs: false,
     configHooksDebugLogs: false,
     auth: false,
@@ -512,7 +500,6 @@ export default (): ReturnType<typeof configuration> => ({
       min: 1,
       max: 100,
     }),
-    configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexerLagSeconds: faker.number.int({ min: 60, max: 600 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),

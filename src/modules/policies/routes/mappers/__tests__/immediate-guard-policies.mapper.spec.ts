@@ -15,6 +15,7 @@ import {
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { policyIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -119,7 +120,9 @@ describe('ImmediateGuardPoliciesMapper', () => {
         status: 'in-signing',
         safe,
         guard,
-        configurations: configureImmediately.build().configurations,
+        configurations: withNullTokenMetadata(
+          configureImmediately.build().configurations,
+        ),
         transaction: {
           safeTxHash: transaction.safeTxHash,
           nonce: transaction.nonce,
@@ -177,7 +180,9 @@ describe('ImmediateGuardPoliciesMapper', () => {
       expect.objectContaining({
         kind: 'immediate-guard-policies',
         guard,
-        configurations: configureImmediately.build().configurations,
+        configurations: withNullTokenMetadata(
+          configureImmediately.build().configurations,
+        ),
       }),
     ]);
   });

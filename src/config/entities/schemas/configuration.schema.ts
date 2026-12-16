@@ -174,7 +174,6 @@ export const RootConfigurationSchema = z
       .int()
       .min(1)
       .optional(),
-    FF_SAFES_PORTFOLIO_SNAPSHOT: z.string().optional(),
     SAFENET_CONSENSUS_ADDRESS: AddressSchema.optional(),
     SAFENET_ORACLE_ADDRESS: AddressSchema.optional(),
     SAFENET_RPC_URI: z.url().optional(),
@@ -328,11 +327,6 @@ export const RootConfigurationSchema = z
     RELAY_FEE_PREVIEW_TTL_SECONDS: z.coerce.number().int().min(0).optional(),
     // Policy configuration
     POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .optional(),
-    POLICIES_CONFIGURATION_REQUEST_RETENTION_DAYS: z.coerce
       .number()
       .int()
       .min(1)

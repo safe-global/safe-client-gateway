@@ -153,28 +153,6 @@ export default () => ({
           'TRY',
           'ZAR',
         ],
-        limitPeriodSeconds: Number.parseInt(
-          process.env.ZERION_RATE_LIMIT_PERIOD_SECONDS ?? `${10}`,
-          10,
-        ),
-        limitCalls: Number.parseInt(
-          process.env.ZERION_RATE_LIMIT_CALLS_BY_PERIOD ?? `${2}`,
-          10,
-        ),
-        // Per-address sub-budget (DoS isolation): one hot wallet cannot starve
-        // the shared account budget. Disabled by default (0); opt in per env.
-        perAddressLimitPeriodSeconds: Number.parseInt(
-          process.env.ZERION_RATE_LIMIT_PER_ADDRESS_PERIOD_SECONDS ?? `${10}`,
-          10,
-        ),
-        perAddressLimitCalls: Number.parseInt(
-          process.env.ZERION_RATE_LIMIT_PER_ADDRESS_CALLS_BY_PERIOD ?? `${0}`,
-          10,
-        ),
-        walletPortfolioTtlSeconds: Number.parseInt(
-          process.env.ZERION_WALLET_PORTFOLIO_TTL_SECONDS ?? `${10}`,
-          10,
-        ),
       },
     },
   },
@@ -533,11 +511,6 @@ export default () => ({
       process.env.FF_ZERION_TESTNETS_ENABLED?.toLowerCase() === 'true',
     zerionPositions:
       process.env.FF_ZERION_POSITIONS_DISABLED?.toLowerCase() !== 'true',
-    // Owner: One Balance Contract. /v2/safes reads the shared /positions
-    // snapshot. Remove it, with the Zerion /portfolio path, once it is on
-    // everywhere.
-    safesPortfolioSnapshot:
-      process.env.FF_SAFES_PORTFOLIO_SNAPSHOT?.toLowerCase() === 'true',
     debugLogs: process.env.FF_DEBUG_LOGS?.toLowerCase() === 'true',
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
@@ -981,11 +954,6 @@ export default () => ({
     maxConfigurationRequestsPerSpaceSafe: Number.parseInt(
       process.env.POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE ??
         `${100}`,
-      10,
-    ),
-    /** How long a stored configuration request is kept before it is pruned. */
-    configurationRequestRetentionDays: Number.parseInt(
-      process.env.POLICIES_CONFIGURATION_REQUEST_RETENTION_DAYS ?? `${60}`,
       10,
     ),
     /** How long after an execution the policy indexer may still lag behind it. */

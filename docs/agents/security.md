@@ -81,18 +81,19 @@ The recovered-signature variant in the Rule: `src/modules/notifications/routes/v
 
 ### Replay protection on signed payloads
 
-**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server clears the moment it is read for verification, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
+**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server consumes before any other check, where only the caller whose delete removed the nonce may proceed, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
 
 **Why:** PR #2192 — device registration was replayable: a captured registration request could be resent indefinitely because nothing on the server side expired or single-used it.
 
-**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts` — `generateNonce` stores a fresh `generateSiweNonce()` value via `siweApi.storeNonce`, and `getValidatedSiweMessage` looks the nonce up, calls `siweApi.clearNonce` on it immediately, and only then verifies the signature, so the nonce is consumed on first use regardless of whether that signature check succeeds:
+**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts` — `generateNonce` stores a fresh `generateSiweNonce()` value via `siweApi.storeNonce`, and `getValidatedSiweMessage` reads the nonce out of the message and consumes it through `siweApi.consumeNonce` before validating the message or verifying the signature, so the nonce is used up on first use whichever check then rejects it. `consumeNonce` resolves `true` only for the caller whose delete removed the key, so of concurrent verifications of one nonce at most one can pass:
 
 ```ts
-const cachedNonce = await this.siweApi.getNonce(result.data.nonce);
-if (!cachedNonce) {
+const { nonce } = parseSiweMessage(args.message);
+const isNonceConsumed = !!nonce && (await this.siweApi.consumeNonce(nonce));
+// ...schema validation, then:
+if (!isNonceConsumed) {
   throw new UnauthorizedException('Invalid nonce');
 }
-await this.siweApi.clearNonce(result.data.nonce);
 const isValidSignature = await verifyMessage({ /* ... */ }).catch(() => false);
 ```
 
