@@ -550,7 +550,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
         const effective = effectiveEntitlement({
           feature,
           purchased: purchased.get(feature.id),
-          hasActiveSubscription: activeSubscription !== null,
+          subscriptionStatus: activeSubscription?.status ?? null,
         });
         return [
           feature.key,
@@ -884,7 +884,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
     const effective = effectiveEntitlement({
       feature,
       purchased: args.purchased,
-      hasActiveSubscription: activeSubscription !== null,
+      subscriptionStatus: activeSubscription?.status ?? null,
     });
 
     switch (feature.type) {
