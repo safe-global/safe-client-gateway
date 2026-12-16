@@ -221,7 +221,7 @@ See `src/modules/csv-export/v1/csv-export.service.ts` for the full pipeline.
 
 ## AuthN/AuthZ
 
-SIWE (Sign-In with Ethereum) is the primary wallet-based login (`src/modules/siwe/domain/siwe.repository.ts`): the server generates a single-use nonce (`generateSiweNonce`), stores it in cache, and deletes it the moment it is looked up for verification, so a nonce cannot be replayed regardless of whether the signature check that follows succeeds.
+SIWE (Sign-In with Ethereum) is the primary wallet-based login (`src/modules/siwe/domain/siwe.repository.ts`): the server generates a single-use nonce (`generateSiweNonce`), stores it in cache, and consumes it before any other check of a verification attempt, so a nonce cannot be replayed whether that attempt then succeeds or is rejected; the consumption is decided by the cache delete, so concurrent attempts cannot both use it.
 Nonce/message validity is additionally capped by `auth.clockSkewSeconds` and the SIWE message's own expiry.
 The message's `domain` and the authority of its `uri` are checked against `auth.allowedSiweDomains`, which is required in production and empty (check skipped) elsewhere.
 
