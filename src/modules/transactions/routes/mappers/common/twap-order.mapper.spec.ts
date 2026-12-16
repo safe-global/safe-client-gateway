@@ -10,6 +10,11 @@ import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import {
+  conditionalOrderParamsBuilder,
+  createWithContextEncoder,
+  staticInputEncoder,
+} from '#/modules/swaps/domain/contracts/__tests__/encoders/composable-cow-encoder.builder';
 import { ComposableCowDecoder } from '#/modules/swaps/domain/contracts/decoders/composable-cow-decoder.helper';
 import { GPv2Decoder } from '#/modules/swaps/domain/contracts/decoders/gp-v2-decoder.helper';
 import { fullAppDataBuilder } from '#/modules/swaps/domain/entities/__tests__/full-app-data.builder';
@@ -23,6 +28,12 @@ import { SwapOrderHelper } from '#/modules/transactions/routes/helpers/swap-orde
 import { TransactionFinder } from '#/modules/transactions/routes/helpers/transaction-finder.helper';
 import { TwapOrderHelper } from '#/modules/transactions/routes/helpers/twap-order.helper';
 import { TwapOrderMapper } from '#/modules/transactions/routes/mappers/common/twap-order.mapper';
+
+/**
+ * TWAP handler that the decoder accepts
+ * @see https://etherscan.io/address/0x6cF1e9cA41f7611dEf408122793c358a3d11E5a5
+ */
+const TWAP_HANDLER_ADDRESS = '0x6cF1e9cA41f7611dEf408122793c358a3d11E5a5';
 
 const loggingService = {
   debug: vi.fn(),
@@ -1401,170 +1412,63 @@ describe('TwapOrderMapper', () => {
       );
     });
 
-    it('should map an unknown status (3 parts for testing) if the last part cannot be fetched', async () => {
-      /**
-       * Third transaction in multiSend
-       * @see https://sepolia.etherscan.io/tx/0x8b27d05e760d3a17b12934ffc5d678144fed649d46e3425c1dbec62c36267232
-       */
-      const chainId = '11155111';
-      const owner = '0xF979f34D16d865f51e2eC7baDEde4f3735DaFb7d';
-      const data =
-        '0x0d0d9800000000000000000000000000000000000000000000000000000000000000008000000000000000000000000052ed56da04309aca4c3fecc595298d80c2f16bac000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000000010000000000000000000000006cf1e9ca41f7611def408122793c358a3d11e5a5000000000000000000000000000000000000000000000000000000190ee8afcb00000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000140000000000000000000000000fff9976782d46cc05630d1f6ebab18b2324d6b14000000000000000000000000be72e441bf55620febc26715db68d3494213d8cb000000000000000000000000f979f34d16d865f51e2ec7badede4f3735dafb7d0000000000000000000000000000000000000000000000000564ebdd858a1f8f000000000000000000000000000000000000000000000007f6c4eb9070b0bfe80000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000004b000000000000000000000000000000000000000000000000000000000000000007eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a60000000000000000000000000000000000000000000000000000000000000000';
-      const executionDate = new Date('2024-07-26T10:17:24Z');
-      const orders = [
-        /**
-         * @see https://explorer.cow.fi/sepolia/orders/0x8dd7580ce9c791ade023b0f6c89c55b2089d819bf5986ec3b1e9540abcf5b52ef979f34d16d865f51e2ec7badede4f3735dafb7d66a37c63?tab=overview
-         */
-        {
-          creationDate: '2024-07-26T10:17:26.572430Z',
-          owner: '0xf979f34d16d865f51e2ec7badede4f3735dafb7d',
-          uid: '0x8dd7580ce9c791ade023b0f6c89c55b2089d819bf5986ec3b1e9540abcf5b52ef979f34d16d865f51e2ec7badede4f3735dafb7d66a37c63',
-          availableBalance: null,
-          executedBuyAmount: '147966574407179274396',
-          executedSellAmount: '388694804521426831',
-          executedSellAmountBeforeFees: '388694804521426831',
-          executedFeeAmount: '0',
-          executedFee: '3713410339758625',
-          executedFeeToken: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
-          invalidated: false,
-          status: 'fulfilled',
-          class: 'limit',
-          settlementContract: '0x9008d19f58aabd9ed0d60971565aa8510560ab41',
-          isLiquidityOrder: false,
-          fullAppData:
-            '{"appCode":"Safe Wallet Swaps","metadata":{"orderClass":{"orderClass":"twap"},"partnerFee":{"bps":35,"recipient":"0x63695Eee2c3141BDE314C5a6f89B98E62808d716"},"quote":{"slippageBips":1000},"widget":{"appCode":"CoW Swap-SafeApp","environment":"production"}},"version":"1.1.0"}',
-          sellToken: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
-          buyToken: '0xbe72e441bf55620febc26715db68d3494213d8cb',
-          receiver: '0xf979f34d16d865f51e2ec7badede4f3735dafb7d',
-          sellAmount: '388694804521426831',
-          buyAmount: '146908804750330871784',
-          validTo: 1721990243,
-          appData:
-            '0x7eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a6',
-          feeAmount: '0',
-          kind: 'sell',
-          partiallyFillable: false,
-          sellTokenBalance: 'erc20',
-          buyTokenBalance: 'erc20',
-          signingScheme: 'eip1271',
-          signature:
-            '0x5fd7e97ddaee378bd0eb30ddf479272accf91761e697bc00e067a268f95f1d2732ed230bd5a25ba2e97094ad7d83dc28a6572da797d6b3e7fc6663bd93efb789fc17e489000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000002200000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fff9976782d46cc05630d1f6ebab18b2324d6b14000000000000000000000000be72e441bf55620febc26715db68d3494213d8cb000000000000000000000000f979f34d16d865f51e2ec7badede4f3735dafb7d0000000000000000000000000000000000000000000000000564ebdd858a1f8f000000000000000000000000000000000000000000000007f6c4eb9070b0bfe80000000000000000000000000000000000000000000000000000000066a37c637eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a60000000000000000000000000000000000000000000000000000000000000000f3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee34677500000000000000000000000000000000000000000000000000000000000000005a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc95a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc90000000000000000000000000000000000000000000000000000000000000280000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006cf1e9ca41f7611def408122793c358a3d11e5a5000000000000000000000000000000000000000000000000000000190ee8afcb00000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000140000000000000000000000000fff9976782d46cc05630d1f6ebab18b2324d6b14000000000000000000000000be72e441bf55620febc26715db68d3494213d8cb000000000000000000000000f979f34d16d865f51e2ec7badede4f3735dafb7d0000000000000000000000000000000000000000000000000564ebdd858a1f8f000000000000000000000000000000000000000000000007f6c4eb9070b0bfe80000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000004b000000000000000000000000000000000000000000000000000000000000000007eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a60000000000000000000000000000000000000000000000000000000000000000',
-          interactions: { pre: [], post: [] },
-        },
-        /**
-         * @see https://explorer.cow.fi/sepolia/orders/0x5ac23f4cc9d6b46d3eb3e4fb24e57cb7d7029d95522e3515548375fb76b67979f979f34d16d865f51e2ec7badede4f3735dafb7d66a38113?tab=overview
-         */
-        {
-          creationDate: '2024-07-26T10:37:38.678515Z',
-          owner: '0xf979f34d16d865f51e2ec7badede4f3735dafb7d',
-          uid: '0x5ac23f4cc9d6b46d3eb3e4fb24e57cb7d7029d95522e3515548375fb76b67979f979f34d16d865f51e2ec7badede4f3735dafb7d66a38113',
-          availableBalance: null,
-          executedBuyAmount: '147526334327050716675',
-          executedSellAmount: '388694804521426831',
-          executedSellAmountBeforeFees: '388694804521426831',
-          executedFeeAmount: '0',
-          executedFee: '3835585092662741',
-          executedFeeToken: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
-          invalidated: false,
-          status: 'fulfilled',
-          class: 'limit',
-          settlementContract: '0x9008d19f58aabd9ed0d60971565aa8510560ab41',
-          isLiquidityOrder: false,
-          fullAppData:
-            '{"appCode":"Safe Wallet Swaps","metadata":{"orderClass":{"orderClass":"twap"},"partnerFee":{"bps":35,"recipient":"0x63695Eee2c3141BDE314C5a6f89B98E62808d716"},"quote":{"slippageBips":1000},"widget":{"appCode":"CoW Swap-SafeApp","environment":"production"}},"version":"1.1.0"}',
-          sellToken: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
-          buyToken: '0xbe72e441bf55620febc26715db68d3494213d8cb',
-          receiver: '0xf979f34d16d865f51e2ec7badede4f3735dafb7d',
-          sellAmount: '388694804521426831',
-          buyAmount: '146908804750330871784',
-          validTo: 1721991443,
-          appData:
-            '0x7eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a6',
-          feeAmount: '0',
-          kind: 'sell',
-          partiallyFillable: false,
-          sellTokenBalance: 'erc20',
-          buyTokenBalance: 'erc20',
-          signingScheme: 'eip1271',
-          signature:
-            '0x5fd7e97ddaee378bd0eb30ddf479272accf91761e697bc00e067a268f95f1d2732ed230bd5a25ba2e97094ad7d83dc28a6572da797d6b3e7fc6663bd93efb789fc17e489000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000002200000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fff9976782d46cc05630d1f6ebab18b2324d6b14000000000000000000000000be72e441bf55620febc26715db68d3494213d8cb000000000000000000000000f979f34d16d865f51e2ec7badede4f3735dafb7d0000000000000000000000000000000000000000000000000564ebdd858a1f8f000000000000000000000000000000000000000000000007f6c4eb9070b0bfe80000000000000000000000000000000000000000000000000000000066a381137eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a60000000000000000000000000000000000000000000000000000000000000000f3b277728b3fee749481eb3e0b3b48980dbbab78658fc419025cb16eee34677500000000000000000000000000000000000000000000000000000000000000005a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc95a28e9363bb942b639270062aa6bb295f434bcdfc42c97267bf003f272060dc90000000000000000000000000000000000000000000000000000000000000280000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006cf1e9ca41f7611def408122793c358a3d11e5a5000000000000000000000000000000000000000000000000000000190ee8afcb00000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000140000000000000000000000000fff9976782d46cc05630d1f6ebab18b2324d6b14000000000000000000000000be72e441bf55620febc26715db68d3494213d8cb000000000000000000000000f979f34d16d865f51e2ec7badede4f3735dafb7d0000000000000000000000000000000000000000000000000564ebdd858a1f8f000000000000000000000000000000000000000000000007f6c4eb9070b0bfe80000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000004b000000000000000000000000000000000000000000000000000000000000000007eda228d5bb9d713863d5bfa596eeb9c8fa7c9da9d4ca889e1457b0cb30010a60000000000000000000000000000000000000000000000000000000000000000',
-          interactions: { pre: [], post: [] },
-        },
-        /**
-         * @see https://explorer.cow.fi/sepolia/orders/0x3a807a76eb7c17b840f881d0c50cbe4e9f42510becec2589c31733dc5974512231eac7f0141837b266de30f4dc9af15629bd538166a385c3?tab=overview
-         */
-      ] as unknown as Array<Order>;
-
-      // Order #3 has been active for 1 second
-      vi.setSystemTime(new Date((orders[1].validTo + 1) * 1_000));
-
-      configurationService.set('swaps.maxNumberOfParts', orders.length);
-      // We instantiate in tests to be able to set maxNumberOfParts
-      const mapper = new TwapOrderMapper(
-        configurationService,
-        mockLoggingService,
-        swapOrderHelper,
-        mockSwapsRepository,
-        composableCowDecoder,
-        gpv2OrderHelper,
-        new TwapOrderHelper(transactionFinder, composableCowDecoder),
-        new SwapAppsHelper(
+    it.each([429, 500, 503])(
+      'should map an unknown status if fetching the active part fails with %d',
+      async (statusCode) => {
+        const chainId = faker.string.numeric();
+        const owner = getAddress(faker.finance.ethereumAddress());
+        const timeBetweenParts = faker.number.int({ min: 60, max: 3_600 });
+        const staticInput = staticInputEncoder()
+          .with('n', BigInt(3))
+          .with('t', BigInt(timeBetweenParts))
+          // A span of 0 starts the first part when the TWAP is executed
+          .with('span', BigInt(0));
+        const data = createWithContextEncoder()
+          .with(
+            'params',
+            conditionalOrderParamsBuilder()
+              .with('handler', TWAP_HANDLER_ADDRESS)
+              .with('staticInput', staticInput.encode())
+              .build(),
+          )
+          .encode();
+        const executionDate = faker.date.recent();
+        // The second part, which is not the final one, is active
+        vi.setSystemTime(
+          executionDate.getTime() + timeBetweenParts * 1.5 * 1_000,
+        );
+        configurationService.set('swaps.maxNumberOfParts', 3);
+        // We instantiate in tests to be able to set maxNumberOfParts
+        const mapper = new TwapOrderMapper(
           configurationService,
-          new Set(['Safe Wallet Swaps']),
-        ),
-      );
+          mockLoggingService,
+          swapOrderHelper,
+          mockSwapsRepository,
+          composableCowDecoder,
+          gpv2OrderHelper,
+          new TwapOrderHelper(transactionFinder, composableCowDecoder),
+          new SwapAppsHelper(configurationService, new Set()),
+        );
+        mockSwapsRepository.getFullAppData.mockResolvedValue(
+          fullAppDataBuilder().build(),
+        );
+        mockSwapsRepository.getOrder.mockRejectedValue(
+          new DataSourceError(faker.lorem.sentence(), statusCode),
+        );
+        mockTokenRepository.getToken.mockResolvedValue(tokenBuilder().build());
 
-      const buyToken = tokenBuilder()
-        .with('address', getAddress(orders[0].buyToken))
-        .build();
-      const sellToken = tokenBuilder()
-        .with('address', getAddress(orders[0].sellToken))
-        .build();
-      const fullAppData = JSON.parse(fakeJson());
+        const result = await mapper.mapTwapOrder(chainId, owner, {
+          data,
+          executionDate,
+        });
 
-      mockSwapsRepository.getOrder.mockImplementation(
-        (_chainId: string, orderUid: string) => {
-          const order = orders.find((order) => order.uid === orderUid);
-          if (order) {
-            return Promise.resolve(order);
-          }
-          return Promise.reject(new DataSourceError('Too Many Requests', 429));
-        },
-      );
-      mockTokenRepository.getToken.mockImplementation(({ address }) => {
-        // We only need mock part1 addresses as all parts use the same tokens
-        switch (address) {
-          case buyToken.address: {
-            return Promise.resolve(buyToken);
-          }
-          case sellToken.address: {
-            return Promise.resolve(sellToken);
-          }
-          default: {
-            return Promise.reject(new Error(`Token not found: ${address}`));
-          }
-        }
-      });
-      mockSwapsRepository.getFullAppData.mockResolvedValue({ fullAppData });
-
-      const result = await mapper.mapTwapOrder(chainId, owner, {
-        data,
-        executionDate,
-      });
-
-      expect(result).toStrictEqual(
-        expect.objectContaining({
-          activeOrderUid:
-            '0x3a807a76eb7c17b840f881d0c50cbe4e9f42510becec2589c31733dc59745122f979f34d16d865f51e2ec7badede4f3735dafb7d66a385c3',
-          status: 'unknown',
-        }),
-      );
-      expect(mockLoggingService.warn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          '0x3a807a76eb7c17b840f881d0c50cbe4e9f42510becec2589c31733dc59745122f979f34d16d865f51e2ec7badede4f3735dafb7d66a385c3',
-        ),
-      );
-    });
+        expect(result.status).toBe('unknown');
+        expect(result.activeOrderUid).not.toBeNull();
+        expect(mockLoggingService.warn).toHaveBeenCalledWith(
+          expect.stringContaining(result.activeOrderUid as string),
+        );
+      },
+    );
 
     it('should map a fulfilled status (3 parts for testing) if the last part is active and exists', async () => {
       /**
