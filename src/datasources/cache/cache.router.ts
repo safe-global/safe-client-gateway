@@ -77,6 +77,10 @@ export class CacheRouter {
   private static readonly STAKING_STAKES_KEY = 'staking_stakes';
   private static readonly STAKING_TRANSACTION_STATUS_KEY =
     'staking_transaction_status';
+  private static readonly SWAPS_FULL_APP_DATA_KEY = 'swaps_full_app_data';
+  private static readonly SWAPS_ORDER_KEY = 'swaps_order';
+  private static readonly SWAPS_TRANSACTION_ORDERS_KEY =
+    'swaps_transaction_orders';
   private static readonly TARGETED_MESSAGING_OUTREACHES =
     'targeted_messaging_outreaches';
   private static readonly TARGETED_MESSAGING_OUTREACH_FILE_PROCESSOR_LOCK =
@@ -998,6 +1002,36 @@ export class CacheRouter {
     return new CacheDir(
       `${args.chainId}_${CacheRouter.STAKING_TRANSACTION_STATUS_KEY}_${args.txHash}`,
       args.cacheType,
+    );
+  }
+
+  static getSwapsFullAppDataCacheDir(args: {
+    chainId: string;
+    appDataHash: string;
+  }): CacheDir {
+    return new CacheDir(
+      `${args.chainId}_${CacheRouter.SWAPS_FULL_APP_DATA_KEY}_${args.appDataHash.toLowerCase()}`,
+      '',
+    );
+  }
+
+  static getSwapsOrderCacheDir(args: {
+    chainId: string;
+    orderUid: string;
+  }): CacheDir {
+    return new CacheDir(
+      `${args.chainId}_${CacheRouter.SWAPS_ORDER_KEY}_${args.orderUid.toLowerCase()}`,
+      '',
+    );
+  }
+
+  static getSwapsTransactionOrdersCacheDir(args: {
+    chainId: string;
+    txHash: string;
+  }): CacheDir {
+    return new CacheDir(
+      `${args.chainId}_${CacheRouter.SWAPS_TRANSACTION_ORDERS_KEY}_${args.txHash.toLowerCase()}`,
+      '',
     );
   }
 

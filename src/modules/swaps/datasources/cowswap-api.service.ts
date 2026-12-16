@@ -1,46 +1,115 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { Hex } from 'viem';
-import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
-import type { INetworkService } from '#/datasources/network/network.service.interface';
+import type { CacheFirstDataSource } from '#/datasources/cache/cache.first.data.source';
+import { CacheRouter } from '#/datasources/cache/cache.router';
+import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import type { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import type { ISwapsApi } from '#/domain/interfaces/swaps-api.interface';
 import type { FullAppData } from '#/modules/swaps/domain/entities/full-app-data.entity';
-import type { Order } from '#/modules/swaps/domain/entities/order.entity';
+import {
+  type Order,
+  OrderStatus,
+} from '#/modules/swaps/domain/entities/order.entity';
 import type { Raw } from '#/validation/entities/raw.entity';
+
+/**
+ * Order statuses after which CoW no longer changes an order.
+ */
+const FINAL_ORDER_STATUSES: ReadonlySet<unknown> = new Set([
+  OrderStatus.Fulfilled,
+  OrderStatus.Cancelled,
+  OrderStatus.Expired,
+]);
 
 /**
  * Client for the CoW Partner API (partners.cow.fi).
  *
  * The Partner API rejects a request that has no valid `X-API-Key` header.
+ *
+ * Only data that can no longer change is cached: app data (addressed by its
+ * hash) and orders in a final state. Open orders are always fetched live.
+ * Nothing invalidates these entries, so they live until their TTL expires.
  */
 export class CowSwapApi implements ISwapsApi {
   constructor(
-    private readonly baseUrl: string,
-    private readonly apiKey: string,
-    private readonly networkService: INetworkService,
-    private readonly httpErrorFactory: HttpErrorFactory,
+    private readonly args: {
+      chainId: string;
+      baseUrl: string;
+      apiKey: string;
+      dataSource: CacheFirstDataSource;
+      httpErrorFactory: HttpErrorFactory;
+      expireTimeSeconds: number;
+      notFoundExpireTimeSeconds: number;
+    },
   ) {}
 
   getOrder(uid: string): Promise<Raw<Order>> {
-    return this.get<Order>(`/api/v1/orders/${uid}`);
+    return this.get<Order>({
+      path: `/api/v1/orders/${uid}`,
+      cacheDir: CacheRouter.getSwapsOrderCacheDir({
+        chainId: this.args.chainId,
+        orderUid: uid,
+      }),
+      shouldCache: isFinalOrder,
+    });
   }
 
   getOrders(txHash: string): Promise<Raw<Array<Order>>> {
-    return this.get<Array<Order>>(`/api/v1/transactions/${txHash}/orders`);
+    return this.get<Array<Order>>({
+      path: `/api/v1/transactions/${txHash}/orders`,
+      cacheDir: CacheRouter.getSwapsTransactionOrdersCacheDir({
+        chainId: this.args.chainId,
+        txHash,
+      }),
+      shouldCache: areFinalOrders,
+    });
   }
 
   getFullAppData(appDataHash: Hex): Promise<Raw<FullAppData>> {
-    return this.get<FullAppData>(`/api/v1/app_data/${appDataHash}`);
+    return this.get<FullAppData>({
+      path: `/api/v1/app_data/${appDataHash}`,
+      cacheDir: CacheRouter.getSwapsFullAppDataCacheDir({
+        chainId: this.args.chainId,
+        appDataHash,
+      }),
+      shouldCache: () => true,
+    });
   }
 
-  private async get<T>(path: string): Promise<Raw<T>> {
+  private async get<T>(request: {
+    path: string;
+    cacheDir: CacheDir;
+    shouldCache: (data: Raw<T>) => boolean;
+  }): Promise<Raw<T>> {
     try {
-      const { data } = await this.networkService.get<T>({
-        url: `${this.baseUrl}${path}`,
-        networkRequest: { headers: { 'X-API-Key': this.apiKey } },
+      return await this.args.dataSource.get<T>({
+        cacheDir: request.cacheDir,
+        url: `${this.args.baseUrl}${request.path}`,
+        networkRequest: { headers: { 'X-API-Key': this.args.apiKey } },
+        expireTimeSeconds: this.args.expireTimeSeconds,
+        notFoundExpireTimeSeconds: this.args.notFoundExpireTimeSeconds,
+        shouldCache: request.shouldCache,
       });
-      return data;
     } catch (error) {
-      throw this.httpErrorFactory.from(error);
+      throw this.args.httpErrorFactory.from(error);
     }
   }
+}
+
+function isFinalOrder(order: unknown): boolean {
+  return (
+    typeof order === 'object' &&
+    order !== null &&
+    'status' in order &&
+    FINAL_ORDER_STATUSES.has(order.status)
+  );
+}
+
+/**
+ * An empty list is not cached: CoW may not have indexed the transaction yet.
+ */
+function areFinalOrders(orders: unknown): boolean {
+  return (
+    Array.isArray(orders) && orders.length > 0 && orders.every(isFinalOrder)
+  );
 }

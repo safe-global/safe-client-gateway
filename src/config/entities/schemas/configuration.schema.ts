@@ -304,6 +304,12 @@ export const RootConfigurationSchema = z
       .int()
       .min(0)
       .optional(),
+    EXPIRATION_TIME_SWAPS_SECONDS: z.coerce.number().int().min(0).optional(),
+    SWAPS_NOT_FOUND_EXPIRE_TIME_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .optional(),
     OWNERS_TTL_SECONDS: z.coerce.number().int().min(0).optional(),
     FINGERPRINT_ENCRYPTION_KEY: z.string(),
     INFURA_API_KEY: z.string(),

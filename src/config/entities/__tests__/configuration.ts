@@ -240,11 +240,13 @@ export default (): ReturnType<typeof configuration> => ({
     billing: faker.number.int(),
     entitlements: faker.number.int(),
     decodedData: faker.number.int(),
+    swaps: faker.number.int(),
     notFound: {
       default: faker.number.int(),
       contract: faker.number.int(),
       decodedData: faker.number.int(),
       token: faker.number.int(),
+      swaps: faker.number.int(),
     },
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },

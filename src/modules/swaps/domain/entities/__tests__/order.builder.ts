@@ -129,3 +129,15 @@ export function orderBuilder(): IBuilder<Order> {
       .with('fullAppData', faker.datatype.boolean() ? JSON.stringify({}) : null)
   );
 }
+
+/**
+ * Converts an {@link Order} into the JSON shape the CoW API returns, where
+ * amounts are strings.
+ */
+export function toJson(order: Order): unknown {
+  return JSON.parse(
+    JSON.stringify(order, (_key, value: unknown) => {
+      return typeof value === 'bigint' ? value.toString() : value;
+    }),
+  );
+}

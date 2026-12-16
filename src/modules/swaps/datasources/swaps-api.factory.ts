@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { CacheFirstDataSource } from '#/datasources/cache/cache.first.data.source';
 import { ChainApiManager } from '#/datasources/common/chain-api.manager';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
-import {
-  type INetworkService,
-  NetworkService,
-} from '#/datasources/network/network.service.interface';
 import type { ISwapsApiFactory } from '#/domain/interfaces/swaps-api.factory';
 import type { ISwapsApi } from '#/domain/interfaces/swaps-api.interface';
 import { CowSwapApi } from '#/modules/swaps/datasources/cowswap-api.service';
@@ -17,15 +14,24 @@ export class SwapsApiFactory
   implements ISwapsApiFactory
 {
   private readonly apiKey: string;
+  private readonly expireTimeSeconds: number;
+  private readonly notFoundExpireTimeSeconds: number;
 
   constructor(
-    @Inject(NetworkService) private readonly networkService: INetworkService,
+    private readonly dataSource: CacheFirstDataSource,
     private readonly httpErrorFactory: HttpErrorFactory,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
   ) {
     super();
     this.apiKey = this.configurationService.getOrThrow<string>('swaps.apiKey');
+    this.expireTimeSeconds = this.configurationService.getOrThrow<number>(
+      'expirationTimeInSeconds.swaps',
+    );
+    this.notFoundExpireTimeSeconds =
+      this.configurationService.getOrThrow<number>(
+        'expirationTimeInSeconds.notFound.swaps',
+      );
   }
 
   getApi(chainId: string): Promise<ISwapsApi> {
@@ -37,11 +43,14 @@ export class SwapsApiFactory
       `swaps.api.${chainId}`,
     );
 
-    return new CowSwapApi(
+    return new CowSwapApi({
+      chainId,
       baseUrl,
-      this.apiKey,
-      this.networkService,
-      this.httpErrorFactory,
-    );
+      apiKey: this.apiKey,
+      dataSource: this.dataSource,
+      httpErrorFactory: this.httpErrorFactory,
+      expireTimeSeconds: this.expireTimeSeconds,
+      notFoundExpireTimeSeconds: this.notFoundExpireTimeSeconds,
+    });
   }
 }
