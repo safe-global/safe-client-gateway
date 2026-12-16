@@ -220,18 +220,11 @@ export class TwapOrderMapper {
   }): Promise<Array<KnownOrder> | null> {
     const orders: Array<KnownOrder> = [];
 
+    // Every part has the appData of the TWAP itself, which mapTwapOrder has
+    // already fetched and checked, so it is not fetched again per part.
+    // The parts are fetched one at a time on purpose: in parallel, a TWAP
+    // with many parts sends a burst of calls that reaches the CoW rate limit.
     for (const part of args.partsToFetch) {
-      const partFullAppData = await this.swapsRepository.getFullAppData(
-        args.chainId,
-        part.appData,
-      );
-
-      if (!this.swapAppsHelper.isAppAllowed(partFullAppData)) {
-        throw new Error(
-          `Unsupported App: ${partFullAppData.fullAppData?.appCode}`,
-        );
-      }
-
       const orderUid = this.gpv2OrderHelper.computeOrderUid({
         chainId: args.chainId,
         owner: args.safeAddress,

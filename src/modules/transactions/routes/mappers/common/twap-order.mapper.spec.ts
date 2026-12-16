@@ -694,6 +694,8 @@ describe('TwapOrderMapper', () => {
   it('should throw an error if source apps are restricted and a part order fullAppData does not match any allowed app', async () => {
     configurationService.set('swaps.maxNumberOfParts', 2);
     configurationService.set('swaps.restrictApps', true);
+    // The TWAP itself is from an allowed app, so only the part order check fails
+    const parentAppCode = faker.string.alphanumeric();
 
     // We instantiate in tests to be able to set maxNumberOfParts
     const mapper = new TwapOrderMapper(
@@ -704,7 +706,7 @@ describe('TwapOrderMapper', () => {
       composableCowDecoder,
       gpv2OrderHelper,
       new TwapOrderHelper(transactionFinder, composableCowDecoder),
-      new SwapAppsHelper(configurationService, allowedApps),
+      new SwapAppsHelper(configurationService, new Set([parentAppCode])),
     );
 
     /**
@@ -762,7 +764,6 @@ describe('TwapOrderMapper', () => {
     const sellToken = tokenBuilder()
       .with('address', getAddress(part1.sellToken))
       .build();
-    const fullAppData = JSON.parse(fakeJson());
 
     mockSwapsRepository.getOrder.mockResolvedValueOnce(part1);
     mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -779,14 +780,19 @@ describe('TwapOrderMapper', () => {
         }
       }
     });
-    mockSwapsRepository.getFullAppData.mockResolvedValue({ fullAppData });
+    mockSwapsRepository.getFullAppData.mockResolvedValue(
+      fullAppDataBuilder()
+        .with('fullAppData', { appCode: parentAppCode })
+        .build(),
+    );
 
     await expect(
       mapper.mapTwapOrder(chainId, owner, {
         data,
         executionDate,
       }),
-    ).rejects.toThrow(`Unsupported App: ${fullAppData.appCode}`);
+    ).rejects.toThrow(`Unsupported App: ${part1.fullAppData.appCode}`);
+    expect(mockSwapsRepository.getOrder).toHaveBeenCalled();
   });
 
   it('should map the TWAP order if source apps are restricted and a part order fullAppData matches any of the allowed apps', async () => {
@@ -1675,6 +1681,8 @@ describe('TwapOrderMapper', () => {
           status: 'fulfilled',
         }),
       );
+      // All parts share the appData of the TWAP, so it is fetched only once
+      expect(mockSwapsRepository.getFullAppData).toHaveBeenCalledOnce();
     });
 
     it('should map a fulfilled status (3 parts for testing) if the TWAP expired', async () => {

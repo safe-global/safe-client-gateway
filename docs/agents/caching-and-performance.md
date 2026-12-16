@@ -52,7 +52,9 @@ This applies equally to a `clear*()` method's own delete and to a delete trigger
 
 **Canonical example:** `src/modules/transactions/routes/mappers/common/native-staking.mapper.ts` batches its independent lookups through `Promise.all` throughout — e.g. `[chain, deployment, rewardsFee]` and `[publicKeys, nativeStakingStats, networkStats]` are each fetched as one concurrent group rather than one `await` at a time.
 
-**Anti-example (do not imitate the pattern):** `src/modules/transactions/routes/mappers/common/twap-order.mapper.ts`'s `getPartOrders` awaits `swapsRepository.getFullAppData` and `swapsRepository.getOrder` inside a `for (const part of args.partsToFetch)` loop, one TWAP part at a time, even though each part's app data and order lookup are independent of every other part's.
+**Exception — upstream rate limits:** when one request fans out into many calls to a rate-limited third-party API, the calls may run one at a time on purpose. A `Promise.all` over them sends a burst that the provider rejects with 429. The exception needs a comment at the loop that names the rate limit, and it does not cover calls to Safe services or to providers without a limit.
+
+**Example of the exception:** `src/modules/transactions/routes/mappers/common/twap-order.mapper.ts`'s `getPartOrders` awaits `swapsRepository.getOrder` inside a `for (const part of args.partsToFetch)` loop, one TWAP part at a time. A history page already maps its transactions in parallel, so running the parts of each TWAP in parallel too would multiply the burst against the CoW API rate limit. Do not convert this loop to `Promise.all`.
 
 Prefer `Promise.all` when any single failure should fail the whole call, and `Promise.allSettled` when one item's failure should not sink the rest — the batched price fetch in the next rule is the `allSettled` case.
 
