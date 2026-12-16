@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { Address, Hex } from 'viem';
-import type { NewPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { PolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import type { SafePolicyGuardConfiguration } from '#/modules/policies/domain/entities/safe-policy-guard-configuration.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 
@@ -15,7 +15,9 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
    * a no-op. The caller must have verified the transaction, that `root` is the
    * hash of `configurations`, and enforce the per-Space cap.
    */
-  create(args: NewPolicyConfigurationRequest): Promise<void>;
+  create(
+    args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt'>,
+  ): Promise<void>;
 
   /** Whether {@link args.safeTxHash} is stored for {@link args.root} of a Safe in a Space. */
   exists(args: {

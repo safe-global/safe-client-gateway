@@ -4,7 +4,7 @@ import { type FindOptionsWhere, IsNull } from 'typeorm';
 import type { Address, Hex } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
-import type { NewPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
+import type { PolicyConfigurationRequest as DomainPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
 import {
   type SafePolicyGuardConfiguration,
   SafePolicyGuardConfigurationSchema,
@@ -24,7 +24,9 @@ export class SafePolicyGuardConfigurationRequestsRepository
     private readonly spaceEncryptionService: SpaceEncryptionService,
   ) {}
 
-  public async create(args: NewPolicyConfigurationRequest): Promise<void> {
+  public async create(
+    args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
+  ): Promise<void> {
     const safeTxHash = this.normalizeHash(args.safeTxHash);
     const safeAddressIndex = this.spaceEncryptionService.safeAddressIndex(
       args.safeAddress,
