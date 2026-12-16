@@ -528,7 +528,7 @@ describe('TwapOrderMapper', () => {
         if (orderUid === part2.uid) {
           return Promise.resolve(part2);
         }
-        return Promise.reject(new DataSourceError('Not found', 404));
+        return Promise.reject(new DataSourceError(faker.lorem.sentence(), 404));
       },
     );
     mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -870,7 +870,7 @@ describe('TwapOrderMapper', () => {
         if (orderUid === part1.uid) {
           return Promise.resolve(part1);
         }
-        return Promise.reject(new DataSourceError('Not found', 404));
+        return Promise.reject(new DataSourceError(faker.lorem.sentence(), 404));
       },
     );
     mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1101,7 +1101,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new DataSourceError('Not found', 404));
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1219,7 +1221,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new DataSourceError('Not found', 404));
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1379,7 +1383,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new DataSourceError('Not found', 404));
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1464,9 +1470,11 @@ describe('TwapOrderMapper', () => {
 
         expect(result.status).toBe('unknown');
         expect(result.activeOrderUid).not.toBeNull();
-        expect(mockLoggingService.warn).toHaveBeenCalledWith(
-          expect.stringContaining(result.activeOrderUid as string),
-        );
+        expect(mockLoggingService.debug).toHaveBeenCalledWith({
+          message: 'Failed to get TWAP order status from SwapsRepository',
+          orderUid: result.activeOrderUid,
+          statusCode,
+        });
       },
     );
 
@@ -1634,7 +1642,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new DataSourceError('Not found', 404));
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1830,7 +1840,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new DataSourceError('Not found', 404));
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
