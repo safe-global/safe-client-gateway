@@ -93,7 +93,7 @@ export function fitsWithinQuota(args: {
  * carries that answer: materialization writes it from the upstream metadata, so
  * a package that explicitly switches a feature off is honoured here.
  *
- * A trial keeps a paid-plan-only feature its package grants, with no quota:
+ * A trial keeps a paid-plan-only feature its package grants, with a quota of 0:
  * clients still show the feature and say that it starts once the plan is paid.
  *
  * @param args.subscriptionStatus - the status of the subscription that holds
