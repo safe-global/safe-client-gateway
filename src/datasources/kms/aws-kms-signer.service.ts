@@ -10,10 +10,10 @@ import type { KmsSignerConfig } from '#/datasources/kms/entities/kms-signer-conf
 import type { IKmsSigner } from '#/datasources/kms/kms-signer.interface';
 
 /**
- * Signs billing webhook tokens with an asymmetric AWS KMS key
- * (`ECC_NIST_P256`, `ECDSA_SHA_256`). The private key never leaves KMS.
+ * Signs with an asymmetric AWS KMS key (`ECC_NIST_P256`, `ECDSA_SHA_256`).
+ * The private key never leaves KMS.
  *
- * Used only by the provisioning CLI, so it is a plain class (no NestJS DI).
+ * A plain class (no NestJS DI): each user builds it with its own key.
  */
 export class AwsKmsSignerService implements IKmsSigner {
   private readonly client: KMSClient;
@@ -21,6 +21,15 @@ export class AwsKmsSignerService implements IKmsSigner {
   constructor(private readonly config: KmsSignerConfig) {
     this.client = new KMSClient({
       credentials: resolveAwsCredentials(config.webIdentityTokenFile),
+      ...(config.timeouts && {
+        maxAttempts: 1,
+        requestHandler: {
+          connectionTimeout: config.timeouts.connectionMs,
+          requestTimeout: config.timeouts.requestMs,
+          throwOnRequestTimeout: true,
+          socketTimeout: config.timeouts.requestMs,
+        },
+      }),
     });
   }
 
