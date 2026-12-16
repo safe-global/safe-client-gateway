@@ -58,6 +58,7 @@ describe('CowSwapApi', () => {
       chainId: faker.string.numeric(),
       baseUrl,
       apiKey,
+      cacheService: fakeCacheService,
       dataSource: new CacheFirstDataSource(
         fakeCacheService,
         mockNetworkService,
@@ -220,6 +221,55 @@ describe('CowSwapApi', () => {
 
       expect(actual).toStrictEqual(fullAppData);
       expect(mockNetworkService.get).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('clear methods', () => {
+    it('should delete the cached order', async () => {
+      const order = orderBuilder()
+        .with('status', OrderStatus.Fulfilled)
+        .build();
+      mockNetworkService.get.mockResolvedValue({
+        status: 200,
+        data: rawify(toJson(order)),
+      });
+      await target.getOrder(order.uid);
+
+      await target.clearOrder(order.uid);
+      await target.getOrder(order.uid);
+
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(2);
+    });
+
+    it('should delete the cached orders of a transaction', async () => {
+      const txHash = faker.string.hexadecimal({ length: 64 });
+      const orders = [
+        orderBuilder().with('status', OrderStatus.Fulfilled).build(),
+      ];
+      mockNetworkService.get.mockResolvedValue({
+        status: 200,
+        data: rawify(orders.map(toJson)),
+      });
+      await target.getOrders(txHash);
+
+      await target.clearOrders(txHash);
+      await target.getOrders(txHash);
+
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(2);
+    });
+
+    it('should delete the cached app data', async () => {
+      const appDataHash = faker.string.hexadecimal({ length: 64 }) as Hex;
+      mockNetworkService.get.mockResolvedValue({
+        status: 200,
+        data: rawify(fullAppDataBuilder().build()),
+      });
+      await target.getFullAppData(appDataHash);
+
+      await target.clearFullAppData(appDataHash);
+      await target.getFullAppData(appDataHash);
+
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(2);
     });
   });
 

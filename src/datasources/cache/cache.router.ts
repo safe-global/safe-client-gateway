@@ -1005,24 +1005,39 @@ export class CacheRouter {
     );
   }
 
+  static getSwapsFullAppDataCacheKey(args: {
+    chainId: string;
+    appDataHash: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_FULL_APP_DATA_KEY}_${args.appDataHash.toLowerCase()}`;
+  }
+
   static getSwapsFullAppDataCacheDir(args: {
     chainId: string;
     appDataHash: string;
   }): CacheDir {
-    return new CacheDir(
-      `${args.chainId}_${CacheRouter.SWAPS_FULL_APP_DATA_KEY}_${args.appDataHash.toLowerCase()}`,
-      '',
-    );
+    return new CacheDir(CacheRouter.getSwapsFullAppDataCacheKey(args), '');
+  }
+
+  static getSwapsOrderCacheKey(args: {
+    chainId: string;
+    orderUid: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_ORDER_KEY}_${args.orderUid.toLowerCase()}`;
   }
 
   static getSwapsOrderCacheDir(args: {
     chainId: string;
     orderUid: string;
   }): CacheDir {
-    return new CacheDir(
-      `${args.chainId}_${CacheRouter.SWAPS_ORDER_KEY}_${args.orderUid.toLowerCase()}`,
-      '',
-    );
+    return new CacheDir(CacheRouter.getSwapsOrderCacheKey(args), '');
+  }
+
+  static getSwapsTransactionOrdersCacheKey(args: {
+    chainId: string;
+    txHash: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_TRANSACTION_ORDERS_KEY}_${args.txHash.toLowerCase()}`;
   }
 
   static getSwapsTransactionOrdersCacheDir(args: {
@@ -1030,7 +1045,7 @@ export class CacheRouter {
     txHash: string;
   }): CacheDir {
     return new CacheDir(
-      `${args.chainId}_${CacheRouter.SWAPS_TRANSACTION_ORDERS_KEY}_${args.txHash.toLowerCase()}`,
+      CacheRouter.getSwapsTransactionOrdersCacheKey(args),
       '',
     );
   }
