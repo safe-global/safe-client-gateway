@@ -40,7 +40,10 @@ import {
 } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { MaterializedSubscription } from '#/modules/entitlements/domain/entities/materialized-subscription.entity';
 import type { ConsumedQuota } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
-import { isStockMeteredFeature } from '#/modules/entitlements/domain/entitlements.constants';
+import {
+  type ActiveSubscriptionStatus,
+  isStockMeteredFeature,
+} from '#/modules/entitlements/domain/entitlements.constants';
 import { FEATURE_NOT_GRANTED_ERROR_CODE } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import { FeaturesRepository } from '#/modules/entitlements/domain/features.repository';
@@ -703,6 +706,34 @@ describe('EntitlementsService', () => {
       });
     });
 
+    it('reports no sponsored transactions on a trial, whatever its package grants', async () => {
+      const spaceId = await createSpace();
+      await materializeAuthoritative({
+        spaceId,
+        subscriptions: [
+          materializedSubscriptionBuilder()
+            .with('status', 'trialing')
+            .with('entitlements', [
+              {
+                featureKey: 'sponsored_transactions',
+                enabled: true,
+                quota: faker.number.int({ min: 1, max: 100 }),
+                value: null,
+              },
+            ])
+            .build(),
+        ],
+      });
+
+      const result = await service.resolveEntitlements(spaceId);
+
+      expect(
+        result.entitlements.find(
+          (entitlement) => entitlement.feature === 'sponsored_transactions',
+        ),
+      ).toMatchObject({ enabled: true, quota: 0 });
+    });
+
     it('reports usage over the Free quota without inflating it', async () => {
       const spaceId = await createSpace();
       await addSafes(spaceId, FREE_SAFE_SEATS + 2);
@@ -1306,22 +1337,22 @@ describe('EntitlementsService', () => {
       spaceId: number;
       quota: number | null;
       periodStart: Date;
-    }): Promise<void> {
-      await materializeFromEvent({
-        spaceId: args.spaceId,
-        subscription: materializedSubscriptionBuilder()
-          .with('status', 'active')
-          .with('currentPeriodStart', args.periodStart)
-          .with('entitlements', [
-            {
-              featureKey: 'sponsored_transactions',
-              enabled: true,
-              quota: args.quota,
-              value: null,
-            },
-          ])
-          .build(),
-      });
+      status?: ActiveSubscriptionStatus;
+    }): Promise<MaterializedSubscription> {
+      const subscription = materializedSubscriptionBuilder()
+        .with('status', args.status ?? 'active')
+        .with('currentPeriodStart', args.periodStart)
+        .with('entitlements', [
+          {
+            featureKey: 'sponsored_transactions',
+            enabled: true,
+            quota: args.quota,
+            value: null,
+          },
+        ])
+        .build();
+      await materializeFromEvent({ spaceId: args.spaceId, subscription });
+      return subscription;
     }
 
     function assertSponsored(spaceId: number, delta: number): Promise<void> {
@@ -1364,6 +1395,50 @@ describe('EntitlementsService', () => {
         featureKey: 'sponsored_transactions',
         used: quota - 1,
         periodStart,
+      });
+
+      await expect(assertSponsored(spaceId, 1)).resolves.toBeUndefined();
+    });
+
+    it('refuses a trial whatever its package grants', async () => {
+      const spaceId = await createSpace();
+      await sponsoredSubscription({
+        spaceId,
+        quota: faker.number.int({ min: 1, max: 10 }),
+        periodStart: faker.date.recent(),
+        status: 'trialing',
+      });
+
+      await expect(assertSponsored(spaceId, 1)).rejects.toMatchObject({
+        response: {
+          code: QUOTA_EXCEEDED_ERROR_CODE,
+          feature: 'sponsored_transactions',
+          quota: 0,
+          used: 0,
+        },
+      });
+    });
+
+    it('admits a trial as soon as it is paid', async () => {
+      const spaceId = await createSpace();
+      const trial = await sponsoredSubscription({
+        spaceId,
+        quota: faker.number.int({ min: 1, max: 10 }),
+        periodStart: faker.date.past(),
+        status: 'trialing',
+      });
+      // Caches the trial's grants, which the paid event must replace.
+      await expect(assertSponsored(spaceId, 1)).rejects.toMatchObject({
+        response: { code: QUOTA_EXCEEDED_ERROR_CODE, quota: 0 },
+      });
+
+      await materializeFromEvent({
+        spaceId,
+        subscription: {
+          ...trial,
+          status: 'active',
+          currentPeriodStart: faker.date.recent(),
+        },
       });
 
       await expect(assertSponsored(spaceId, 1)).resolves.toBeUndefined();
