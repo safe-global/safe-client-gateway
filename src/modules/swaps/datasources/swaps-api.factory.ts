@@ -20,6 +20,7 @@ export class SwapsApiFactory
   private readonly apiKey: string;
   private readonly expireTimeSeconds: number;
   private readonly notFoundExpireTimeSeconds: number;
+  private readonly settledAfterSeconds: number;
 
   constructor(
     private readonly dataSource: CacheFirstDataSource,
@@ -37,6 +38,9 @@ export class SwapsApiFactory
       this.configurationService.getOrThrow<number>(
         'expirationTimeInSeconds.notFound.swaps',
       );
+    this.settledAfterSeconds = this.configurationService.getOrThrow<number>(
+      'swaps.orderSettledAfterSeconds',
+    );
   }
 
   getApi(chainId: string): Promise<ISwapsApi> {
@@ -57,6 +61,7 @@ export class SwapsApiFactory
       httpErrorFactory: this.httpErrorFactory,
       expireTimeSeconds: this.expireTimeSeconds,
       notFoundExpireTimeSeconds: this.notFoundExpireTimeSeconds,
+      settledAfterSeconds: this.settledAfterSeconds,
     });
   }
 }

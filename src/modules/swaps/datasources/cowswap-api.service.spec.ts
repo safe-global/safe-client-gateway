@@ -28,12 +28,8 @@ const mockLoggingService = {
   info: vi.fn(),
 } as MockedObject<ILoggingService>;
 
-const FINAL_STATUSES = [
-  OrderStatus.Fulfilled,
-  OrderStatus.Cancelled,
-  OrderStatus.Expired,
-];
-const NOT_FINAL_STATUSES = [
+const SETTLING_STATUSES = [OrderStatus.Cancelled, OrderStatus.Expired];
+const OPEN_STATUSES = [
   OrderStatus.Open,
   OrderStatus.PreSignaturePending,
   OrderStatus.Unknown,
@@ -44,6 +40,11 @@ describe('CowSwapApi', () => {
   let fakeCacheService: FakeCacheService;
   let baseUrl: string;
   let apiKey: string;
+  let settledAfterSeconds: number;
+
+  function secondsAgo(seconds: number): number {
+    return Math.floor(Date.now() / 1_000) - seconds;
+  }
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -54,6 +55,7 @@ describe('CowSwapApi', () => {
     fakeCacheService = new FakeCacheService();
     baseUrl = faker.internet.url({ appendSlash: false });
     apiKey = faker.string.hexadecimal({ length: 32 });
+    settledAfterSeconds = faker.number.int({ min: 60, max: 3_600 });
     target = new CowSwapApi({
       chainId: faker.string.numeric(),
       baseUrl,
@@ -68,6 +70,7 @@ describe('CowSwapApi', () => {
       httpErrorFactory: new HttpErrorFactory(),
       expireTimeSeconds: faker.number.int({ min: 1 }),
       notFoundExpireTimeSeconds: 0,
+      settledAfterSeconds,
     });
   });
 
@@ -88,8 +91,11 @@ describe('CowSwapApi', () => {
       });
     });
 
-    it.each(FINAL_STATUSES)('should cache a %s order', async (status) => {
-      const order = orderBuilder().with('status', status).build();
+    it('should cache a fulfilled order', async () => {
+      const order = orderBuilder()
+        .with('status', OrderStatus.Fulfilled)
+        .with('validTo', secondsAgo(0))
+        .build();
       mockNetworkService.get.mockResolvedValue({
         status: 200,
         data: rawify(toJson(order)),
@@ -102,10 +108,33 @@ describe('CowSwapApi', () => {
       expect(mockNetworkService.get).toHaveBeenCalledOnce();
     });
 
-    it.each(NOT_FINAL_STATUSES)(
-      'should not cache a %s order',
+    it.each(SETTLING_STATUSES)(
+      'should cache a %s order once validTo is settledAfterSeconds in the past',
       async (status) => {
-        const order = orderBuilder().with('status', status).build();
+        const order = orderBuilder()
+          .with('status', status)
+          .with('validTo', secondsAgo(settledAfterSeconds + 1))
+          .build();
+        mockNetworkService.get.mockResolvedValue({
+          status: 200,
+          data: rawify(toJson(order)),
+        });
+
+        await target.getOrder(order.uid);
+        const actual = await target.getOrder(order.uid);
+
+        expect(actual).toStrictEqual(toJson(order));
+        expect(mockNetworkService.get).toHaveBeenCalledOnce();
+      },
+    );
+
+    it.each(SETTLING_STATUSES)(
+      'should not cache a %s order with a recent validTo',
+      async (status) => {
+        const order = orderBuilder()
+          .with('status', status)
+          .with('validTo', secondsAgo(0))
+          .build();
         mockNetworkService.get.mockResolvedValue({
           status: 200,
           data: rawify(toJson(order)),
@@ -118,6 +147,20 @@ describe('CowSwapApi', () => {
         expect(fakeCacheService.keyCount()).toBe(0);
       },
     );
+
+    it.each(OPEN_STATUSES)('should not cache a %s order', async (status) => {
+      const order = orderBuilder().with('status', status).build();
+      mockNetworkService.get.mockResolvedValue({
+        status: 200,
+        data: rawify(toJson(order)),
+      });
+
+      await target.getOrder(order.uid);
+      await target.getOrder(order.uid);
+
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(2);
+      expect(fakeCacheService.keyCount()).toBe(0);
+    });
   });
 
   describe('getOrders', () => {
@@ -138,11 +181,15 @@ describe('CowSwapApi', () => {
       });
     });
 
-    it('should cache the orders if all of them are final', async () => {
+    it('should cache the orders if none of them can change', async () => {
       const txHash = faker.string.hexadecimal({ length: 64 });
-      const orders = FINAL_STATUSES.map((status) => {
-        return orderBuilder().with('status', status).build();
-      });
+      const orders = [
+        orderBuilder().with('status', OrderStatus.Fulfilled).build(),
+        orderBuilder()
+          .with('status', faker.helpers.arrayElement(SETTLING_STATUSES))
+          .with('validTo', secondsAgo(settledAfterSeconds + 1))
+          .build(),
+      ];
       mockNetworkService.get.mockResolvedValue({
         status: 200,
         data: rawify(orders.map(toJson)),
@@ -155,12 +202,12 @@ describe('CowSwapApi', () => {
       expect(mockNetworkService.get).toHaveBeenCalledOnce();
     });
 
-    it('should not cache the orders if one of them is not final', async () => {
+    it('should not cache the orders if one of them can still change', async () => {
       const txHash = faker.string.hexadecimal({ length: 64 });
       const orders = [
         orderBuilder().with('status', OrderStatus.Fulfilled).build(),
         orderBuilder()
-          .with('status', faker.helpers.arrayElement(NOT_FINAL_STATUSES))
+          .with('status', faker.helpers.arrayElement(OPEN_STATUSES))
           .build(),
       ];
       mockNetworkService.get.mockResolvedValue({

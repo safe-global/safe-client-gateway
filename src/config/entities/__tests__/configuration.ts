@@ -627,6 +627,7 @@ export default (): ReturnType<typeof configuration> => ({
     restrictApps: false,
     allowedApps: [],
     maxNumberOfParts: faker.number.int(),
+    orderSettledAfterSeconds: faker.number.int(),
   },
   targetedMessaging: {
     fileStorage: {
