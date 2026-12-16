@@ -80,6 +80,53 @@ describe('CacheFirstDataSource', () => {
       );
     });
 
+    it('should return the network data without caching it if shouldCache returns false', async () => {
+      const targetUrl = faker.internet.url({ appendSlash: false });
+      const cacheDir = new CacheDir(faker.word.sample(), faker.word.sample());
+      const data = JSON.parse(fakeJson());
+      const shouldCache = vi.fn().mockReturnValue(false);
+      mockNetworkService.get.mockResolvedValue({ data, status: 200 });
+
+      const actual = await cacheFirstDataSource.get({
+        cacheDir,
+        url: targetUrl,
+        notFoundExpireTimeSeconds: faker.number.int(),
+        expireTimeSeconds: faker.number.int({ min: 1 }),
+        shouldCache,
+      });
+      await cacheFirstDataSource.get({
+        cacheDir,
+        url: targetUrl,
+        notFoundExpireTimeSeconds: faker.number.int(),
+        expireTimeSeconds: faker.number.int({ min: 1 }),
+        shouldCache,
+      });
+
+      expect(actual).toEqual(data);
+      expect(shouldCache).toHaveBeenCalledWith(data);
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(2);
+      expect(fakeCacheService.keyCount()).toBe(0);
+    });
+
+    it('should cache the network data if shouldCache returns true', async () => {
+      const targetUrl = faker.internet.url({ appendSlash: false });
+      const cacheDir = new CacheDir(faker.word.sample(), faker.word.sample());
+      const data = JSON.parse(fakeJson());
+      mockNetworkService.get.mockResolvedValue({ data, status: 200 });
+
+      await cacheFirstDataSource.get({
+        cacheDir,
+        url: targetUrl,
+        notFoundExpireTimeSeconds: faker.number.int(),
+        expireTimeSeconds: faker.number.int({ min: 1 }),
+        shouldCache: () => true,
+      });
+
+      await expect(fakeCacheService.hGet(cacheDir)).resolves.toEqual(
+        JSON.stringify(data),
+      );
+    });
+
     it('should return the network data and it should cache it if the last invalidation happened before the request was initiated', async () => {
       const targetUrl = faker.internet.url({ appendSlash: false });
       const cacheDir = new CacheDir(faker.word.sample(), faker.word.sample());

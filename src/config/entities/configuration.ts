@@ -481,6 +481,12 @@ export default () => ({
       process.env.EXPIRATION_TIME_DECODED_DATA_SECONDS ?? `${3600}`,
       10,
     ),
+    // Only CoW data that can no longer change is cached: app data and orders
+    // in a final state. Open orders are always fetched live.
+    swaps: Number.parseInt(
+      process.env.EXPIRATION_TIME_SWAPS_SECONDS ?? `${24 * 60 * 60}`,
+      10,
+    ),
     notFound: {
       default: Number.parseInt(
         process.env.DEFAULT_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${30}`,
@@ -496,6 +502,12 @@ export default () => ({
       ),
       token: Number.parseInt(
         process.env.TOKEN_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${60}`,
+        10,
+      ),
+      // A missing CoW order can be created later (e.g. the next TWAP part),
+      // so a 404 is not cached by default
+      swaps: Number.parseInt(
+        process.env.SWAPS_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${0}`,
         10,
       ),
     },
@@ -1202,6 +1214,12 @@ export default () => ({
     // Note: 11 is the average number of parts, confirmed by CoW
     maxNumberOfParts: Number.parseInt(
       process.env.SWAPS_MAX_NUMBER_OF_PARTS ?? `${11}`,
+      10,
+    ),
+    // A cancelled or expired CoW order can still become fulfilled while a
+    // settlement is in flight, so it is cached only this long after validTo
+    orderSettledAfterSeconds: Number.parseInt(
+      process.env.SWAPS_ORDER_SETTLED_AFTER_SECONDS ?? `${10 * 60}`,
       10,
     ),
   },
