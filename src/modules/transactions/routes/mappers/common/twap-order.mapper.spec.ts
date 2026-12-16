@@ -1596,6 +1596,8 @@ describe('TwapOrderMapper', () => {
           status: 'fulfilled',
         }),
       );
+      // All parts share the appData of the TWAP, so it is fetched only once
+      expect(mockSwapsRepository.getFullAppData).toHaveBeenCalledOnce();
     });
 
     it('should map a fulfilled status (3 parts for testing) if the TWAP expired', async () => {
