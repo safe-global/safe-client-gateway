@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { NotFoundException } from '@nestjs/common';
 import { getAddress, keccak256, stringToHex } from 'viem';
 import type { MockedObject } from 'vitest';
 import { fakeJson } from '#/__tests__/faker';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import {
+  conditionalOrderParamsBuilder,
+  createWithContextEncoder,
+  staticInputEncoder,
+} from '#/modules/swaps/domain/contracts/__tests__/encoders/composable-cow-encoder.builder';
 import { ComposableCowDecoder } from '#/modules/swaps/domain/contracts/decoders/composable-cow-decoder.helper';
 import { GPv2Decoder } from '#/modules/swaps/domain/contracts/decoders/gp-v2-decoder.helper';
 import { fullAppDataBuilder } from '#/modules/swaps/domain/entities/__tests__/full-app-data.builder';
@@ -23,6 +28,12 @@ import { SwapOrderHelper } from '#/modules/transactions/routes/helpers/swap-orde
 import { TransactionFinder } from '#/modules/transactions/routes/helpers/transaction-finder.helper';
 import { TwapOrderHelper } from '#/modules/transactions/routes/helpers/twap-order.helper';
 import { TwapOrderMapper } from '#/modules/transactions/routes/mappers/common/twap-order.mapper';
+
+/**
+ * TWAP handler that the decoder accepts
+ * @see https://etherscan.io/address/0x6cF1e9cA41f7611dEf408122793c358a3d11E5a5
+ */
+const TWAP_HANDLER_ADDRESS = '0x6cF1e9cA41f7611dEf408122793c358a3d11E5a5';
 
 const loggingService = {
   debug: vi.fn(),
@@ -517,7 +528,7 @@ describe('TwapOrderMapper', () => {
         if (orderUid === part2.uid) {
           return Promise.resolve(part2);
         }
-        return Promise.reject(new NotFoundException());
+        return Promise.reject(new DataSourceError(faker.lorem.sentence(), 404));
       },
     );
     mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -859,7 +870,7 @@ describe('TwapOrderMapper', () => {
         if (orderUid === part1.uid) {
           return Promise.resolve(part1);
         }
-        return Promise.reject(new NotFoundException());
+        return Promise.reject(new DataSourceError(faker.lorem.sentence(), 404));
       },
     );
     mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1090,7 +1101,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new NotFoundException());
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1208,7 +1221,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new NotFoundException());
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1368,7 +1383,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new NotFoundException());
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1400,6 +1417,66 @@ describe('TwapOrderMapper', () => {
         }),
       );
     });
+
+    it.each([429, 500, 503])(
+      'should map an unknown status if fetching the active part fails with %d',
+      async (statusCode) => {
+        const chainId = faker.string.numeric();
+        const owner = getAddress(faker.finance.ethereumAddress());
+        const timeBetweenParts = faker.number.int({ min: 60, max: 3_600 });
+        const staticInput = staticInputEncoder()
+          .with('n', BigInt(3))
+          .with('t', BigInt(timeBetweenParts))
+          // A span of 0 starts the first part when the TWAP is executed
+          .with('span', BigInt(0));
+        const data = createWithContextEncoder()
+          .with(
+            'params',
+            conditionalOrderParamsBuilder()
+              .with('handler', TWAP_HANDLER_ADDRESS)
+              .with('staticInput', staticInput.encode())
+              .build(),
+          )
+          .encode();
+        const executionDate = faker.date.recent();
+        // The second part, which is not the final one, is active
+        vi.setSystemTime(
+          executionDate.getTime() + timeBetweenParts * 1.5 * 1_000,
+        );
+        configurationService.set('swaps.maxNumberOfParts', 3);
+        // We instantiate in tests to be able to set maxNumberOfParts
+        const mapper = new TwapOrderMapper(
+          configurationService,
+          mockLoggingService,
+          swapOrderHelper,
+          mockSwapsRepository,
+          composableCowDecoder,
+          gpv2OrderHelper,
+          new TwapOrderHelper(transactionFinder, composableCowDecoder),
+          new SwapAppsHelper(configurationService, new Set()),
+        );
+        mockSwapsRepository.getFullAppData.mockResolvedValue(
+          fullAppDataBuilder().build(),
+        );
+        mockSwapsRepository.getOrder.mockRejectedValue(
+          new DataSourceError(faker.lorem.sentence(), statusCode),
+        );
+        mockTokenRepository.getToken.mockResolvedValue(tokenBuilder().build());
+
+        const result = await mapper.mapTwapOrder(chainId, owner, {
+          data,
+          executionDate,
+        });
+
+        expect(result.status).toBe('unknown');
+        expect(result.activeOrderUid).not.toBeNull();
+        expect(mockLoggingService.debug).toHaveBeenCalledWith({
+          message: 'Failed to get TWAP order status from SwapsRepository',
+          orderUid: result.activeOrderUid,
+          statusCode,
+        });
+      },
+    );
 
     it('should map a fulfilled status (3 parts for testing) if the last part is active and exists', async () => {
       /**
@@ -1565,7 +1642,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new NotFoundException());
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
@@ -1761,7 +1840,9 @@ describe('TwapOrderMapper', () => {
           if (order) {
             return Promise.resolve(order);
           }
-          return Promise.reject(new NotFoundException());
+          return Promise.reject(
+            new DataSourceError(faker.lorem.sentence(), 404),
+          );
         },
       );
       mockTokenRepository.getToken.mockImplementation(({ address }) => {
