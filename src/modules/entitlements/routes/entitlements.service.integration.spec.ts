@@ -714,12 +714,9 @@ describe('EntitlementsService', () => {
           materializedSubscriptionBuilder()
             .with('status', 'trialing')
             .with('entitlements', [
-              {
-                featureKey: 'sponsored_transactions',
-                enabled: true,
-                quota: faker.number.int({ min: 1, max: 100 }),
-                value: null,
-              },
+              parsedEntitlementBuilder()
+                .with('featureKey', 'sponsored_transactions')
+                .build(),
             ])
             .build(),
         ],
@@ -1343,12 +1340,10 @@ describe('EntitlementsService', () => {
         .with('status', args.status ?? 'active')
         .with('currentPeriodStart', args.periodStart)
         .with('entitlements', [
-          {
-            featureKey: 'sponsored_transactions',
-            enabled: true,
-            quota: args.quota,
-            value: null,
-          },
+          parsedEntitlementBuilder()
+            .with('featureKey', 'sponsored_transactions')
+            .with('quota', args.quota)
+            .build(),
         ])
         .build();
       await materializeFromEvent({ spaceId: args.spaceId, subscription });
