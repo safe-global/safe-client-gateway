@@ -300,6 +300,44 @@ describe('Multisig Custom Transaction mapper (Unit)', () => {
     });
   });
 
+  it('should build a cancellation CustomTransactionInfo (non-zero refund params, null gas token)', async () => {
+    const toAddress = new AddressInfo(faker.finance.ethereumAddress());
+    addressLookups.getOrDefault.mockResolvedValue(toAddress);
+    const method = faker.word.sample();
+    const value = '0';
+    const dataSize = 0;
+    // The Queue Service returns a native (zero address) gasToken as null
+    const transaction = multisigTransactionBuilder()
+      .with('to', getAddress(toAddress.value))
+      .with('safe', getAddress(toAddress.value))
+      .with('value', value)
+      .with('operation', 0)
+      .with('baseGas', faker.number.int({ min: 1 }))
+      .with('gasPrice', faker.string.numeric({ exclude: ['0'] }))
+      .with('gasToken', null)
+      .with('refundReceiver', getAddress(faker.finance.ethereumAddress()))
+      .with('safeTxGas', faker.number.int({ min: 1 }))
+      .build();
+    const dataDecoded = dataDecodedBuilder().with('method', method).build();
+
+    const customTransaction = await mapper.mapCustomTransaction(
+      transaction,
+      dataSize,
+      addressLookups,
+      null,
+      dataDecoded,
+    );
+
+    expect(customTransaction).toBeInstanceOf(CustomTransactionInfo);
+    expect(customTransaction).toMatchObject({
+      to: toAddress,
+      dataSize: dataSize.toString(),
+      value,
+      methodName: method,
+      isCancellation: true,
+    });
+  });
+
   it('should not classify as cancellation when only some required refund params are non-zero', async () => {
     const toAddress = new AddressInfo(faker.finance.ethereumAddress());
     addressLookups.getOrDefault.mockResolvedValue(toAddress);
@@ -368,20 +406,6 @@ describe('Multisig Custom Transaction mapper (Unit)', () => {
     expect(safeTxWithRefundReceiverZero).toBeInstanceOf(CustomTransactionInfo);
     expect(
       (safeTxWithRefundReceiverZero as CustomTransactionInfo).isCancellation,
-    ).toBe(false);
-
-    // gasToken === null must not be treated as cancellation, even when every
-    // other refund param is non-zero/non-null (i.e. the non-zero branch).
-    const safeTxWithGasTokenNull = await mapper.mapCustomTransaction(
-      baseTransactionBuilder().with('gasToken', null).build(),
-      dataSize,
-      addressLookups,
-      null,
-      dataDecoded,
-    );
-    expect(safeTxWithGasTokenNull).toBeInstanceOf(CustomTransactionInfo);
-    expect(
-      (safeTxWithGasTokenNull as CustomTransactionInfo).isCancellation,
     ).toBe(false);
 
     const safeTxWithOnlyGasTokenNonZero = await mapper.mapCustomTransaction(
