@@ -139,6 +139,10 @@ export class AddressBookRequestsController {
   @ApiBadRequestResponse({
     description: 'Only pending requests can be approved',
   })
+  @ApiConflictResponse({
+    description:
+      'A contact with this address was added while the request was being approved; the request is still pending',
+  })
   @ApiForbiddenResponse({
     description: 'User is not an admin of this space',
   })

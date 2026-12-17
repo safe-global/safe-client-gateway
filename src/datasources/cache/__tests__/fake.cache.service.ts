@@ -24,13 +24,14 @@ export class FakeCacheService implements ICacheService, ICacheReadiness {
   }
 
   async deleteByKey(key: string): Promise<number> {
+    const deletedCount = Object.hasOwn(this.cache, key) ? 1 : 0;
     delete this.cache[key];
     await this.hSet(
       FakeCacheService.invalidationTimeMsCacheDir(key),
       Date.now().toString(),
       1, // non-falsy expireTimeSeconds, otherwise it wouldn't be written
     );
-    return Promise.resolve(1);
+    return deletedCount;
   }
 
   async getInvalidationTimeMs(key: string): Promise<number | null> {

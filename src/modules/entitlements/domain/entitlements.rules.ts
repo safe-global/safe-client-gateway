@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import type { SubscriptionStatus } from '#/datasources/billing-api/entities/subscription.entity';
 import { getLastDayOfMonth } from '#/domain/common/utils/time';
 import type { Feature } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
@@ -7,6 +8,7 @@ import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/s
 import type { SubscriptionEntitlement } from '#/modules/entitlements/domain/entities/subscription-entitlement.entity';
 import {
   DAY_IN_MS,
+  isPaidPlanOnlyFeature,
   isPlanIncludedFeature,
   isStockMeteredFeature,
 } from '#/modules/entitlements/domain/entitlements.constants';
@@ -90,21 +92,29 @@ export function fitsWithinQuota(args: {
  * `enabled` says only whether the feature is active, and the purchased row
  * carries that answer: materialization writes it from the upstream metadata, so
  * a package that explicitly switches a feature off is honoured here.
+ *
+ * A trial keeps a paid-plan-only feature its package grants, with a quota of 0:
+ * clients still show the feature and say that it starts once the plan is paid.
+ *
+ * @param args.subscriptionStatus - the status of the subscription that holds
+ *   the workspace's active slot, or null on the Free plan.
  */
 export function effectiveEntitlement(args: {
   feature: FeatureDefaults;
   purchased: PurchasedEntitlement | undefined;
-  hasActiveSubscription: boolean;
+  subscriptionStatus: SubscriptionStatus | null;
 }): EffectiveEntitlement {
-  const { feature, purchased } = args;
+  const { feature, purchased, subscriptionStatus } = args;
   if (purchased) {
+    const isWithheldUntilPaid =
+      subscriptionStatus === 'trialing' && isPaidPlanOnlyFeature(feature.key);
     return {
       enabled: purchased.enabled,
-      quota: purchased.quota,
+      quota: isWithheldUntilPaid ? 0 : purchased.quota,
       value: purchased.value,
     };
   }
-  if (args.hasActiveSubscription && isPlanIncludedFeature(feature.key)) {
+  if (subscriptionStatus !== null && isPlanIncludedFeature(feature.key)) {
     return { enabled: true, quota: null, value: null };
   }
   return {

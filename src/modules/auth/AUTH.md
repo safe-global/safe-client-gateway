@@ -250,11 +250,11 @@ Use `assertAuthenticated(payload)` from `utils/assert-authenticated.utils.ts` to
 
 ## Redirect Validation
 
-Post-login redirects are validated against `AUTH_POST_LOGIN_REDIRECT_URI`:
+Redirect targets (logout, OIDC authorization, billing and Workspace setup return URLs) are validated against `AUTH_POST_LOGIN_REDIRECT_URI` by `resolveAndValidateRedirectUrl`. With no target the gateway uses `AUTH_POST_LOGIN_REDIRECT_URI`; a target that fails validation is refused with `400` and never redirected to.
 
-- Production: redirect must share the same origin
-- Non-production: also allows subdomains of `AUTH_ALLOWED_REDIRECT_DOMAIN`
-- Always rejected: non-HTTPS URLs, URLs with credentials, URLs with explicit ports
+- Always rejected: URLs with credentials (`user:pass@`), schemes other than `http:`/`https:`, backslashes, control characters or whitespace, malformed URLs
+- Production, or `AUTH_ALLOWED_REDIRECT_DOMAIN` unset: scheme, host and port must equal those of `AUTH_POST_LOGIN_REDIRECT_URI`
+- Non-production with `AUTH_ALLOWED_REDIRECT_DOMAIN`: that domain or a subdomain over `https:` without an explicit port, or `localhost`/`127.0.0.1`/`[::1]` over `http:` or `https:` on any port
 
 ---
 

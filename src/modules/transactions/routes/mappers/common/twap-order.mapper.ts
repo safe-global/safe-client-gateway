@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { Inject, Injectable, Module } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Module } from '@nestjs/common';
 import type { Address, Hex } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
   LoggingService,
@@ -219,18 +220,11 @@ export class TwapOrderMapper {
   }): Promise<Array<KnownOrder> | null> {
     const orders: Array<KnownOrder> = [];
 
+    // Every part has the appData of the TWAP itself, which mapTwapOrder has
+    // already fetched and checked, so it is not fetched again per part.
+    // The parts are fetched one at a time on purpose: in parallel, a TWAP
+    // with many parts sends a burst of calls that reaches the CoW rate limit.
     for (const part of args.partsToFetch) {
-      const partFullAppData = await this.swapsRepository.getFullAppData(
-        args.chainId,
-        part.appData,
-      );
-
-      if (!this.swapAppsHelper.isAppAllowed(partFullAppData)) {
-        throw new Error(
-          `Unsupported App: ${partFullAppData.fullAppData?.appCode}`,
-        );
-      }
-
       const orderUid = this.gpv2OrderHelper.computeOrderUid({
         chainId: args.chainId,
         owner: args.safeAddress,
@@ -302,10 +296,28 @@ export class TwapOrderMapper {
       // We successfully fetched the active order and it is not the final one
       // meaning that the TWAP is still open
       return OrderStatus.Open;
-    } catch {
-      // The order doesn't exist, so it was cancelled
-      return OrderStatus.Cancelled;
+    } catch (error) {
+      if (this.isNotFound(error)) {
+        // The order doesn't exist, so it was cancelled
+        return OrderStatus.Cancelled;
+      }
+
+      // Any other error (e.g. rate limit, timeout) says nothing about the
+      // order, so we must not report it as cancelled. Logged at debug level,
+      // as rate limits from CoW are frequent.
+      this.loggingService.debug({
+        message: 'Failed to get TWAP order status from SwapsRepository',
+        orderUid: orderUidToCheck,
+        statusCode: error instanceof DataSourceError ? error.code : undefined,
+      });
+      return OrderStatus.Unknown;
     }
+  }
+
+  private isNotFound(error: unknown): boolean {
+    return (
+      error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
+    );
   }
 
   private getExecutedSellAmount(orders: Array<KnownOrder>): bigint {

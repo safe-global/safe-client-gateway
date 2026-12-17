@@ -240,11 +240,13 @@ export default (): ReturnType<typeof configuration> => ({
     billing: faker.number.int(),
     entitlements: faker.number.int(),
     decodedData: faker.number.int(),
+    swaps: faker.number.int(),
     notFound: {
       default: faker.number.int(),
       contract: faker.number.int(),
       decodedData: faker.number.int(),
       token: faker.number.int(),
+      swaps: faker.number.int(),
     },
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },
@@ -257,6 +259,7 @@ export default (): ReturnType<typeof configuration> => ({
     debugLogs: false,
     configHooksDebugLogs: false,
     auth: false,
+    authService: false,
     oidc_auth: false,
     billingService: false,
     users: false,
@@ -317,6 +320,18 @@ export default (): ReturnType<typeof configuration> => ({
   jwt: {
     issuer: process.env.JWT_TEST_ISSUER || 'dummy-issuer',
     secret: process.env.JWT_TEST_SECRET || 'dummy-secret',
+  },
+  authService: {
+    baseUri: faker.internet.url({ appendSlash: false }),
+    provision: {
+      kms: {
+        keyId: faker.string.uuid(),
+        webIdentityTokenFile: undefined,
+        connectionTimeoutMs: faker.number.int({ min: 1, max: 2_000 }),
+        requestTimeoutMs: faker.number.int({ min: 1, max: 5_000 }),
+      },
+      privateKey: undefined,
+    },
   },
   billing: {
     baseUri: faker.internet.url({ appendSlash: false }),
@@ -487,7 +502,6 @@ export default (): ReturnType<typeof configuration> => ({
       min: 1,
       max: 100,
     }),
-    configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexerLagSeconds: faker.number.int({ min: 60, max: 600 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),
@@ -626,6 +640,7 @@ export default (): ReturnType<typeof configuration> => ({
     restrictApps: false,
     allowedApps: [],
     maxNumberOfParts: faker.number.int(),
+    orderSettledAfterSeconds: faker.number.int(),
   },
   targetedMessaging: {
     fileStorage: {

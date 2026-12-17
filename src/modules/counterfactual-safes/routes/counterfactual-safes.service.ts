@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   type ILoggingService,
   LoggingService,
@@ -9,10 +16,15 @@ import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { ICounterfactualSafesRepository } from '#/modules/counterfactual-safes/domain/counterfactual-safes.repository.interface';
+import type { CounterfactualSafeRegistration } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 import { transformCounterfactualSafesResponse } from '#/modules/counterfactual-safes/routes/counterfactual-safes.utils';
 import type { CreateCounterfactualSafeDto } from '#/modules/counterfactual-safes/routes/entities/create-counterfactual-safe.dto.entity';
 import type { DeleteCounterfactualSafeDto } from '#/modules/counterfactual-safes/routes/entities/delete-counterfactual-safe.dto.entity';
 import type { GetCounterfactualSafesResponse } from '#/modules/counterfactual-safes/routes/entities/get-counterfactual-safe.dto.entity';
+import {
+  assertAddressesMatchCreationParameters,
+  toCounterfactualSafeRegistration,
+} from '#/modules/counterfactual-safes/routes/helpers/counterfactual-safe-registration.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
 @Injectable()
@@ -31,27 +43,14 @@ export class CounterfactualSafesService {
     payload: Array<CreateCounterfactualSafeDto>;
   }): Promise<void> {
     const userId = getAuthenticatedUserIdOrFail(args.authPayload);
+    const safes = args.payload.map(toCounterfactualSafeRegistration);
 
-    await this.assertNoneDeployed(args.payload);
+    assertAddressesMatchCreationParameters(safes);
+    await this.assertNoneDeployed(safes);
 
     return await this.counterfactualSafesRepository.create({
       creatorId: userId,
-      payload: args.payload.map((item) => ({
-        chainId: item.chainId,
-        address: item.address,
-        factoryAddress: item.factoryAddress,
-        masterCopy: item.masterCopy,
-        saltNonce: item.saltNonce,
-        safeVersion: item.safeVersion,
-        threshold: item.threshold,
-        owners: item.owners,
-        fallbackHandler: item.fallbackHandler ?? null,
-        setupTo: item.to ?? null,
-        setupData: item.data,
-        paymentToken: item.paymentToken ?? null,
-        payment: item.payment ?? null,
-        paymentReceiver: item.paymentReceiver ?? null,
-      })),
+      payload: safes,
     });
   }
 
@@ -83,29 +82,33 @@ export class CounterfactualSafesService {
   }
 
   // Reject the whole request if any submitted Safe is already deployed —
-  // counterfactual rows must only hold undeployed Safes. Fail open on error.
+  // counterfactual rows must only hold undeployed Safes.
   private async assertNoneDeployed(
-    payload: Array<CreateCounterfactualSafeDto>,
+    safes: Array<CounterfactualSafeRegistration>,
   ): Promise<void> {
     const deploymentChecks = await Promise.all(
-      payload.map(async (item) => {
-        try {
-          return await this.safeRepository.isSafe({
-            chainId: item.chainId,
-            address: item.address,
-          });
-        } catch (error) {
-          // Fail open: treat the Safe as undeployed so a degraded deployment
-          // check can't block saves, but log so ops can see the guard is off.
-          this.loggingService.warn({
-            message: 'Failed to check Safe deployment; assuming undeployed',
-            chainId: item.chainId,
-            address: item.address,
-            error: asError(error).message,
-          });
-          return false;
-        }
-      }),
+      safes.map((safe) =>
+        this.safeRepository
+          .isSafe({ chainId: safe.chainId, address: safe.address })
+          .catch((error: unknown) => {
+            // An unknown chain is the client's error, not a failed check
+            if (
+              error instanceof DataSourceError &&
+              error.code === HttpStatus.NOT_FOUND
+            ) {
+              throw error;
+            }
+            this.loggingService.warn({
+              message: 'Failed to check Safe deployment',
+              chainId: safe.chainId,
+              address: safe.address,
+              error: asError(error).message,
+            });
+            throw new ServiceUnavailableException(
+              'Could not check whether the Safes are deployed. Try again later.',
+            );
+          }),
+      ),
     );
 
     if (deploymentChecks.some(Boolean)) {
