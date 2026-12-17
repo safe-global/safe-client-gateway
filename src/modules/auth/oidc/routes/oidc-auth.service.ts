@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { randomBytes } from 'node:crypto';
 import {
-  BadRequestException,
+  HttpStatus,
   Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSecondsUntil } from '#/domain/common/utils/time';
 import {
   type ILoggingService,
@@ -345,7 +346,7 @@ export class OidcAuthService {
    *   already established, and the callback elevates the session.
    * @returns The OIDC authorization URL, the signed state, the PKCE code
    *   verifier, and the state TTL.
-   * @throws {BadRequestException} If {@link redirectUrl} is not same-origin,
+   * @throws {HttpExceptionNoLog} 400 if {@link redirectUrl} is not same-origin,
    *   or is too long once resolved against the post-login URI.
    */
   public createOidcAuthorizationRequest(
@@ -407,7 +408,11 @@ export class OidcAuthService {
     if (
       !OidcStateSchema.shape.redirectUrl.safeParse(resolvedRedirectUrl).success
     ) {
-      throw new BadRequestException('redirect_url exceeds max length');
+      throw new HttpExceptionNoLog(
+        'redirect_url exceeds max length',
+        HttpStatus.BAD_REQUEST,
+        'Bad Request',
+      );
     }
     return resolvedRedirectUrl;
   }

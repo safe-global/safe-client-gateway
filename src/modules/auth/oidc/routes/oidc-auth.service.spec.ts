@@ -2,7 +2,11 @@
 
 import { createHash } from 'node:crypto';
 import { faker } from '@faker-js/faker';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -879,11 +883,15 @@ describe('OidcAuthService', () => {
       ).toThrow(HttpExceptionNoLog);
     });
 
-    it('should throw BadRequestException when the resolved redirectUrl is too long for the state', () => {
+    it('should throw a 400 when the resolved redirectUrl is too long for the state', () => {
       const path = `/${faker.string.alpha(2047)}`;
 
       expect(() => target.createOidcAuthorizationRequest(path)).toThrow(
-        new BadRequestException('redirect_url exceeds max length'),
+        new HttpExceptionNoLog(
+          'redirect_url exceeds max length',
+          HttpStatus.BAD_REQUEST,
+          'Bad Request',
+        ),
       );
       expect(authRepositoryMock.signOidcState).not.toHaveBeenCalled();
     });
