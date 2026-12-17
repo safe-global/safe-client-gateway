@@ -12,6 +12,7 @@ import {
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
+import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 
 @Injectable()
 export class SafePolicyGuardConfigurationRequestsRepository
@@ -99,6 +100,26 @@ export class SafePolicyGuardConfigurationRequestsRepository
     return await repository.countBy({ spaceId });
   }
 
+  /** The distinct roots stored for {@link args.safe} in one Space, without configurations. */
+  public async findRootsBySafe(args: {
+    spaceId: number;
+    safe: SafeRef;
+  }): Promise<Array<Hex>> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    const rows = await repository.find({
+      select: { root: true },
+      where: this.safeMatch({
+        spaceId: args.spaceId,
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
+          args.safe.address,
+        ),
+      }),
+    });
+    return [...new Set(rows.map(({ root }) => HexSchema.parse(root)))];
+  }
+
   /**
    * The configurations stored for {@link args.safes} in one Space, the first
    * request per root, oldest first, in one query matched like {@link create}
@@ -159,6 +180,26 @@ export class SafePolicyGuardConfigurationRequestsRepository
             }),
           ]
         : [];
+    });
+  }
+
+  /** Deletes the request stored under {@link args.root}, matched like {@link create}. */
+  public async delete(args: {
+    spaceId: number;
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<void> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    await repository.delete({
+      ...this.safeMatch({
+        spaceId: args.spaceId,
+        chainId: args.safe.chainId,
+        safeAddress: args.safe.address,
+        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
+          args.safe.address,
+        ),
+      }),
+      root: args.root,
     });
   }
 

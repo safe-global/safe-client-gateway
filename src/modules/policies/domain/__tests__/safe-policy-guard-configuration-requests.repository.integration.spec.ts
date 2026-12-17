@@ -594,6 +594,80 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
+  describe('findRootsBySafe', () => {
+    it('should return the stored roots of the given Safe only', async () => {
+      const first = storableRequest();
+      const second = storableRequest({ safeAddress: first.safeAddress });
+      for (const request of [first, second, storableRequest()]) {
+        await repository.create(request);
+      }
+
+      const roots = await repository.findRootsBySafe({
+        spaceId,
+        safe: { chainId: first.chainId, address: first.safeAddress },
+      });
+
+      expect(roots.toSorted()).toStrictEqual(
+        [first.root, second.root].toSorted(),
+      );
+    });
+
+    it('should return a root requested by several transactions once', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.create({ ...request, safeTxHash: randomHash() });
+
+      await expect(
+        repository.findRootsBySafe({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+        }),
+      ).resolves.toStrictEqual([request.root]);
+    });
+
+    it('should not return the roots of another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await expect(
+        repository.findRootsBySafe({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+        }),
+      ).resolves.toStrictEqual([]);
+    });
+
+    it('should not return a Safe of the same address on another chain', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findRootsBySafe({
+          spaceId,
+          safe: { chainId: '1', address: request.safeAddress },
+        }),
+      ).resolves.toStrictEqual([]);
+    });
+
+    it('should match the Safe by its blind index when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      await repository.create(request);
+
+      await expect(
+        repository.findRootsBySafe({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+        }),
+      ).resolves.toStrictEqual([request.root]);
+    });
+  });
+
   describe('exists', () => {
     it('should find a stored transaction and root, whatever the hash case', async () => {
       const request = storableRequest();
@@ -675,6 +749,68 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
           root: request.root,
         }),
       ).resolves.toBe(true);
+    });
+  });
+
+  describe('delete', () => {
+    it('should delete every transaction of the given root', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.create({ ...request, safeTxHash: randomHash() });
+      await insertRowWithoutHash(request);
+
+      await repository.delete({
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      });
+
+      await expect(dbRepository.count()).resolves.toBe(0);
+    });
+
+    it('should delete only the given root of the Safe', async () => {
+      const deleted = storableRequest();
+      const kept = storableRequest({ safeAddress: deleted.safeAddress });
+      await repository.create(deleted);
+      await repository.create(kept);
+      const safe = { chainId: deleted.chainId, address: deleted.safeAddress };
+
+      await repository.delete({ spaceId, safe, root: deleted.root });
+
+      await expect(
+        repository.findBySafes({ spaceId, safes: [safe] }),
+      ).resolves.toStrictEqual([expect.objectContaining({ root: kept.root })]);
+    });
+
+    it('should not delete the root of the Safe in another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await repository.delete({
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      });
+
+      await expect(dbRepository.count()).resolves.toBe(1);
+    });
+
+    it('should match the Safe by its blind index when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      await repository.create(request);
+      const safe = { chainId: request.chainId, address: request.safeAddress };
+
+      await repository.delete({ spaceId, safe, root: request.root });
+
+      await expect(
+        repository.findBySafes({ spaceId, safes: [safe] }),
+      ).resolves.toStrictEqual([]);
     });
   });
 
