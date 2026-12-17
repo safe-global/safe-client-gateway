@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { OidcStateSchema } from '#/modules/auth/oidc/routes/entities/oidc-state.entity';
+import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
+import {
+  OidcStateSchema,
+  OidcStateTokenPayloadSchema,
+} from '#/modules/auth/domain/entities/oidc-state.entity';
 
 describe('OidcStateSchema', () => {
   describe('csrf', () => {
@@ -97,5 +101,26 @@ describe('OidcStateSchema', () => {
 
       expect(result.success).toBe(false);
     });
+  });
+});
+
+describe('OidcStateTokenPayloadSchema', () => {
+  it('should accept a state with an expiry', () => {
+    const payload = {
+      ...oidcStateBuilder().build(),
+      exp: faker.number.int({ min: 1 }),
+    };
+
+    const result = OidcStateTokenPayloadSchema.safeParse(payload);
+
+    expect(result.success && result.data).toEqual(payload);
+  });
+
+  it('should reject a state without an expiry', () => {
+    const result = OidcStateTokenPayloadSchema.safeParse(
+      oidcStateBuilder().build(),
+    );
+
+    expect(result.success).toBe(false);
   });
 });
