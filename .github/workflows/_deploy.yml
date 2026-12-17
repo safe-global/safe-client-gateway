@@ -9,6 +9,11 @@
 # tag onto the cluster automatically — CI never touches kubectl/helm.
 # Each deploy leaves a merged PR in infra-tf, enabling one-click GitHub reverts.
 #
+# Every write to the infra repo goes through the GitHub API with the App token:
+# branch refs, the bump commit (GraphQL createCommitOnBranch) and the rollback
+# revert. GitHub signs commits an App creates through the API, so the enterprise
+# signed-commits rule passes with no GPG key in the job.
+#
 # Optional production gate: wait for ArgoCD health + smoke-test the service.
 # On failure the bump is reverted (ArgoCD rolls back to the previous tag) ONLY
 # when both health_gate and auto_rollback are true; otherwise the job fails
@@ -85,12 +90,6 @@ on:
         required: true
       app_private_key:
         required: true
-      gpg_private_key:
-        description: GPG private key for signing the deploy commit (enterprise signed-commits rule).
-        required: true
-      gpg_passphrase:
-        description: Passphrase for the GPG private key.
-        required: true
       argocd_server:
         required: false
       vpn_secret:
@@ -161,16 +160,38 @@ jobs:
           fetch-depth: 1
           persist-credentials: true
 
-      - name: Import GPG key
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
-        with:
-          gpg_private_key: ${{ secrets.gpg_private_key }}
-          passphrase: ${{ secrets.gpg_passphrase }}
-          git_user_signingkey: true
-          git_commit_gpgsign: true
-          git_config_global: true
-          git_committer_name: 'GH Signer Bot'
-          git_committer_email: 'gh-signer-bot@safe.global'
+      - name: Write the API commit helper
+        # Shared by the bump and the rollback steps. api_commit turns the files
+        # staged in the infra checkout into one commit on BRANCH, created through
+        # GraphQL createCommitOnBranch so GitHub signs it (Verified). The commit
+        # only lands if BRANCH still points at EXPECTED_HEAD; otherwise the call
+        # fails and the caller decides whether to retry.
+        run: |
+          cat > "$RUNNER_TEMP/api-commit.sh" <<'EOF'
+          api_commit() {
+            local branch="$1" expected_head="$2" message="$3"
+            local additions='[]' deletions='[]' f
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              additions=$(jq -c --arg p "$f" --rawfile c <(base64 -w0 "$f") \
+                '. + [{path: $p, contents: $c}]' <<<"$additions")
+            done < <(git diff --cached --no-renames --name-only --diff-filter=AM)
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              deletions=$(jq -c --arg p "$f" '. + [{path: $p}]' <<<"$deletions")
+            done < <(git diff --cached --no-renames --name-only --diff-filter=D)
+            jq -n \
+              --arg repo "$INFRA_REPO" --arg branch "$branch" --arg head "$expected_head" \
+              --arg msg "$message" --argjson adds "$additions" --argjson dels "$deletions" \
+              '{query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+                variables: {input: {
+                  branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                  expectedHeadOid: $head,
+                  message: {headline: $msg},
+                  fileChanges: {additions: $adds, deletions: $dels}}}}' \
+              | gh api graphql --input - --jq '.data.createCommitOnBranch.commit.oid // empty'
+          }
+          EOF
 
       - name: Bump image tag (yq), open PR & merge
         id: commit
@@ -188,7 +209,8 @@ jobs:
           REPO="${GITHUB_REPOSITORY##*/}"
           BRANCH="deploy/${ENVIRONMENT}/${REPO}-${IMAGE_TAG}"
 
-          git checkout -b "$BRANCH"
+          source "$RUNNER_TEMP/api-commit.sh"
+          BASE_SHA=$(git rev-parse HEAD)
           # mikefarah yq v4 is preinstalled on ubuntu-latest runners.
           yq -i "${TAG_PATH} = strenv(IMAGE_TAG)" "$VALUES_FILE"
           if [ -n "$VERSION_PATH" ]; then
@@ -201,10 +223,17 @@ jobs:
             echo "Image tag already ${IMAGE_TAG} — nothing to deploy."
             exit 0
           fi
-          git commit -m "deploy(${ENVIRONMENT}): ${REPO} ${IMAGE_TAG}"
-          # --force handles re-runs of failed workflows where the branch already exists.
-          # Deploy branches are ephemeral and only written by this workflow.
-          git push --force origin "$BRANCH"
+          # Point the deploy branch at infra main. A re-run of a failed workflow finds
+          # the branch already there, so it is reset instead (deploy branches are
+          # ephemeral and only written by this workflow).
+          if ! gh api -X POST "repos/${INFRA_REPO}/git/refs" \
+               -f ref="refs/heads/${BRANCH}" -f sha="$BASE_SHA" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${INFRA_REPO}/git/refs/heads/${BRANCH}" \
+              -f sha="$BASE_SHA" -F force=true >/dev/null
+          fi
+          COMMIT_SHA=$(api_commit "$BRANCH" "$BASE_SHA" "deploy(${ENVIRONMENT}): ${REPO} ${IMAGE_TAG}")
+          [ -n "$COMMIT_SHA" ] || { echo "::error::createCommitOnBranch returned no commit"; exit 1; }
+          echo "Bump commit ${COMMIT_SHA} on ${BRANCH}"
 
           PR_URL=$(gh pr create \
             --base main \
@@ -217,7 +246,8 @@ jobs:
           # refused with "base branch policy prohibits the merge" on roughly one deploy in five,
           # and the refusal persists across every retry. safe-events-service merges the same way.
           # The retry loop stays for the other failure: infra main advancing under a concurrent
-          # deploy, in which case the branch is rebased and the merge re-attempted.
+          # deploy, in which case GitHub merges main into the deploy branch (update-branch,
+          # signed by GitHub) and the merge is re-attempted. The squash keeps main linear.
           for attempt in $(seq 1 8); do
             if gh pr merge "$PR_URL" --squash --admin --delete-branch \
                  --subject "deploy(${ENVIRONMENT}): ${REPO} ${IMAGE_TAG}" \
@@ -227,11 +257,11 @@ jobs:
             [ "$attempt" -eq 8 ] && { echo "::error::PR merge failed after 8 attempts. Open PR: ${PR_URL}"; exit 1; }
             echo "Merge attempt ${attempt} failed — waiting 20s before retrying"
             sleep 20
-            git fetch origin
-            if ! git merge-base --is-ancestor origin/main HEAD; then
-              echo "infra main advanced — rebasing deploy branch"
-              git rebase origin/main || { git rebase --abort; echo "::error::Rebase conflict — manual resolution required. Open PR: ${PR_URL}"; exit 1; }
-              git push --force-with-lease origin "$BRANCH"
+            BEHIND=$(gh api "repos/${INFRA_REPO}/compare/${BRANCH}...main" --jq '.ahead_by')
+            if [ "${BEHIND:-0}" -gt 0 ]; then
+              echo "infra main advanced by ${BEHIND} commit(s) — updating deploy branch"
+              gh api -X PUT "repos/${INFRA_REPO}/pulls/${PR_URL##*/}/update-branch" >/dev/null \
+                || { echo "::error::Could not update the deploy branch (conflict?) — manual resolution required. Open PR: ${PR_URL}"; exit 1; }
             fi
           done
 
@@ -360,22 +390,28 @@ jobs:
         if: ${{ failure() && steps.commit.outputs.pushed == 'true' && inputs.health_gate && inputs.auto_rollback }}
         working-directory: infra
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           DEPLOY_SHA: ${{ steps.commit.outputs.sha }}
+          INFRA_REPO: ${{ inputs.infra_repo }}
         run: |
           set -euo pipefail
+          source "$RUNNER_TEMP/api-commit.sh"
           echo "::warning::Health gate failed — reverting ${DEPLOY_SHA}; ArgoCD will roll back."
-          # After gh pr merge --delete-branch the working tree is left on the now-deleted
-          # deploy branch. Explicitly switch to main before reverting.
-          git checkout main
-          git pull --rebase origin main
-          git revert --no-edit "$DEPLOY_SHA"
+          # The revert is computed locally and committed through the API (signed by
+          # GitHub), straight onto main with safe-ci's ruleset bypass, as before.
           for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git checkout --quiet --detach origin/main
+            git fetch --quiet --depth=2 origin "$DEPLOY_SHA"
+            SUBJECT="$(git log -1 --format=%s "$DEPLOY_SHA")"
+            git revert --no-commit "$DEPLOY_SHA"
+            REVERT_SHA=$(api_commit main "$(git rev-parse HEAD)" "Revert \"${SUBJECT}\"" || true)
             # On success still exit non-zero so the bad release is surfaced as a failure.
-            if git push; then exit 1; fi
-            echo "rollback push rejected (attempt ${attempt}) — rebasing"
-            git pull --rebase
+            [ -n "$REVERT_SHA" ] && { echo "Rolled back with ${REVERT_SHA}"; exit 1; }
+            echo "rollback commit rejected (attempt ${attempt}) — main moved, retrying"
+            git revert --abort 2>/dev/null || git reset --hard --quiet
           done
-          echo "::error::Rollback push failed after 3 attempts — manual intervention required."
+          echo "::error::Rollback commit failed after 3 attempts — manual intervention required."
           exit 1
 
       - name: Stop VPN

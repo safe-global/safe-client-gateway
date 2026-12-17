@@ -145,8 +145,6 @@ jobs:
     secrets:
       app_id: ${{ secrets.CI_APP_ID }}
       app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-      gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-      gpg_passphrase: ${{ secrets.GPG_PASSPHRASE }}
       argocd_server: ${{ secrets.ARGOCD_SERVER }}
       vpn_secret: ${{ secrets.VPN_SECRET_NAME }}
       aws_role_arn: ${{ secrets.AWS_ROLE_ARN }}
