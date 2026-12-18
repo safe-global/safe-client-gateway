@@ -63,7 +63,7 @@ describe('BridgeTransactionMapper (Unit)', () => {
 
   describe('mapSwap', () => {
     it.each([false, true])(
-      'maps the swap recipient (executed: %s)',
+      'maps the decoded swap recipient, never the LI.FI-reported one (executed: %s)',
       async (executed) => {
         const data = faker.string.hexadecimal({ length: 40 }) as Hex;
         const decoded = {
@@ -105,13 +105,12 @@ describe('BridgeTransactionMapper (Unit)', () => {
         expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(
           executed ? 1 : 0,
         );
+        expect(status.toAddress).not.toBe(decoded.toAddress);
         expect(addressLookups.getOrDefault).toHaveBeenCalledWith(
-          executed ? status.toAddress : decoded.toAddress,
+          decoded.toAddress,
           ['CONTRACT'],
         );
-        expect(result.recipient.value).toBe(
-          executed ? status.toAddress : decoded.toAddress,
-        );
+        expect(result.recipient.value).toBe(decoded.toAddress);
         expect(result).toBeInstanceOf(SwapTransactionInfo);
         expect(liFiDecoder.decodeSwap).toHaveBeenCalledWith(data);
       },
@@ -304,10 +303,9 @@ describe('BridgeTransactionMapper (Unit)', () => {
 
       expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
       expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(1);
-      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(
-        bridgeStatus.toAddress,
-        ['CONTRACT'],
-      );
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fromToken: new TokenInfo(tokenInfo),
         recipient: addressInfo,
@@ -466,7 +464,6 @@ describe('BridgeTransactionMapper (Unit)', () => {
 
       const bridgeStatus: BridgeStatus = {
         status: 'PENDING',
-        toAddress: addressInfo.value,
         substatus: 'WAIT_SOURCE_CONFIRMATIONS',
         substatusMessage: 'Waiting for source confirmations',
       };
@@ -482,10 +479,9 @@ describe('BridgeTransactionMapper (Unit)', () => {
 
       expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
       expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(1);
-      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(
-        bridgeStatus.toAddress,
-        ['CONTRACT'],
-      );
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fromToken: new TokenInfo(tokenInfo),
         recipient: addressInfo,

@@ -55,7 +55,7 @@ export class BridgeTransactionMapper {
     ]);
 
     const recipient = await args.addressLookups.getOrDefault(
-      status?.toAddress ?? decoded.toAddress,
+      decoded.toAddress,
       ['CONTRACT'],
     );
     const done = status?.status === 'DONE' ? status : null;
@@ -102,7 +102,7 @@ export class BridgeTransactionMapper {
     ]);
     const recipient = await args.addressLookups
       .forChain(decoded.toChain.toString())
-      .getOrDefault(status?.toAddress ?? decoded.toAddress, ['CONTRACT']);
+      .getOrDefault(decoded.toAddress, ['CONTRACT']);
     const done = status?.status === 'DONE' ? status : null;
     const token = done?.receiving.token;
 
