@@ -12,7 +12,12 @@ const CLOUD_MESSAGING_TOKEN_MAX_LENGTH = 255;
 const UpsertSubscriptionsDtoSafesSchema = z.object({
   chainId: ChainIdSchema,
   address: AddressSchema,
-  notificationTypes: z.array(z.enum(NotificationType)),
+  // Each type may appear once, as the upsert cannot write the same row twice
+  notificationTypes: z
+    .array(z.enum(NotificationType))
+    .refine((types) => new Set(types).size === types.length, {
+      error: 'Duplicate notification type',
+    }),
 });
 
 const CloudMessagingTokenSchema = z

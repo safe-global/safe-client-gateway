@@ -298,7 +298,7 @@ describe('UpsertSubscriptionsDtoSchema', () => {
 
   it('should not allow null bytes in cloudMessagingToken', () => {
     const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
-      .with('cloudMessagingToken', 'token\u0000')
+      .with('cloudMessagingToken', `${faker.string.alphanumeric()}\u0000`)
       .build();
 
     const result = UpsertSubscriptionsDtoSchema.safeParse(
@@ -315,9 +315,12 @@ describe('UpsertSubscriptionsDtoSchema', () => {
   });
 
   it.each([
-    ['a null byte', '1\u0000'],
-    ['a non-numeric value', 'not-a-chain-id'],
-    ['a value longer than 78 characters', '1'.repeat(79)],
+    ['a null byte', `${faker.string.numeric()}\u0000`],
+    [
+      'a non-numeric value',
+      faker.string.alpha({ length: { min: 1, max: 10 } }),
+    ],
+    ['a value longer than 78 characters', faker.string.numeric(79)],
   ])('should not allow %s for safes[number].chainId', (_, chainId) => {
     const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
       .with('safes', [
@@ -374,16 +377,20 @@ describe('UpsertSubscriptionsDtoSchema', () => {
   });
 
   it('should allow the same Safe address on different chains', () => {
+    const [chainId, otherChainId] = faker.helpers.uniqueArray(
+      () => faker.string.numeric(),
+      2,
+    );
     const address = getAddress(faker.finance.ethereumAddress());
     const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
       .with('safes', [
         {
-          chainId: '1',
+          chainId,
           address,
           notificationTypes: [NotificationType.INCOMING_ETHER],
         },
         {
-          chainId: '10',
+          chainId: otherChainId,
           address,
           notificationTypes: [NotificationType.INCOMING_ETHER],
         },
@@ -395,5 +402,32 @@ describe('UpsertSubscriptionsDtoSchema', () => {
     );
 
     expect(result.success).toBe(true);
+  });
+
+  it('should not allow the same notification type twice in a Safe', () => {
+    const notificationType = faker.helpers.arrayElement(
+      Object.values(NotificationType),
+    );
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('safes', [
+        {
+          chainId: faker.string.numeric(),
+          address: getAddress(faker.finance.ethereumAddress()),
+          notificationTypes: [notificationType, notificationType],
+        },
+      ])
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(!result.success && result.error.issues).toStrictEqual([
+      {
+        code: 'custom',
+        message: 'Duplicate notification type',
+        path: ['safes', 0, 'notificationTypes'],
+      },
+    ]);
   });
 });
