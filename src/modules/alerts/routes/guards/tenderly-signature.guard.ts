@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import {
   type CanActivate,
   type ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
 } from '@nestjs/common';
@@ -38,7 +39,7 @@ export class TenderlySignatureGuard implements CanActivate {
     const signature = headers[TenderlySignatureGuard.SIGNATURE_HEADER];
 
     if (typeof signature !== 'string') {
-      throw Error('Invalid signature header');
+      throw new ForbiddenException('Invalid signature header');
     }
 
     return signature;
@@ -48,7 +49,7 @@ export class TenderlySignatureGuard implements CanActivate {
     const timestamp = args.headers[TenderlySignatureGuard.TIMESTAMP_HEADER];
 
     if (!timestamp) {
-      throw Error('Timestamp header not found');
+      throw new ForbiddenException('Timestamp header not found');
     }
 
     // Create a HMAC SHA256 hash using the signing key
