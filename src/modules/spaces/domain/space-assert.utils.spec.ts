@@ -2,6 +2,7 @@
 
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
+import { MoreThan } from 'typeorm';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -9,6 +10,7 @@ import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-
 import {
   assertAdmin,
   assertMember,
+  assertMemberOrInvitee,
   assertSafeInSpace,
 } from '#/modules/spaces/domain/space-assert.utils';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
@@ -112,6 +114,51 @@ describe('space-assert.utils', () => {
 
       await expect(
         assertMember(
+          membersRepositoryMock,
+          faker.number.int(),
+          faker.number.int(),
+        ),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'User is not a member of this workspace',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+    });
+  });
+
+  describe('assertMemberOrInvitee', () => {
+    it.each([
+      ['an active member', 'ACTIVE' as const],
+      ['an invitee', 'INVITED' as const],
+    ])('should return the membership row of %s', async (_label, status) => {
+      const spaceId = faker.number.int();
+      const userId = faker.number.int();
+      const member = memberBuilder().with('status', status).build();
+
+      membersRepositoryMock.findOne.mockResolvedValue(member);
+
+      await expect(
+        assertMemberOrInvitee(membersRepositoryMock, spaceId, userId),
+      ).resolves.toBe(member);
+
+      expect(membersRepositoryMock.findOne).toHaveBeenCalledWith([
+        { user: { id: userId }, space: { id: spaceId }, status: 'ACTIVE' },
+        {
+          user: { id: userId },
+          space: { id: spaceId },
+          status: 'INVITED',
+          inviteExpiresAt: MoreThan(expect.any(Date)),
+        },
+      ]);
+    });
+
+    it('should throw the same 403 as assertMember when there is no live membership', async () => {
+      // An expired invite, a declined member and a non-member all yield null
+      membersRepositoryMock.findOne.mockResolvedValue(null);
+
+      await expect(
+        assertMemberOrInvitee(
           membersRepositoryMock,
           faker.number.int(),
           faker.number.int(),

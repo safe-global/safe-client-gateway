@@ -53,6 +53,7 @@ import {
   UpdateSpaceSchema,
 } from '#/modules/spaces/routes/entities/update-space.dto.entity';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
+import { MemberSpaceIdPipe } from '#/modules/spaces/routes/pipes/member-space-id.pipe';
 import { SpaceSetupService } from '#/modules/spaces/routes/setup/space-setup.service';
 import { SpacesService } from '#/modules/spaces/routes/spaces.service';
 import { InvalidSurveySelectionsExceptionFilter } from '#/modules/surveys/domain/exception-filters/invalid-survey-selections.exception-filter';
@@ -268,18 +269,16 @@ export class SpacesController {
   @ApiBadRequestResponse({
     description: 'Invalid space identifier',
   })
-  @ApiNotFoundResponse({
-    description: 'Space not found',
-  })
   @ApiForbiddenResponse({
-    description: 'Forbidden resource - user is not a member of this space',
+    description:
+      'Forbidden resource - user is not a member of or invited to this space, or the space does not exist',
   })
   @ApiUnauthorizedResponse({
     description: 'Authentication required - valid JWT token must be provided',
   })
   @Get('/:id')
   public async getOne(
-    @Param('id', SpaceIdPipe) id: number,
+    @Param('id', MemberSpaceIdPipe) id: number,
     @Auth() authPayload: AuthPayload,
   ): Promise<GetSpaceResponse> {
     return await this.spacesService.getActiveOrInvitedSpace(id, authPayload);
