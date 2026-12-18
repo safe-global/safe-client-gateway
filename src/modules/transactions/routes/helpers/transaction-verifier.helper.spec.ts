@@ -718,7 +718,10 @@ describe('TransactionVerifierHelper', () => {
         const signature = await getSignature({
           signer: delegate,
           hash: transaction.safeTxHash,
-          signatureType: faker.helpers.enumValue(SignatureType),
+          signatureType: faker.helpers.arrayElement([
+            SignatureType.Eoa,
+            SignatureType.EthSign,
+          ]),
         });
         const proposal = proposeTransactionDtoBuilder()
           .with('to', transaction.to)
@@ -739,21 +742,25 @@ describe('TransactionVerifierHelper', () => {
         return { chainId, safe, proposal, transaction };
       }
 
+      function registration(delegate: Address, delegator: Address): Delegate {
+        return delegateBuilder()
+          .with('delegate', delegate)
+          .with('delegator', delegator)
+          .build();
+      }
+
+      function withRegistrations(registrations: Array<Delegate>): void {
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>().with('results', registrations).build(),
+        );
+      }
+
       /** Reports the sender of {@link proposal} as delegated by {@link delegator}. */
       function withDelegator(
         proposal: ProposeTransactionDto,
         delegator: Address,
       ): void {
-        mockDelegatesRepository.getDelegates.mockResolvedValue(
-          pageBuilder<Delegate>()
-            .with('results', [
-              delegateBuilder()
-                .with('delegate', proposal.sender)
-                .with('delegator', delegator)
-                .build(),
-            ])
-            .build(),
-        );
+        withRegistrations([registration(proposal.sender, delegator)]);
       }
 
       it('should allow a transaction from a delegate of an owner', async () => {
@@ -766,6 +773,56 @@ describe('TransactionVerifierHelper', () => {
         await expect(target.verifyProposal(args)).resolves.not.toThrow();
 
         expect(mockLoggingRepository.error).not.toHaveBeenCalled();
+      });
+
+      it('should read the registrations of the sender on the Safe', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          faker.helpers.arrayElement(args.safe.owners),
+        );
+
+        await target.verifyProposal(args);
+
+        expect(mockDelegatesRepository.getDelegates).toHaveBeenCalledWith({
+          chainId: args.chainId,
+          safeAddress: args.safe.address,
+          delegate: args.proposal.sender,
+        });
+      });
+
+      it('should allow a sender registered by an owner and by a non-owner', async () => {
+        const args = await proposalFromDelegate();
+        withRegistrations([
+          registration(
+            args.proposal.sender,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+          registration(
+            args.proposal.sender,
+            faker.helpers.arrayElement(args.safe.owners),
+          ),
+        ]);
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+      });
+
+      it('should throw if only another delegate is registered by an owner', async () => {
+        const args = await proposalFromDelegate();
+        withRegistrations([
+          registration(
+            args.proposal.sender,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+          registration(
+            getAddress(faker.finance.ethereumAddress()),
+            faker.helpers.arrayElement(args.safe.owners),
+          ),
+        ]);
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
       });
 
       it('should allow a transaction from a delegate of an owner regardless of address case', async () => {

@@ -375,6 +375,7 @@ export class TransactionVerifierHelper {
     const delegates = await this.delegatesV3Repository.getDelegates({
       chainId: args.chainId,
       safeAddress: args.safe.address,
+      delegate: args.proposal.sender,
     });
     const isDelegate = delegates.results.some((delegate) => {
       return (
