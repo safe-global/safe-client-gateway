@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import { faker } from '@faker-js/faker';
 import configuration from '#/config/entities/configuration';
 
 describe('configuration - httpServer.trustProxy', () => {
@@ -130,4 +131,43 @@ describe('configuration - entitlements.gracePeriodClaimEndsAt', () => {
       );
     },
   );
+});
+
+describe('configuration - billing.trialPlans.rateLimit', () => {
+  const ENV_KEYS = [
+    'BILLING_TRIAL_PLANS_RATE_LIMIT_MAX',
+    'BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS',
+  ];
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) {
+      vi.stubEnv(key, undefined);
+    }
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('defaults to 60 requests per 60 seconds when unset', () => {
+    expect(configuration().billing.trialPlans.rateLimit).toEqual({
+      max: 60,
+      windowSeconds: 60,
+    });
+  });
+
+  it('uses the provided values when set', () => {
+    const max = faker.number.int({ min: 1, max: 1_000 });
+    const windowSeconds = faker.number.int({ min: 1, max: 3_600 });
+    vi.stubEnv('BILLING_TRIAL_PLANS_RATE_LIMIT_MAX', `${max}`);
+    vi.stubEnv(
+      'BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS',
+      `${windowSeconds}`,
+    );
+
+    expect(configuration().billing.trialPlans.rateLimit).toEqual({
+      max,
+      windowSeconds,
+    });
+  });
 });

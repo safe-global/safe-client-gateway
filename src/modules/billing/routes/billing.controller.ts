@@ -4,10 +4,12 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
   Param,
   Patch,
   Post,
   Query,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -21,12 +23,20 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { SubscriptionStatusFilter } from '#/datasources/billing-api/entities/subscription.entity';
 import { SubscriptionStatusFilterSchema } from '#/datasources/billing-api/entities/subscription.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import type { WebhookEvent } from '#/modules/billing/domain/entities/webhook-event.entity';
@@ -47,6 +57,7 @@ import {
 } from '#/modules/billing/routes/entities/update-subscription.dto.entity';
 import { UrlResponse } from '#/modules/billing/routes/entities/url.entity';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
+import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { ElevationGuard } from '#/routes/common/auth/elevation.guard';
@@ -61,13 +72,20 @@ const opaqueIdPipe = new ValidationPipe(OpaqueIdSchema);
 // customer URL.
 const uuidPipe = new ValidationPipe(UuidSchema);
 
+/** What a signed-out visitor sees when the billing service fails. */
+export const TRIAL_PLANS_UNAVAILABLE_MESSAGE =
+  'Trial plans are unavailable right now. Please try again later.';
+
 @ApiTags('billing')
 @Controller({
   path: 'billing',
   version: '1',
 })
 export class BillingController {
-  public constructor(private readonly billingService: BillingService) {}
+  public constructor(
+    private readonly billingService: BillingService,
+    @Inject(LoggingService) private readonly loggingService: ILoggingService,
+  ) {}
 
   @ApiExcludeEndpoint()
   @UseGuards(BillingWebhookAuthGuard)
@@ -114,10 +132,24 @@ export class BillingController {
       'The general trial payment links a space that does not exist yet is offered: the standard trial, no negotiated links. Same shape as the payment links of a space.',
   })
   @ApiOkResponse({ type: PaymentLink, isArray: true })
-  @UseGuards(AuthGuard)
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @ApiServiceUnavailableResponse({
+    description: 'The billing service failed to list the plans',
+  })
+  @UseGuards(TrialPlansRateLimitGuard)
   @Get('/trial-plans')
   public async getTrialPlans(): Promise<Array<PaymentLink>> {
-    return await this.billingService.listTrialPlans();
+    // Public, so the upstream text is logged and never relayed.
+    try {
+      return await this.billingService.listTrialPlans();
+    } catch (error) {
+      this.loggingService.warn({
+        message: 'Failed to list the trial plans',
+        code: error instanceof DataSourceError ? error.code : undefined,
+        error: asError(error).message,
+      });
+      throw new ServiceUnavailableException(TRIAL_PLANS_UNAVAILABLE_MESSAGE);
+    }
   }
 
   @ApiOperation({ summary: 'Get a plan by id' })

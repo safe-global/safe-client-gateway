@@ -757,6 +757,25 @@ describe('Configuration validator', () => {
     });
   });
 
+  describe('Trial plans rate limit validation', () => {
+    beforeEach(() => {
+      process.env.NODE_ENV = 'production';
+    });
+
+    it.each([
+      ['BILLING_TRIAL_PLANS_RATE_LIMIT_MAX', 'not-a-number'],
+      ['BILLING_TRIAL_PLANS_RATE_LIMIT_MAX', '0'],
+      ['BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS', 'not-a-number'],
+      ['BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS', '0'],
+    ])('should reject %s=%s', (key, value) => {
+      const config = { ...validConfiguration, [key]: value };
+
+      expect(() =>
+        configurationValidator(config, RootConfigurationSchema),
+      ).toThrow(new RegExp(`Configuration is invalid: ${key}`));
+    });
+  });
+
   describe('Step-up elevation configuration validation', () => {
     beforeEach(() => {
       // The validator is a no-op under NODE_ENV=test, so boot-time validation

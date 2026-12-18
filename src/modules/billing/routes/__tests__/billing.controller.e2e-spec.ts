@@ -2,7 +2,7 @@
 
 import { type Server } from 'node:http';
 import { faker } from '@faker-js/faker';
-import type { INestApplication } from '@nestjs/common';
+import { HttpStatus, type INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { MockedObject } from 'vitest';
 import {
@@ -35,14 +35,26 @@ import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.
 import { CacheService } from '#/datasources/cache/cache.service.interface';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import {
+  NetworkRequestError,
+  NetworkResponseError,
+} from '#/datasources/network/entities/network.error.entity';
+import {
   type INetworkService,
   NetworkService,
 } from '#/datasources/network/network.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
-import { BillingController } from '#/modules/billing/routes/billing.controller';
+import {
+  BillingController,
+  TRIAL_PLANS_UNAVAILABLE_MESSAGE,
+} from '#/modules/billing/routes/billing.controller';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
+import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
@@ -55,6 +67,9 @@ describe('BillingController', () => {
   let billingBaseUri: string;
   let postLoginRedirectUri: string;
   let fakeCacheService: FakeCacheService;
+  let loggingService: ILoggingService;
+  // Low, so the 429 case stays a few requests; every other case sends at most two.
+  const trialPlansRateLimitMax = faker.number.int({ min: 3, max: 5 });
 
   beforeAll(async () => {
     vi.resetAllMocks();
@@ -82,6 +97,12 @@ describe('BillingController', () => {
           ...defaultConfiguration.billing.webhook,
           publicKey: 'dummy-public-key',
         },
+        trialPlans: {
+          rateLimit: {
+            ...defaultConfiguration.billing.trialPlans.rateLimit,
+            max: trialPlansRateLimitMax,
+          },
+        },
       },
     });
 
@@ -107,6 +128,7 @@ describe('BillingController', () => {
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
     networkService = moduleFixture.get(NetworkService);
     fakeCacheService = moduleFixture.get<FakeCacheService>(CacheService);
+    loggingService = moduleFixture.get<ILoggingService>(LoggingService);
     const configurationService = moduleFixture.get<IConfigurationService>(
       IConfigurationService,
     );
@@ -409,6 +431,163 @@ describe('BillingController', () => {
           negotiatedLink.id,
         ]);
       });
+  });
+
+  describe('GET /v1/billing/trial-plans', () => {
+    const trialPlansUnavailableBody = {
+      statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+      error: 'Service Unavailable',
+      message: TRIAL_PLANS_UNAVAILABLE_MESSAGE,
+    };
+
+    it('is rate limited per client IP', () => {
+      checkGuardIsApplied(
+        TrialPlansRateLimitGuard,
+        BillingController.prototype.getTrialPlans,
+      );
+    });
+
+    it('returns the general trial plans without an access token', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(true).build(), trialLink],
+      });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.map((link: { id: string }) => link.id)).toEqual([
+            trialLink.id,
+          ]);
+        });
+    });
+
+    it('returns the same body with or without an access token', async () => {
+      const { accessToken } = await registerAndCreateSpace();
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      const signedOut = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200);
+      const signedIn = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+
+      expect(signedIn.body).toEqual(signedOut.body);
+    });
+
+    it('returns 200 for an invalid access token', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({ general: [trialLink] });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${faker.string.alphanumeric(32)}`])
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toEqual([expect.objectContaining({ id: trialLink.id })]);
+        });
+    });
+
+    it('never asks for, nor returns, the payment links of a space', async () => {
+      const { accessToken } = await registerAndCreateSpace();
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({
+        general: [trialLink],
+        spaceSpecific: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.map((link: { id: string }) => link.id)).toEqual([
+            trialLink.id,
+          ]);
+        });
+
+      expect(networkService.get).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkRequest: expect.objectContaining({
+            params: expect.objectContaining({ customerId: expect.anything() }),
+          }),
+        }),
+      );
+    });
+
+    it('does not return the payment link url', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      const upstreamLink = { ...trialLink, url: faker.internet.url() };
+      mockPaymentLinkCatalog({ general: [upstreamLink] });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toEqual([expect.objectContaining({ id: trialLink.id })]);
+          expect(body[0]).not.toHaveProperty('url');
+        });
+    });
+
+    it.each([HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.NOT_FOUND])(
+      'answers an upstream %i with 503 and a fixed message, and logs the upstream one',
+      async (status) => {
+        const upstreamMessage = faker.lorem.sentence();
+        const warn = vi.spyOn(loggingService, 'warn');
+        networkService.get.mockRejectedValue(
+          new NetworkResponseError(
+            new URL(`${billingBaseUri}/api/v1/payment-links`),
+            new Response(null, { status }),
+            { message: upstreamMessage },
+          ),
+        );
+
+        await request(app.getHttpServer())
+          .get('/v1/billing/trial-plans')
+          .expect(503)
+          .expect(trialPlansUnavailableBody);
+
+        expect(warn).toHaveBeenCalledWith({
+          message: 'Failed to list the trial plans',
+          code: status,
+          error: upstreamMessage,
+        });
+        warn.mockRestore();
+      },
+    );
+
+    it('answers a billing service it cannot reach with 503 and the same fixed message', async () => {
+      networkService.get.mockRejectedValue(
+        new NetworkRequestError(
+          new URL(`${billingBaseUri}/api/v1/payment-links`),
+        ),
+      );
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(503)
+        .expect(trialPlansUnavailableBody);
+    });
+
+    it('returns 429 once a client exceeds the rate limit', async () => {
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      for (let i = 0; i < trialPlansRateLimitMax; i++) {
+        await request(app.getHttpServer())
+          .get('/v1/billing/trial-plans')
+          .expect(200);
+      }
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(429);
+    });
   });
 
   describe('GET /v1/billing/spaces/:spaceId/payment-links/:paymentLinkId/checkout-url', () => {
