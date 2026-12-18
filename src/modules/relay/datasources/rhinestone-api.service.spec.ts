@@ -5,8 +5,6 @@ import type { Hex } from 'viem';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
-import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
-import { CacheRouter } from '#/datasources/cache/cache.router';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import {
   NetworkRequestError,
@@ -31,10 +29,8 @@ const mockLoggingService = vi.mocked({
 describe('RhinestoneApi', () => {
   let target: RhinestoneApi;
   let fakeConfigurationService: FakeConfigurationService;
-  let fakeCacheService: FakeCacheService;
   let baseUri: string;
   let apiKey: string;
-  let ttlSeconds: number;
   let httpErrorFactory: HttpErrorFactory;
 
   beforeEach(() => {
@@ -42,19 +38,15 @@ describe('RhinestoneApi', () => {
 
     httpErrorFactory = new HttpErrorFactory();
     fakeConfigurationService = new FakeConfigurationService();
-    fakeCacheService = new FakeCacheService();
     baseUri = faker.internet.url({ appendSlash: false });
     apiKey = faker.string.hexadecimal({ length: 32 });
-    ttlSeconds = faker.number.int();
     fakeConfigurationService.set('relay.baseUri', baseUri);
     fakeConfigurationService.set('relay.apiKey', apiKey);
-    fakeConfigurationService.set('relay.ttlSeconds', ttlSeconds);
 
     target = new RhinestoneApi(
       mockNetworkService,
       fakeConfigurationService,
       httpErrorFactory,
-      fakeCacheService,
       mockLoggingService,
     );
   });
@@ -69,7 +61,6 @@ describe('RhinestoneApi', () => {
           mockNetworkService,
           fakeConfigurationService,
           httpErrorFactory,
-          fakeCacheService,
           mockLoggingService,
         ),
     ).toThrow('No value set for key relay.baseUri');
@@ -85,7 +76,6 @@ describe('RhinestoneApi', () => {
           mockNetworkService,
           fakeConfigurationService,
           httpErrorFactory,
-          fakeCacheService,
           mockLoggingService,
         ),
     ).toThrow('No value set for key relay.apiKey');
@@ -283,31 +273,6 @@ describe('RhinestoneApi', () => {
       );
       expect(mockLoggingService.error).toHaveBeenCalledWith(
         `Error getting task status ${taskId} for chain ${chainId}: status=${status} ${statusText}`,
-      );
-    });
-  });
-
-  describe('relay count', () => {
-    it('should return 0 when no count is cached', async () => {
-      const chainId = faker.string.numeric();
-      const address = getAddress(faker.finance.ethereumAddress());
-
-      await expect(target.getRelayCount({ chainId, address })).resolves.toBe(0);
-    });
-
-    it('should set and get the relay count', async () => {
-      const chainId = faker.string.numeric();
-      const address = getAddress(faker.finance.ethereumAddress());
-      const count = faker.number.int({ min: 1, max: 5 });
-
-      await target.setRelayCount({ chainId, address, count, ttlSeconds });
-
-      await expect(target.getRelayCount({ chainId, address })).resolves.toBe(
-        count,
-      );
-      const cacheDir = CacheRouter.getRelayCacheDir({ chainId, address });
-      await expect(fakeCacheService.hGet(cacheDir)).resolves.toBe(
-        count.toString(),
       );
     });
   });

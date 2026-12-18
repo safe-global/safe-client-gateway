@@ -5,7 +5,6 @@ import { TxAuthNetworkModule } from '#/datasources/network/tx-auth.network.modul
 import { IBalancesApiManager } from '#/domain/interfaces/balances-api.manager.interface';
 import { BalancesApiManager } from '#/modules/balances/datasources/balances-api.manager';
 import { PricesApiModule } from '#/modules/balances/datasources/prices-api.module';
-import { ZerionWalletPortfolioApiModule } from '#/modules/balances/datasources/zerion-wallet-portfolio-api.module';
 import { BalancesRepository } from '#/modules/balances/domain/balances.repository';
 import { IBalancesRepository } from '#/modules/balances/domain/balances.repository.interface';
 import { BalancesController } from '#/modules/balances/routes/balances.controller';
@@ -22,7 +21,6 @@ import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.inte
     ChainsModule,
     SafeRepositoryModule,
     PricesApiModule,
-    ZerionWalletPortfolioApiModule,
   ],
   controllers: [BalancesController],
   providers: [
@@ -33,11 +31,6 @@ import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.inte
     },
     BalancesService,
   ],
-  exports: [
-    IBalancesApiManager,
-    IBalancesRepository,
-    ZerionWalletPortfolioApiModule,
-    BalancesService,
-  ],
+  exports: [IBalancesApiManager, IBalancesRepository, BalancesService],
 })
 export class BalancesModule {}

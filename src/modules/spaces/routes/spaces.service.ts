@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import { Inject, NotFoundException } from '@nestjs/common';
+import { Inject } from '@nestjs/common';
 import { In } from 'typeorm';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
@@ -8,7 +8,11 @@ import type { Space } from '#/modules/spaces/datasources/spaces/entities/space.e
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import type { SpaceSetupStatus } from '#/modules/spaces/domain/setup/entities/space-setup.entity';
 import { ISpaceSetupsRepository } from '#/modules/spaces/domain/setup/space-setups.repository.interface';
-import { assertAdmin } from '#/modules/spaces/domain/space-assert.utils';
+import {
+  assertAdmin,
+  assertMemberOrInvitee,
+  notAMemberError,
+} from '#/modules/spaces/domain/space-assert.utils';
 import { activateSpaceCreator } from '#/modules/spaces/domain/space-creator.utils';
 import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption.service';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
@@ -63,45 +67,54 @@ export class SpacesService {
     return { uuid: space.uuid, name: space.name };
   }
 
-  public getActiveOrInvitedSpaces(
+  public async getActiveOrInvitedSpaces(
     authPayload: AuthPayload,
-  ): Promise<Array<GetSpaceResponse>> {
-    return this.findSpaces(authPayload);
-  }
-
-  public async getActiveOrInvitedSpace(
-    id: Space['id'],
-    authPayload: AuthPayload,
-  ): Promise<GetSpaceResponse> {
-    const [space] = await this.findSpaces(authPayload, id);
-    if (!space) {
-      throw new NotFoundException('Workspace not found.');
-    }
-    return space;
-  }
-
-  private async findSpaces(
-    authPayload: AuthPayload,
-    spaceId?: Space['id'],
   ): Promise<Array<GetSpaceResponse>> {
     const userId = getAuthenticatedUserIdOrFail(authPayload);
 
-    const spaceScope = spaceId != null ? { space: { id: spaceId } } : {};
     const members = await this.membersRepository.find({
       where: activeOrPendingMemberWhere<Member>(() => ({
         user: { id: userId },
-        ...spaceScope,
       })),
       relations: { space: true },
     });
     if (members.length === 0) {
       return [];
     }
-    const callerStatusBySpace = new Map(
-      members.map((member) => [member.space.id, member.status]),
+    return await this.toSpaceResponses(
+      userId,
+      new Map(members.map((member) => [member.space.id, member.status])),
     );
+  }
+
+  public async getActiveOrInvitedSpace(
+    id: Space['id'],
+    authPayload: AuthPayload,
+  ): Promise<GetSpaceResponse> {
+    const userId = getAuthenticatedUserIdOrFail(authPayload);
+    const member = await assertMemberOrInvitee(
+      this.membersRepository,
+      id,
+      userId,
+    );
+
+    const [space] = await this.toSpaceResponses(
+      userId,
+      new Map([[id, member.status]]),
+    );
+    // The space was deleted after the membership check.
+    if (!space) {
+      throw notAMemberError();
+    }
+    return space;
+  }
+
+  private async toSpaceResponses(
+    userId: number,
+    callerStatusBySpace: Map<Space['id'], Member['status']>,
+  ): Promise<Array<GetSpaceResponse>> {
     const spaces = await this.spacesRepository.find({
-      where: { id: In(members.map((member) => member.space.id)) },
+      where: { id: In([...callerStatusBySpace.keys()]) },
       select: {
         id: true,
         uuid: true,

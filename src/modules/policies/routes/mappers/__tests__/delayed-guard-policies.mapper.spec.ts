@@ -16,6 +16,7 @@ import {
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
@@ -72,6 +73,7 @@ describe('DelayedGuardPoliciesMapper', () => {
   };
   const [guard] = getSafePolicyGuardDeployments(SEPOLIA_CHAIN_ID);
   const expiry = faker.number.int({ min: 3_600, max: 86_400 });
+  const delay = faker.number.int({ min: 60, max: 604_800 });
   const now = Math.floor(faker.date.recent().getTime() / 1000);
 
   beforeEach(() => {
@@ -100,6 +102,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       .with('guard', args.guard ?? guard)
       .with('root', configurationRoot(args.configurations))
       .with('status', args.status ?? 'PENDING')
+      .with('requestedAt', readyAt - delay)
       .with('readyAt', readyAt)
       .with('expiresAt', readyAt + expiry)
       .build();
@@ -239,7 +242,8 @@ describe('DelayedGuardPoliciesMapper', () => {
           safe,
           guard: null,
           root: draft.root,
-          configurations: draft.configurations,
+          configurations: withNullTokenMetadata(draft.configurations),
+          requestedAt: null,
           readyAt: null,
           expiresAt: null,
           transaction: null,
@@ -262,7 +266,8 @@ describe('DelayedGuardPoliciesMapper', () => {
           safe,
           guard,
           root: draft.root,
-          configurations: draft.configurations,
+          configurations: withNullTokenMetadata(draft.configurations),
+          requestedAt: null,
           readyAt: null,
           expiresAt: null,
           transaction: {
@@ -292,6 +297,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard,
           root: root.root,
           configurations: null,
+          requestedAt: root.readyAt - delay,
           readyAt: root.readyAt,
           expiresAt: root.readyAt + expiry,
           transaction: null,
@@ -325,7 +331,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       expect(item).toStrictEqual(
         expect.objectContaining({
           status: 'application-in-signing',
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           transaction: expect.objectContaining({
             safeTxHash: transaction.safeTxHash,
             confirmations: 1,
@@ -550,6 +556,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       expect(map({ onChainConfigurations: [root] })).toStrictEqual([
         expect.objectContaining({
           status: 'expired',
+          requestedAt: root.readyAt - delay,
           readyAt: root.readyAt,
           expiresAt: root.readyAt + expiry,
           transaction: null,
@@ -673,6 +680,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           guard,
           root: root.root,
           configurations: null,
+          requestedAt: root.requestedAt,
           readyAt: root.readyAt,
           expiresAt: root.expiresAt,
           transaction: null,
@@ -1182,7 +1190,7 @@ describe('DelayedGuardPoliciesMapper', () => {
         expect.objectContaining({
           status: 'pending-application',
           guard,
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           createdAt: unixSeconds(configuration.createdAt),
         }),
       ]);

@@ -158,7 +158,6 @@ describe('ZerionPortfolioApi', () => {
           address,
           fiatCode,
           isTestnet: false,
-          sync: true,
         }),
       ).rejects.toBe(dataSourceError);
 
@@ -168,7 +167,6 @@ describe('ZerionPortfolioApi', () => {
         event: 'Portfolio request failed',
         safeAddress: address,
         fiatCode,
-        sync: true,
         isTestnet: false,
         request_status: 401,
         detail: 'Invalid Zerion API key',

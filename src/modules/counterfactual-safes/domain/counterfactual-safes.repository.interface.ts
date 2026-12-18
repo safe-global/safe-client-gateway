@@ -7,6 +7,7 @@ import type {
 } from 'typeorm';
 import type { CounterfactualSafe } from '#/modules/counterfactual-safes/datasources/entities/counterfactual-safe.entity.db';
 import type { CounterfactualSafesRepository } from '#/modules/counterfactual-safes/domain/counterfactual-safes.repository';
+import type { CounterfactualSafeRegistration } from '#/modules/counterfactual-safes/domain/entities/counterfactual-safe-registration.entity';
 import type { User } from '#/modules/users/datasources/entities/users.entity.db';
 
 export const ICounterfactualSafesRepository = Symbol(
@@ -16,25 +17,7 @@ export const ICounterfactualSafesRepository = Symbol(
 export interface ICounterfactualSafesRepository {
   create(args: {
     creatorId: User['id'] | null;
-    payload: Array<
-      Pick<
-        CounterfactualSafe,
-        | 'chainId'
-        | 'address'
-        | 'factoryAddress'
-        | 'masterCopy'
-        | 'saltNonce'
-        | 'safeVersion'
-        | 'threshold'
-        | 'owners'
-        | 'fallbackHandler'
-        | 'setupTo'
-        | 'setupData'
-        | 'paymentToken'
-        | 'payment'
-        | 'paymentReceiver'
-      >
-    >;
+    payload: Array<CounterfactualSafeRegistration>;
   }): Promise<void>;
 
   findByUserId(args: {

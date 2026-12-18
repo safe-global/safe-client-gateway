@@ -174,6 +174,24 @@ describe('Portfolio Controller', () => {
       );
     });
 
+    it('GET /v1/portfolio/:address ignores a sync param and asks Zerion without it', async () => {
+      const chain = chainBuilder().with('isTestnet', false).build();
+      const address = getAddress(faker.finance.ethereumAddress());
+      mockSafe({ chain, address });
+
+      await request(app.getHttpServer())
+        .get(`/v1/portfolio/${address}`)
+        .query({ chainIds: chain.chainId, sync: true })
+        .expect(200);
+
+      expect(networkService.get).toHaveBeenCalledWith({
+        url: `${zerionBaseUri}/v1/wallets/${address}/positions/`,
+        networkRequest: expect.objectContaining({
+          params: expect.not.objectContaining({ sync: expect.anything() }),
+        }),
+      });
+    });
+
     it('GET /v1/portfolio/:address returns 404 for an address that is not a Safe, without calling Zerion', async () => {
       const chain = chainBuilder().build();
       const safeAddress = getAddress(faker.finance.ethereumAddress());

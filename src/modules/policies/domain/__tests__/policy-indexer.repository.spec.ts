@@ -5,7 +5,10 @@ import type { MockedObject } from 'vitest';
 import { ZodError } from 'zod';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
-import { rawIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
+import {
+  rawIndexerConfigurationRootBuilder,
+  rawIndexerRootRequestBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
@@ -158,9 +161,107 @@ describe('PolicyIndexerRepository', () => {
           readyAt: 1787585100,
           expiresAt: 1788189900,
           status: 'APPLIED',
+          requestedAt: null,
         },
       ]);
     });
+
+    it('should fold in the block time of the request that set readyAt', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const request = rawIndexerRootRequestBuilder(root).build();
+      mockPolicyIndexerApi.getState.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerResponse({
+            ConfigurationRoot: [root],
+            RootRequest: [request],
+          }),
+        ),
+      );
+
+      const result = await target.getState({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+        guardPolicyKinds,
+      });
+
+      expect(result.roots[0].requestedAt).toBe(Number(request.blockTimestamp));
+    });
+
+    it('should ignore an earlier request of the same root', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const earlier = rawIndexerRootRequestBuilder(root)
+        .with('timestamp', String(Number(root.readyAt) - 86_400))
+        .build();
+      mockPolicyIndexerApi.getState.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerResponse({
+            ConfigurationRoot: [root],
+            RootRequest: [earlier],
+          }),
+        ),
+      );
+
+      const result = await target.getState({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+        guardPolicyKinds,
+      });
+
+      expect(result.roots[0].requestedAt).toBeNull();
+    });
+
+    it('should ignore a request of the same root on another chain', async () => {
+      const root = rawIndexerConfigurationRootBuilder()
+        .with('safe', safe)
+        .build();
+      const request = rawIndexerRootRequestBuilder(root).build();
+      mockPolicyIndexerApi.getState.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerResponse({
+            ConfigurationRoot: [root],
+            RootRequest: [
+              { ...request, id: request.id.replace(/^\d+_/, '137_') },
+            ],
+          }),
+        ),
+      );
+
+      const result = await target.getState({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+        guardPolicyKinds,
+      });
+
+      expect(result.roots[0].requestedAt).toBeNull();
+    });
+
+    it.each(['safe', 'guard'] as const)(
+      'should ignore a request of the same root by another %s',
+      async (field) => {
+        const root = rawIndexerConfigurationRootBuilder()
+          .with('safe', safe)
+          .build();
+        const request = rawIndexerRootRequestBuilder(root)
+          .with(field, getAddress(faker.finance.ethereumAddress()))
+          .build();
+        mockPolicyIndexerApi.getState.mockResolvedValue(
+          rawify(
+            rawPolicyIndexerResponse({
+              ConfigurationRoot: [root],
+              RootRequest: [request],
+            }),
+          ),
+        );
+
+        const result = await target.getState({
+          safes: [{ chainId: SEPOLIA, address: safe }],
+          guardPolicyKinds,
+        });
+
+        expect(result.roots[0].requestedAt).toBeNull();
+      },
+    );
 
     it('should lower-case the root, as CGW stores it', async () => {
       const root = rawIndexerConfigurationRootBuilder()

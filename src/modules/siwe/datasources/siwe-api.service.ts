@@ -21,18 +21,20 @@ export class SiweApi implements ISiweApi {
       'auth.nonceTtlSeconds',
     );
   }
+
   async storeNonce(nonce: string): Promise<void> {
     const cacheDir = CacheRouter.getAuthNonceCacheDir(nonce);
     await this.cacheService.hSet(cacheDir, nonce, this.nonceTtlInSeconds);
   }
 
-  getNonce(nonce: string): Promise<string | null> {
+  async consumeNonce(nonce: string): Promise<boolean> {
     const cacheDir = CacheRouter.getAuthNonceCacheDir(nonce);
-    return this.cacheService.hGet(cacheDir);
-  }
-
-  async clearNonce(nonce: string): Promise<void> {
-    const cacheDir = CacheRouter.getAuthNonceCacheDir(nonce);
-    await this.cacheService.deleteByKey(cacheDir.key);
+    // Skips the delete, and the invalidation marker it writes, for unknown nonces
+    if (!(await this.cacheService.hGet(cacheDir))) {
+      return false;
+    }
+    // Of concurrent consumers, only the one whose delete removed the key wins
+    const deletedCount = await this.cacheService.deleteByKey(cacheDir.key);
+    return deletedCount === 1;
   }
 }

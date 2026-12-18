@@ -30,7 +30,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: true,
-        sync: false,
       };
       const mockPortfolio = {} as Portfolio;
 
@@ -44,7 +43,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: true,
-        sync: false,
       });
       expect(result).toBe(mockPortfolio);
     });
@@ -57,7 +55,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: true,
-        sync: false,
       };
 
       service.getPortfolio.mockResolvedValue({} as Portfolio);
@@ -82,7 +79,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: true,
-        sync: false,
       };
 
       service.getPortfolio.mockResolvedValue({} as Portfolio);
@@ -104,7 +100,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: false,
         excludeDust: true,
-        sync: false,
       };
 
       service.getPortfolio.mockResolvedValue({} as Portfolio);
@@ -126,7 +121,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: false,
-        sync: false,
       };
 
       service.getPortfolio.mockResolvedValue({} as Portfolio);
@@ -136,28 +130,6 @@ describe('PortfolioController', () => {
       expect(service.getPortfolio).toHaveBeenCalledWith(
         expect.objectContaining({
           excludeDust: false,
-        }),
-      );
-    });
-
-    it('should pass sync=true to service', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const chainIds = [faker.string.numeric()];
-      const getPortfolioDto: GetPortfolioDto = {
-        fiatCode: 'USD',
-        chainIds,
-        trusted: true,
-        excludeDust: true,
-        sync: true,
-      };
-
-      service.getPortfolio.mockResolvedValue({} as Portfolio);
-
-      await controller.getPortfolio(address, getPortfolioDto);
-
-      expect(service.getPortfolio).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sync: true,
         }),
       );
     });
@@ -173,7 +145,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: false,
         excludeDust: false,
-        sync: true,
       };
 
       service.getPortfolio.mockResolvedValue({} as Portfolio);
@@ -186,7 +157,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: false,
         excludeDust: false,
-        sync: true,
       });
     });
 
@@ -198,7 +168,6 @@ describe('PortfolioController', () => {
         chainIds,
         trusted: true,
         excludeDust: true,
-        sync: false,
       };
       const mockPortfolio = {
         totalBalanceFiat: '1000',

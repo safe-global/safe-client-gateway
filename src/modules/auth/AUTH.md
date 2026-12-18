@@ -65,7 +65,7 @@ Client                          Gateway                        Auth0
   │                                │                              │
   ├─ GET /v1/auth/oidc/authorize ─►│ generate CSRF token          │
   │                                │ generate PKCE code_verifier  │
-  │                                │ encode state cookie          │
+  │                                │ sign state, set state cookie │
   │                                │ build authorize URL          │
   │                                │  (state, code_challenge) ───►│
   │◄──── 302 redirect to Auth0 ────┤                              │
@@ -74,7 +74,7 @@ Client                          Gateway                        Auth0
   │                                │                              │
   │◄──── 302 redirect to callback ─┼──────────────────────────────┤
   │                                │   ?code=...&state=...        │
-  ├─ GET /v1/auth/oidc/callback ──►│ validate state vs cookie     │
+  ├─ GET /v1/auth/oidc/callback ──►│ verify state, match cookie   │
   │                                │ clear state cookie           │
   │                                │ exchange code + code_verifier│
   │                                │  for token ─────────────────►│
@@ -99,19 +99,21 @@ The Auth0 `sub` (external user ID) is mapped to the internal user ID at login. S
 
 ### `redirect_url` query parameter
 
-`/v1/auth/oidc/authorize` accepts an optional `redirect_url` query parameter. It is validated to be same-origin with `AUTH_POST_LOGIN_REDIRECT_URI`, then embedded in the state blob so it can be recovered after the Auth0 round-trip.
+`/v1/auth/oidc/authorize` accepts an optional `redirect_url` query parameter. It is validated against the redirect allowlist (same-origin with `AUTH_POST_LOGIN_REDIRECT_URI` in production) and must be at most 2048 characters once resolved (`400` otherwise), then signed into the state so it can be recovered after the Auth0 round-trip. The callback checks it against the allowlist again before redirecting, and falls back to `AUTH_POST_LOGIN_REDIRECT_URI` if it no longer passes.
 
 ### CSRF and PKCE protection
 
-The `state` parameter passed through Auth0 is a base64url-encoded JSON blob:
+The `state` parameter passed through Auth0 is an HS256 JWT signed with `JWT_SECRET`, with the audience `oidc-state` so it can never be used as a session token, nor a session token as a state:
 
 ```json
-{ "csrf": "<64-char hex>", "redirectUrl": "https://..." }
+{ "csrf": "<64-char hex>", "redirectUrl": "https://...", "enroll": true, "elevate": true, "iat": 1700000000, "exp": 1700000300, "aud": "oidc-state", "iss": "<JWT_ISSUER>" }
 ```
+
+It expires after `AUTH_STATE_TTL_MILLISECONDS`. The callback trusts `redirectUrl`, `enroll` and `elevate` only from a state that verifies.
 
 The login also uses PKCE ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)). The authorize route generates a random `code_verifier` (32 bytes, base64url) and sends only its S256 `code_challenge` to Auth0. The callback sends the `code_verifier` with the code in the token exchange (form body, never a URL), so a stolen authorization code cannot be redeemed without it.
 
-Both values are stored in a short-lived HTTP-only cookie (`auth_state`, 5 min TTL) as `<state>.<code_verifier>`. The verifier is never part of `state`, which travels through the browser URL. On callback, the gateway compares the `state` query param against the cookie's state before proceeding. A cookie that is missing, or that has no valid verifier (e.g. one set before PKCE was introduced), is rejected. The state cookie is always cleared at the start of the callback handler, regardless of outcome.
+Both values are stored in a short-lived HTTP-only cookie (`__Host-auth_state`, 5 min TTL) as `<state>.<code_verifier>`. The verifier is never part of `state`, which travels through the browser URL. On callback, the gateway verifies the cookie's state and compares it against the `state` query param before proceeding. A cookie that is missing, that has no valid verifier, or whose state does not verify, is rejected. The state cookie is always cleared at the start of the callback handler, regardless of outcome. A browser holds one sign-in at a time: starting another replaces the cookie, so only the most recent one can complete, and only if its callback is the first to arrive (any callback clears the cookie).
 
 ### Callback error handling
 
@@ -122,10 +124,11 @@ The callback **never returns an HTTP error response**. All failures redirect the
 | Auth0 reports an error (e.g. user denied)                                 | forwarded as-is (e.g. `access_denied`) |
 | Missing `code` or `state` in callback                                     | `invalid_request`                      |
 | State cookie missing or without a PKCE verifier                           | `invalid_request`                      |
+| State malformed, tampered with or expired                                 | `invalid_request`                      |
 | State cookie mismatch                                                     | `invalid_request`                      |
 | Code exchange (incl. a rejected PKCE verifier) or JWT verification failed | `authentication_failed`                |
 
-The redirect target is resolved from the state cookie's `redirectUrl` when available, or falls back to `AUTH_POST_LOGIN_REDIRECT_URI`.
+The redirect target is the `redirectUrl` of the state cookie's verified state when it still passes the redirect allowlist, or `AUTH_POST_LOGIN_REDIRECT_URI` otherwise. A state mismatch always uses `AUTH_POST_LOGIN_REDIRECT_URI`. No session cookie is set on any failure.
 
 ---
 
@@ -165,10 +168,10 @@ If omitted, Auth0 shows its default login page.
 
 ## Cookies
 
-| Cookie         | Content                                            | Flags                                       |
-| -------------- | -------------------------------------------------- | ------------------------------------------- |
-| `access_token` | Signed internal JWT                                | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
-| `auth_state`   | CSRF state + PKCE code verifier (OIDC only, 5 min) | `HttpOnly`, `Secure`, `SameSite=Lax` (prod) |
+| Cookie              | Content                                              | Flags                                                              |
+| ------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
+| `access_token`      | Signed internal JWT                                  | `HttpOnly`, `Secure`, `SameSite=Lax` (prod)                        |
+| `__Host-auth_state` | Signed state + PKCE code verifier (OIDC only, 5 min) | `HttpOnly`, `Secure`, `Path=/`, no `Domain`, `SameSite=Lax` (prod) |
 
 In non-production environments `SameSite` is set to `none` to support cross-origin development setups.
 
@@ -247,11 +250,11 @@ Use `assertAuthenticated(payload)` from `utils/assert-authenticated.utils.ts` to
 
 ## Redirect Validation
 
-Post-login redirects are validated against `AUTH_POST_LOGIN_REDIRECT_URI`:
+Redirect targets (logout, OIDC authorization, billing and Workspace setup return URLs) are validated against `AUTH_POST_LOGIN_REDIRECT_URI` by `resolveAndValidateRedirectUrl`. With no target the gateway uses `AUTH_POST_LOGIN_REDIRECT_URI`; a target that fails validation is refused with `400` and never redirected to.
 
-- Production: redirect must share the same origin
-- Non-production: also allows subdomains of `AUTH_ALLOWED_REDIRECT_DOMAIN`
-- Always rejected: non-HTTPS URLs, URLs with credentials, URLs with explicit ports
+- Always rejected: URLs with credentials (`user:pass@`), schemes other than `http:`/`https:`, backslashes, control characters or whitespace, malformed URLs
+- Production, or `AUTH_ALLOWED_REDIRECT_DOMAIN` unset: scheme, host and port must equal those of `AUTH_POST_LOGIN_REDIRECT_URI`
+- Non-production with `AUTH_ALLOWED_REDIRECT_DOMAIN`: that domain or a subdomain over `https:` without an explicit port, or `localhost`/`127.0.0.1`/`[::1]` over `http:` or `https:` on any port
 
 ---
 
@@ -262,7 +265,7 @@ Post-login redirects are validated against `AUTH_POST_LOGIN_REDIRECT_URI`:
 | `AUTH_NONCE_TTL_SECONDS`         | `300`    | How long a SiWe nonce is valid                          |
 | `AUTH_VALIDITY_PERIOD_SECONDS`   | `86400`  | Max token lifetime                                      |
 | `AUTH_CLOCK_SKEW_SECONDS`        | `30`     | Tolerated client/server clock skew for SiWe time bounds |
-| `AUTH_STATE_TTL_MILLISECONDS`    | `300000` | OIDC state cookie TTL                                   |
+| `AUTH_STATE_TTL_MILLISECONDS`    | `300000` | OIDC state and state cookie TTL                         |
 | `AUTH_POST_LOGIN_REDIRECT_URI`   | —        | Required. Default redirect after login                  |
 | `AUTH_ALLOWED_REDIRECT_DOMAIN`   | —        | Optional. Extra allowed redirect domain (non-prod)      |
 | `AUTH_RATE_LIMIT_MAX`            | `5`      | OIDC requests per window                                |

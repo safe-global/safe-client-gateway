@@ -242,6 +242,83 @@ function formatDeployments(
   return chainDeployments as Array<Address>;
 }
 
+export type DeploymentType = 'canonical' | 'eip155' | 'zksync';
+
+export type VersionDeploymentFilter = {
+  version: string;
+  deploymentTypes: ReadonlyArray<DeploymentType>;
+};
+
+/**
+ * Returns the addresses of a contract's deployments of the given types at a
+ * version. Each is a deterministic deployment, so on any chain the address
+ * holds the official contract or nothing, including on chains the package does
+ * not list yet.
+ *
+ * @param {Function} getDeployments - function to get deployments
+ * @param {VersionDeploymentFilter} filter - the version and deployment types
+ *
+ * @returns {Array<Address>} - a list of checksummed addresses
+ */
+function formatVersionDeployments(
+  getDeployments: DeploymentGetter,
+  filter: VersionDeploymentFilter,
+): Array<Address> {
+  const deployment = getDeployments({ version: filter.version });
+  if (!deployment) {
+    return [];
+  }
+  return filter.deploymentTypes.flatMap((type) => {
+    const address = deployment.deployments[type]?.address;
+    return address ? [getAddress(address)] : [];
+  });
+}
+
+/**
+ * Returns the official ProxyFactory addresses of a version, on any chain.
+ */
+export function getProxyFactoryVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getProxyFactoryDeployments, args);
+}
+
+/**
+ * Returns the official L1 singleton addresses of a version, on any chain.
+ */
+export function getSafeSingletonVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeSingletonDeployments, args);
+}
+
+/**
+ * Returns the official L2 singleton addresses of a version, on any chain.
+ */
+export function getSafeL2SingletonVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeL2SingletonDeployments, args);
+}
+
+/**
+ * Returns the official CompatibilityFallbackHandler addresses of a version, on any chain.
+ */
+export function getFallbackHandlerVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getFallbackHandlerDeployments, args);
+}
+
+/**
+ * Returns the official SafeToL2Setup addresses of a version, on any chain.
+ */
+export function getSafeToL2SetupVersionDeployments(
+  args: VersionDeploymentFilter,
+): Array<Address> {
+  return formatVersionDeployments(_getSafeToL2SetupDeployments, args);
+}
+
 /**
  * Gets the list of CompatibilityFallbackHandler versions available in the safe-deployments package.
  * Infers versions from the _COMPAT_FALLBACK_HANDLER_DEPLOYMENTS constant exported by the package.

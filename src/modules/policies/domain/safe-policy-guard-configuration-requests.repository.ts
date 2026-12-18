@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { type FindOptionsWhere, IsNull, LessThan } from 'typeorm';
+import { type FindOptionsWhere, IsNull } from 'typeorm';
 import type { Address, Hex } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { PolicyConfigurationRequest } from '#/modules/policies/datasources/entities/policy-configuration-request.entity.db';
 import type { PolicyConfigurationRequest as DomainPolicyConfigurationRequest } from '#/modules/policies/domain/entities/policy-configuration-request.entity';
@@ -20,20 +18,12 @@ import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 export class SafePolicyGuardConfigurationRequestsRepository
   implements ISafePolicyGuardConfigurationRequestsRepository
 {
-  private readonly retentionDays: number;
-
   public constructor(
     @Inject(PostgresDatabaseService)
     private readonly db: PostgresDatabaseService,
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     @Inject(SpaceEncryptionService)
     private readonly spaceEncryptionService: SpaceEncryptionService,
-  ) {
-    this.retentionDays = this.configurationService.getOrThrow<number>(
-      'policies.configurationRequestRetentionDays',
-    );
-  }
+  ) {}
 
   public async create(
     args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
@@ -67,18 +57,6 @@ export class SafePolicyGuardConfigurationRequestsRepository
     });
   }
 
-  /** Deletes the requests stored longer than the retention period. */
-  @Cron(CronExpression.EVERY_DAY_AT_3AM, {
-    disabled: process.env.NODE_ENV === 'test',
-  })
-  public async prune(): Promise<void> {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - this.retentionDays);
-
-    const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    await repository.delete({ createdAt: LessThan(cutoff) });
-  }
-
   /** The roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
@@ -87,16 +65,31 @@ export class SafePolicyGuardConfigurationRequestsRepository
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
     const rows = await repository.find({
       select: { root: true },
-      where: this.safeMatch({
-        spaceId: args.spaceId,
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
-          args.safe.address,
-        ),
-      }),
+      where: this.safeRefMatch(args),
     });
     return rows.map(({ root }) => HexSchema.parse(root));
+  }
+
+  /**
+   * The configurations stored under {@link args.root} for {@link args.safe} in
+   * one Space, matched like {@link create} matches a Safe.
+   */
+  public async findByRoot(args: {
+    spaceId: number;
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<SafePolicyGuardConfiguration | null> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    const row = await repository.findOne({
+      select: {
+        chainId: true,
+        root: true,
+        configurations: true,
+        createdAt: true,
+      },
+      where: { ...this.safeRefMatch(args), root: args.root },
+    });
+    return row ? this.toConfiguration(row, args.safe) : null;
   }
 
   /**
@@ -133,22 +126,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
       order: { createdAt: 'ASC' },
     });
 
-    // The stored address may be ciphertext; report the one the caller asked for.
     return rows.flatMap((row) => {
       const match = safesByKey.get(
         `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
       );
-      return match
-        ? [
-            SafePolicyGuardConfigurationSchema.parse({
-              chainId: row.chainId,
-              safeAddress: match.safe.address,
-              root: row.root,
-              configurations: row.configurations,
-              createdAt: row.createdAt,
-            }),
-          ]
-        : [];
+      return match ? [this.toConfiguration(row, match.safe)] : [];
     });
   }
 
@@ -159,16 +141,41 @@ export class SafePolicyGuardConfigurationRequestsRepository
     root: Hex;
   }): Promise<void> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    await repository.delete({
-      ...this.safeMatch({
-        spaceId: args.spaceId,
-        chainId: args.safe.chainId,
-        safeAddress: args.safe.address,
-        safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
-          args.safe.address,
-        ),
-      }),
-      root: args.root,
+    await repository.delete({ ...this.safeRefMatch(args), root: args.root });
+  }
+
+  /**
+   * A stored row as the configurations of {@link safe}. The stored address
+   * may be ciphertext, so the one the caller asked for is reported.
+   */
+  private toConfiguration(
+    row: Pick<
+      PolicyConfigurationRequest,
+      'chainId' | 'root' | 'configurations' | 'createdAt'
+    >,
+    safe: SafeRef,
+  ): SafePolicyGuardConfiguration {
+    return SafePolicyGuardConfigurationSchema.parse({
+      chainId: row.chainId,
+      safeAddress: safe.address,
+      root: row.root,
+      configurations: row.configurations,
+      createdAt: row.createdAt,
+    });
+  }
+
+  /** Matches the rows of {@link args.safe} in one Space, see {@link safeMatch}. */
+  private safeRefMatch(args: {
+    spaceId: number;
+    safe: SafeRef;
+  }): FindOptionsWhere<PolicyConfigurationRequest> {
+    return this.safeMatch({
+      spaceId: args.spaceId,
+      chainId: args.safe.chainId,
+      safeAddress: args.safe.address,
+      safeAddressIndex: this.spaceEncryptionService.safeAddressIndex(
+        args.safe.address,
+      ),
     });
   }
 

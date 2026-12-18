@@ -129,3 +129,23 @@ export function orderBuilder(): IBuilder<Order> {
       .with('fullAppData', faker.datatype.boolean() ? JSON.stringify({}) : null)
   );
 }
+
+/**
+ * Converts an {@link Order} into the JSON shape the CoW API returns, where
+ * amounts are strings and dates are ISO strings.
+ */
+export function toJson(order: Order): unknown {
+  return {
+    ...order,
+    sellAmount: order.sellAmount.toString(),
+    buyAmount: order.buyAmount.toString(),
+    feeAmount: order.feeAmount.toString(),
+    availableBalance: order.availableBalance?.toString() ?? null,
+    executedSellAmount: order.executedSellAmount.toString(),
+    executedSellAmountBeforeFees: order.executedSellAmountBeforeFees.toString(),
+    executedBuyAmount: order.executedBuyAmount.toString(),
+    executedFeeAmount: order.executedFeeAmount.toString(),
+    executedFee: order.executedFee.toString(),
+    creationDate: order.creationDate.toISOString(),
+  };
+}

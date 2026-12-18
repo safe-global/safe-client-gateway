@@ -313,16 +313,21 @@ export class DelayedGuardPoliciesMapper {
     }
 
     const { change } = args;
+    // A queued apply carries the configurations in its calldata. Otherwise
+    // only CGW's copy can say what the root stands for.
+    const configurations =
+      change.queuedApply?.configurations ?? change.stored?.configurations;
     return {
       kind: 'delayed-guard-policies',
       safe: args.safe,
       root: change.root,
-      // A queued apply carries the configurations in its calldata. Otherwise
-      // only CGW's copy can say what the root stands for.
+      // Token metadata is filled in once every Safe is read, so all tokens are
+      // read at once.
       configurations:
-        change.queuedApply?.configurations ??
-        change.stored?.configurations ??
-        null,
+        configurations?.map((configuration) => ({
+          ...configuration,
+          tokenMetadata: null,
+        })) ?? null,
       createdAt: createdAtOf(change),
       ...resolved,
     };
@@ -364,6 +369,7 @@ export class DelayedGuardPoliciesMapper {
       return {
         status: PendingDelayedGuardPoliciesStatus.ConfigurationInSigning,
         guard: queuedRequest.guard,
+        requestedAt: null,
         readyAt: null,
         expiresAt: null,
         transaction: queuedRequest.transaction,
@@ -384,6 +390,7 @@ export class DelayedGuardPoliciesMapper {
       return {
         status: PendingDelayedGuardPoliciesStatus.Draft,
         guard: null,
+        requestedAt: null,
         readyAt: null,
         expiresAt: null,
         transaction: null,

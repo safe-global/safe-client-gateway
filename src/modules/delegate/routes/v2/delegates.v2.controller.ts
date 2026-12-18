@@ -131,6 +131,9 @@ export class DelegatesV2Controller {
     description:
       'Invalid delegate data, signature, or unauthorized creation attempt',
   })
+  @ApiUnprocessableEntityResponse({
+    description: 'The delegator is not an owner of the Safe',
+  })
   @HttpCode(200)
   @Post('chains/:chainId/delegates')
   async postDelegate(

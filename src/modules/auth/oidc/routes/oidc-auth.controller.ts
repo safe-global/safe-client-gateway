@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { timingSafeEqual } from 'node:crypto';
 import {
   Controller,
   Get,
@@ -23,12 +24,14 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import { ILoggingService, LoggingService } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
+import type { OidcState } from '#/modules/auth/domain/entities/oidc-state.entity';
 import { Authenticator } from '#/modules/auth/oidc/routes/entities/authenticator.entity';
 import {
   type OidcConnection,
   OidcConnectionSchema,
 } from '#/modules/auth/oidc/routes/entities/oidc-connection.entity';
 import {
+  type OidcStateCookie,
   parseOidcStateCookie,
   serializeOidcStateCookie,
 } from '#/modules/auth/oidc/routes/entities/oidc-state-cookie.entity';
@@ -57,7 +60,8 @@ import { ValidationPipe } from '#/validation/pipes/validation.pipe';
 @UseGuards(OidcAuthRateLimitGuard)
 @Controller({ path: 'auth', version: '1' })
 export class OidcAuthController {
-  static readonly OIDC_STATE_COOKIE_NAME = 'auth_state';
+  // `__Host-`: browsers only accept it Secure, on Path=/ and without Domain.
+  static readonly OIDC_STATE_COOKIE_NAME = '__Host-auth_state';
   private readonly isProduction: boolean;
 
   constructor(
@@ -200,13 +204,14 @@ export class OidcAuthController {
       '',
       getClearCookieOptions(this.isProduction),
     );
+    const cookieState = this.oidcAuthService.verifyState(stateCookie?.state);
 
     if (error) {
       this.loggingService.warn(
         `Auth callback: provider error: ${error}${errorDescription ? ` - ${errorDescription}` : ''}`,
       );
       res.redirect(
-        this.buildErrorRedirectUrl(error, stateCookie?.state, errorDescription),
+        this.buildErrorRedirectUrl(error, cookieState, errorDescription),
         302,
       );
       return;
@@ -215,34 +220,30 @@ export class OidcAuthController {
     if (!(code && state)) {
       this.loggingService.warn('Auth callback: missing code or state');
       res.redirect(
-        this.buildErrorRedirectUrl('invalid_request', stateCookie?.state),
+        this.buildErrorRedirectUrl('invalid_request', cookieState),
         302,
       );
       return;
     }
 
-    // A parsed cookie always carries a PKCE verifier; a missing or old-format
-    // cookie parses to undefined and is rejected here.
-    if (stateCookie?.state !== state) {
+    if (!(stateCookie && cookieState && this.isSameState(stateCookie, state))) {
       this.loggingService.warn(
-        `Auth callback: ${stateCookie ? 'state mismatch' : 'missing or malformed state cookie'}`,
+        `Auth callback: ${this.describeStateRejection(stateCookie, cookieState)}`,
       );
       res.redirect(this.buildErrorRedirectUrl('invalid_request'), 302);
       return;
     }
 
     try {
-      // Safe to read flags off `state`: it was just compared against the
-      // one-time state cookie above, so it is our own value, not the caller's.
       const { accessToken, maxAge, userId } =
         await this.oidcAuthService.authenticateWithOidc(
           code,
           stateCookie.codeVerifier,
-          this.oidcAuthService.isElevationState(state),
+          cookieState.elevate === true,
           req.cookies?.[ACCESS_TOKEN_COOKIE_NAME],
         );
 
-      if (this.oidcAuthService.isEnrollmentState(state)) {
+      if (cookieState.enroll === true) {
         try {
           await this.oidcAuthService.cleanupSupersededAuthenticators(userId);
         } catch (cleanupError) {
@@ -257,14 +258,17 @@ export class OidcAuthController {
         accessToken,
         getSetCookieOptions(this.isProduction, maxAge),
       );
-      res.redirect(this.oidcAuthService.getPostLoginRedirectUri(state), 302);
+      res.redirect(
+        this.oidcAuthService.getPostLoginRedirectUri(cookieState),
+        302,
+      );
     } catch (err) {
       const error = asError(err);
       this.loggingService.warn(
         `Auth callback: authentication failed: ${error.message}`,
       );
       res.redirect(
-        this.buildErrorRedirectUrl('authentication_failed', state),
+        this.buildErrorRedirectUrl('authentication_failed', cookieState),
         302,
       );
     }
@@ -290,18 +294,39 @@ export class OidcAuthController {
     return await this.oidcAuthService.listAuthenticators(authPayload);
   }
 
+  private isSameState(stateCookie: OidcStateCookie, state: string): boolean {
+    const expected = Buffer.from(stateCookie.state);
+    const actual = Buffer.from(state);
+    return (
+      expected.length === actual.length && timingSafeEqual(expected, actual)
+    );
+  }
+
+  private describeStateRejection(
+    stateCookie: OidcStateCookie | undefined,
+    cookieState: OidcState | undefined,
+  ): string {
+    if (!stateCookie) {
+      return 'missing or malformed state cookie';
+    }
+    if (!cookieState) {
+      return 'invalid or expired state';
+    }
+    return 'state mismatch';
+  }
+
   /**
    * Builds a redirect URL with the given error message as a query parameter.
    * @param error error message to include in the redirect URL
-   * @param state optional OIDC state value used to resolve the redirect URL
-   * from the original authorization request. If omitted, falls back to the
-   * configured default post-login redirect URI.
+   * @param state optional verified OIDC state whose redirect URL, if still
+   * allowed, is used. Otherwise the configured default post-login redirect
+   * URI is used.
    * @param errorDescription optional description of the error
    * @returns fully qualified URL to redirect the user to
    */
   private buildErrorRedirectUrl(
     error: string,
-    state?: string,
+    state?: OidcState,
     errorDescription?: string,
   ): string {
     const url = new URL(this.oidcAuthService.getPostLoginRedirectUri(state));
