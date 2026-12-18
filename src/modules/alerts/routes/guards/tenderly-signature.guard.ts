@@ -3,10 +3,12 @@ import crypto from 'node:crypto';
 import {
   type CanActivate,
   type ExecutionContext,
+  HttpStatus,
   Inject,
   Injectable,
 } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { HttpRequest } from '#/routes/common/http/http-request.utils';
 
 @Injectable()
@@ -38,7 +40,11 @@ export class TenderlySignatureGuard implements CanActivate {
     const signature = headers[TenderlySignatureGuard.SIGNATURE_HEADER];
 
     if (typeof signature !== 'string') {
-      throw Error('Invalid signature header');
+      throw new HttpExceptionNoLog(
+        'Invalid signature header',
+        HttpStatus.FORBIDDEN,
+        'Forbidden',
+      );
     }
 
     return signature;
@@ -48,7 +54,11 @@ export class TenderlySignatureGuard implements CanActivate {
     const timestamp = args.headers[TenderlySignatureGuard.TIMESTAMP_HEADER];
 
     if (!timestamp) {
-      throw Error('Timestamp header not found');
+      throw new HttpExceptionNoLog(
+        'Timestamp header not found',
+        HttpStatus.FORBIDDEN,
+        'Forbidden',
+      );
     }
 
     // Create a HMAC SHA256 hash using the signing key
