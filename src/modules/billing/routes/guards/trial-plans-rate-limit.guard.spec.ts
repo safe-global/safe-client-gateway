@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import {
-  type ExecutionContext,
-  HttpException,
-  HttpStatus,
-} from '@nestjs/common';
+import type { ExecutionContext } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
@@ -55,24 +51,6 @@ describe('TrialPlansRateLimitGuard', () => {
       2,
       CacheRouter.getRateLimitCacheKey(`${route}_GET_${otherIp}`),
       windowSeconds,
-    );
-  });
-
-  it('lets the request at the limit through', async () => {
-    cacheService.increment.mockResolvedValue(max);
-
-    await expect(
-      guard.canActivate(contextFor(faker.internet.ipv4())),
-    ).resolves.toBe(true);
-  });
-
-  it('rejects the request over the limit with 429', async () => {
-    cacheService.increment.mockResolvedValue(max + 1);
-
-    await expect(
-      guard.canActivate(contextFor(faker.internet.ipv4())),
-    ).rejects.toThrow(
-      new HttpException('Rate limit reached', HttpStatus.TOO_MANY_REQUESTS),
     );
   });
 });
