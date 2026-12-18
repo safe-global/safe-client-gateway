@@ -3,7 +3,13 @@ import { faker } from '@faker-js/faker';
 import {
   getSafePolicyGuardDeployments as _getSafePolicyGuardDeployments,
   getAllowedModulePolicyDeployment,
+  getAllowPolicyDeployment,
+  getCoSignerPolicyDeployment,
+  getDenyPolicyDeployment,
   getERC20ApprovePolicyDeployment,
+  getERC20TransferPolicyDeployment,
+  getMultiSendPolicyDeployment,
+  getNativeTransferPolicyDeployment,
 } from '@safe-global/safe-modules-deployments';
 import { getAddress } from 'viem';
 import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
@@ -14,16 +20,18 @@ import {
   getSafePolicyGuardDeployments,
   POLICY_ENGINE_CHAIN_IDS,
 } from '#/modules/policies/domain/policy-deployments.constants';
+import { GUARD_POLICY_TYPES } from '#/modules/policies/domain/utils/policy.utils';
 
 const POLICY_ENGINE_VERSION = '1.0.0';
-const GUARD_ENFORCED_POLICY_TYPES = [
-  PolicyType.Allow,
-  PolicyType.Deny,
-  PolicyType.Cosigner,
-  PolicyType.Erc20Transfer,
-  PolicyType.MultiSend,
-  PolicyType.NativeTransfer,
-];
+// The package getter of the contract that enforces each policy type.
+const PUBLISHED_POLICY_GETTERS = [
+  [PolicyType.Allow, getAllowPolicyDeployment],
+  [PolicyType.Deny, getDenyPolicyDeployment],
+  [PolicyType.Cosigner, getCoSignerPolicyDeployment],
+  [PolicyType.Erc20Transfer, getERC20TransferPolicyDeployment],
+  [PolicyType.MultiSend, getMultiSendPolicyDeployment],
+  [PolicyType.NativeTransfer, getNativeTransferPolicyDeployment],
+] as const;
 
 describe('policy deployments', () => {
   const chainId = faker.helpers.arrayElement([...POLICY_ENGINE_CHAIN_IDS]);
@@ -62,7 +70,7 @@ describe('policy deployments', () => {
     it('should return one contract per guard-enforced policy type', () => {
       const contracts = getPolicyContracts(chainId);
 
-      expect(contracts).toHaveLength(GUARD_ENFORCED_POLICY_TYPES.length);
+      expect(contracts).toHaveLength(GUARD_POLICY_TYPES.length);
       expect(new Set(contracts).size).toBe(contracts.length);
     });
 
@@ -72,12 +80,24 @@ describe('policy deployments', () => {
   });
 
   describe('getPolicyTypeOfContract', () => {
-    it.each(GUARD_ENFORCED_POLICY_TYPES)(
-      'should return %s for the contract that enforces it',
-      (type) => {
-        const policyContract = getPolicyContractOfType(chainId, type);
+    it('should be checked for every guard-enforced policy type', () => {
+      const types = PUBLISHED_POLICY_GETTERS.map(([type]) => type);
 
-        expect(getPolicyTypeOfContract(chainId, policyContract)).toBe(type);
+      expect([...types].sort()).toStrictEqual([...GUARD_POLICY_TYPES].sort());
+    });
+
+    it.each(PUBLISHED_POLICY_GETTERS)(
+      'should return %s for the published contract that enforces it',
+      (type, getDeployment) => {
+        const address = getDeployment({
+          network: chainId,
+          version: POLICY_ENGINE_VERSION,
+        })?.networkAddresses[chainId];
+
+        expect(address).toBeDefined();
+        expect(
+          getPolicyTypeOfContract(chainId, getAddress(address ?? '')),
+        ).toBe(type);
       },
     );
 
@@ -108,7 +128,7 @@ describe('policy deployments', () => {
     it('should return null off the policy-engine chains', () => {
       const policyContract = getPolicyContractOfType(
         chainId,
-        faker.helpers.arrayElement(GUARD_ENFORCED_POLICY_TYPES),
+        faker.helpers.arrayElement(GUARD_POLICY_TYPES),
       );
 
       expect(
