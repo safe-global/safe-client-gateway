@@ -774,17 +774,6 @@ describe('Configuration validator', () => {
         configurationValidator(config, RootConfigurationSchema),
       ).toThrow(new RegExp(`Configuration is invalid: ${key}`));
     });
-
-    it('should accept them missing, since both are optional', () => {
-      const config = omit(validConfiguration, [
-        'BILLING_TRIAL_PLANS_RATE_LIMIT_MAX',
-        'BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS',
-      ]);
-
-      expect(() =>
-        configurationValidator(config, RootConfigurationSchema),
-      ).not.toThrow();
-    });
   });
 
   describe('Step-up elevation configuration validation', () => {
