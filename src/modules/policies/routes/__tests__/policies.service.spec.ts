@@ -22,6 +22,7 @@ import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.he
 import { delegateBuilder } from '#/modules/delegate/domain/entities/__tests__/delegate.builder';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import type { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   pendingDelayedGuardPoliciesBuilder,
   pendingImmediateGuardPoliciesBuilder,
@@ -1947,8 +1948,9 @@ describe('PoliciesService', () => {
     });
 
     describe('token metadata of ERC20 transfer allowlists', () => {
-      const ERC20_TRANSFER_POLICY = getAddress(
-        '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+      const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+        SEPOLIA,
+        PolicyType.Erc20Transfer,
       );
       const allowlistRequest = {
         ...policyRequest,
