@@ -854,6 +854,7 @@ describe('Alerts Controller', () => {
             expect(body).toMatchObject({
               statusCode: 403,
               message: 'Invalid signature header',
+              error: 'Forbidden',
             });
           });
       });
@@ -871,6 +872,7 @@ describe('Alerts Controller', () => {
             expect(body).toMatchObject({
               statusCode: 403,
               message: 'Timestamp header not found',
+              error: 'Forbidden',
             });
           });
       });
