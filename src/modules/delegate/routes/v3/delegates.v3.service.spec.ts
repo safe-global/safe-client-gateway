@@ -7,6 +7,7 @@ import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { createDelegateDtoBuilder } from '#/modules/delegate/routes/entities/__tests__/create-delegate.dto.builder';
+import { DelegatorVerifierHelper } from '#/modules/delegate/routes/helpers/delegator-verifier.helper';
 import { DelegatesV3Service } from '#/modules/delegate/routes/v3/delegates.v3.service';
 import { updateDelegateV3DtoBuilder } from '#/modules/delegate/routes/v3/entities/__tests__/update-delegate.v3.dto.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
@@ -41,7 +42,7 @@ describe('DelegatesV3Service', () => {
     vi.resetAllMocks();
     target = new DelegatesV3Service(
       mockRepository,
-      mockSafeRepository,
+      new DelegatorVerifierHelper(mockSafeRepository),
       mockLoggingService,
     );
   });
