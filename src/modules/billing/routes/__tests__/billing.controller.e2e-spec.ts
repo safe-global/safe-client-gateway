@@ -2,7 +2,7 @@
 
 import { type Server } from 'node:http';
 import { faker } from '@faker-js/faker';
-import type { INestApplication } from '@nestjs/common';
+import { HttpStatus, type INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { MockedObject } from 'vitest';
 import {
@@ -35,6 +35,10 @@ import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.
 import { CacheService } from '#/datasources/cache/cache.service.interface';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import {
+  NetworkRequestError,
+  NetworkResponseError,
+} from '#/datasources/network/entities/network.error.entity';
+import {
   type INetworkService,
   NetworkService,
 } from '#/datasources/network/network.service.interface';
@@ -42,6 +46,7 @@ import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { BillingController } from '#/modules/billing/routes/billing.controller';
+import { TRIAL_PLANS_UNAVAILABLE_MESSAGE } from '#/modules/billing/routes/billing.service';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
 import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
@@ -421,6 +426,12 @@ describe('BillingController', () => {
   });
 
   describe('GET /v1/billing/trial-plans', () => {
+    const trialPlansUnavailableBody = {
+      statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+      error: 'Service Unavailable',
+      message: TRIAL_PLANS_UNAVAILABLE_MESSAGE,
+    };
+
     it('is rate limited per client IP', () => {
       checkGuardIsApplied(
         TrialPlansRateLimitGuard,
@@ -515,19 +526,35 @@ describe('BillingController', () => {
         });
     });
 
-    it('maps a billing service failure the same with or without an access token', async () => {
-      const { accessToken } = await registerAndCreateSpace();
-      networkService.get.mockRejectedValue(new Error(faker.lorem.sentence()));
+    it.each([HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.NOT_FOUND])(
+      'answers an upstream %i with 503 and a fixed message, never the upstream one',
+      async (status) => {
+        networkService.get.mockRejectedValue(
+          new NetworkResponseError(
+            new URL(`${billingBaseUri}/api/v1/payment-links`),
+            new Response(null, { status }),
+            { message: faker.lorem.sentence() },
+          ),
+        );
 
-      const signedOut = await request(app.getHttpServer())
-        .get('/v1/billing/trial-plans')
-        .expect(503);
-      const signedIn = await request(app.getHttpServer())
-        .get('/v1/billing/trial-plans')
-        .set('Cookie', [`access_token=${accessToken}`])
-        .expect(503);
+        await request(app.getHttpServer())
+          .get('/v1/billing/trial-plans')
+          .expect(503)
+          .expect(trialPlansUnavailableBody);
+      },
+    );
 
-      expect(signedOut.body).toEqual(signedIn.body);
+    it('answers a billing service it cannot reach with 503 and the same fixed message', async () => {
+      networkService.get.mockRejectedValue(
+        new NetworkRequestError(
+          new URL(`${billingBaseUri}/api/v1/payment-links`),
+        ),
+      );
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(503)
+        .expect(trialPlansUnavailableBody);
     });
 
     it('returns 429 once a client exceeds the rate limit', async () => {

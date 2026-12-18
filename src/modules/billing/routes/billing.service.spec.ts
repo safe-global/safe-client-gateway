@@ -7,6 +7,7 @@ import {
   ForbiddenException,
   HttpStatus,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -31,6 +32,7 @@ import {
 import type { PaymentLink } from '#/datasources/billing-api/entities/payment-link.entity';
 import type { Subscription } from '#/datasources/billing-api/entities/subscription.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import {
   oidcAuthPayloadDtoBuilder,
@@ -40,7 +42,10 @@ import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity'
 import type { IBillingRepository } from '#/modules/billing/domain/billing.repository.interface';
 import { webhookEventBuilder } from '#/modules/billing/domain/entities/__tests__/webhook-event.builder';
 import { SAFES_REMOVED_PLAN_UNCHANGED_MESSAGE } from '#/modules/billing/domain/subscription.constants';
-import { BillingService } from '#/modules/billing/routes/billing.service';
+import {
+  BillingService,
+  TRIAL_PLANS_UNAVAILABLE_MESSAGE,
+} from '#/modules/billing/routes/billing.service';
 import { toCheckoutSessionDto } from '#/modules/billing/routes/entities/checkout-session.entity';
 import { spaceSubscriptionBuilder } from '#/modules/entitlements/domain/entities/__tests__/space-subscription.builder';
 import type { ISubscriptionSyncService } from '#/modules/entitlements/domain/subscription-sync.service.interface';
@@ -708,6 +713,22 @@ describe('BillingService', () => {
       expect(
         billingRepositoryMock.listPaymentLinks,
       ).toHaveBeenCalledExactlyOnceWith();
+    });
+
+    it('should log the billing service failure and answer with a fixed message', async () => {
+      const upstreamMessage = faker.lorem.sentence();
+      billingRepositoryMock.listPaymentLinks.mockRejectedValue(
+        new DataSourceError(upstreamMessage, HttpStatus.INTERNAL_SERVER_ERROR),
+      );
+
+      await expect(service.listTrialPlans()).rejects.toThrow(
+        new ServiceUnavailableException(TRIAL_PLANS_UNAVAILABLE_MESSAGE),
+      );
+      expect(loggingServiceMock.warn).toHaveBeenCalledExactlyOnceWith({
+        message: 'Failed to list the trial plans',
+        code: HttpStatus.INTERNAL_SERVER_ERROR,
+        error: upstreamMessage,
+      });
     });
   });
 

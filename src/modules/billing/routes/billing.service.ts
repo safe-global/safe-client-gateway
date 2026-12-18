@@ -6,6 +6,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
@@ -19,6 +20,7 @@ import type {
   SubscriptionUpdatePreview,
   UpdateSubscriptionResult,
 } from '#/datasources/billing-api/entities/subscription-update.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { LoggingService } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
@@ -68,6 +70,10 @@ import {
 } from '#/modules/spaces/domain/space-assert.utils';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+
+/** What a signed-out visitor sees when the billing service fails. */
+export const TRIAL_PLANS_UNAVAILABLE_MESSAGE =
+  'Trial plans are unavailable right now. Please try again later.';
 
 @Injectable()
 export class BillingService implements ISpaceSetupBilling {
@@ -158,8 +164,21 @@ export class BillingService implements ISpaceSetupBilling {
    * links offered before and after it exists are the same ones. No negotiated
    * link: those are made for one Workspace's id.
    */
+  /**
+   * Public, so any billing failure answers 503 with a fixed message: the
+   * upstream text is logged, never relayed.
+   */
   public async listTrialPlans(): Promise<Array<PaymentLink>> {
-    const generalLinks = await this.billingRepository.listPaymentLinks();
+    const generalLinks = await this.billingRepository
+      .listPaymentLinks()
+      .catch((error: unknown) => {
+        this.loggingService.warn({
+          message: 'Failed to list the trial plans',
+          code: error instanceof DataSourceError ? error.code : undefined,
+          error: asError(error).message,
+        });
+        throw new ServiceUnavailableException(TRIAL_PLANS_UNAVAILABLE_MESSAGE);
+      });
     const createdNow = new Date();
     const eligibility: SpaceOfferEligibility = {
       isOfferedGracePeriod: this.isOfferedGracePeriod(createdNow),
