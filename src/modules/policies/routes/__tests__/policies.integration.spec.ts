@@ -738,7 +738,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should report the proposers of a safe', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(rawPolicyIndexerResponse({}));
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -1108,7 +1111,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should narrow the read to the requested policy types', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       const allowance = anAllowance().build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(
@@ -1135,7 +1141,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should report both types when both are requested', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       const allowance = anAllowance().build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(

@@ -24,7 +24,10 @@ import type { DelegatesV3Repository } from '#/modules/delegate/domain/v3/delegat
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
+import type { ProposeTransactionDto } from '#/modules/transactions/domain/entities/propose-transaction.dto.entity';
 import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { TransactionVerifierHelper } from '#/modules/transactions/routes/helpers/transaction-verifier.helper';
 
@@ -678,64 +681,141 @@ describe('TransactionVerifierHelper', () => {
       expect(mockLoggingRepository.error).not.toHaveBeenCalled();
     });
 
-    it('should allow a transaction from a delegate', async () => {
-      const chainId = faker.string.numeric();
-      const [delegate, ...signers] = Array.from(
-        { length: faker.number.int({ min: 2, max: 5 }) },
-        () => {
-          const privateKey = generatePrivateKey();
-          return privateKeyToAccount(privateKey);
-        },
-      );
-      const safe = safeBuilder()
-        .with(
-          'owners',
-          signers.map((s) => s.address),
-        )
-        .build();
-      const transaction = await multisigTransactionBuilder()
-        .with('safe', safe.address)
-        .with('nonce', safe.nonce)
-        .with('operation', Operation.CALL)
-        .buildWithConfirmations({
-          chainId,
-          signers: faker.helpers.arrayElements(signers, {
-            min: 1,
-            max: signers.length,
-          }),
-          safe,
+    describe('from a delegate', () => {
+      /** A proposal signed and sent by a delegate that is not an owner. */
+      async function proposalFromDelegate(): Promise<{
+        chainId: string;
+        safe: Safe;
+        proposal: ProposeTransactionDto;
+        transaction: MultisigTransaction;
+      }> {
+        const chainId = faker.string.numeric();
+        const [delegate, ...signers] = Array.from(
+          { length: faker.number.int({ min: 2, max: 5 }) },
+          () => {
+            const privateKey = generatePrivateKey();
+            return privateKeyToAccount(privateKey);
+          },
+        );
+        const safe = safeBuilder()
+          .with(
+            'owners',
+            signers.map((s) => s.address),
+          )
+          .build();
+        const transaction = await multisigTransactionBuilder()
+          .with('safe', safe.address)
+          .with('nonce', safe.nonce)
+          .with('operation', Operation.CALL)
+          .buildWithConfirmations({
+            chainId,
+            signers: faker.helpers.arrayElements(signers, {
+              min: 1,
+              max: signers.length,
+            }),
+            safe,
+          });
+        const signature = await getSignature({
+          signer: delegate,
+          hash: transaction.safeTxHash,
+          signatureType: faker.helpers.enumValue(SignatureType),
         });
-      const signature = await getSignature({
-        signer: delegate,
-        hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
-      });
-      const proposal = proposeTransactionDtoBuilder()
-        .with('to', transaction.to)
-        .with('value', transaction.value)
-        .with('data', transaction.data)
-        .with('nonce', transaction.nonce.toString())
-        .with('operation', transaction.operation)
-        .with('safeTxGas', transaction.safeTxGas!.toString())
-        .with('baseGas', transaction.baseGas!.toString())
-        .with('gasPrice', transaction.gasPrice as string)
-        .with('gasToken', transaction.gasToken as Address)
-        .with('refundReceiver', transaction.refundReceiver)
-        .with('safeTxHash', transaction.safeTxHash)
-        .with('sender', delegate.address)
-        .with('signature', signature)
-        .build();
-      mockDelegatesRepository.getDelegates.mockResolvedValue(
-        pageBuilder<Delegate>()
-          .with('results', [
-            delegateBuilder().with('delegate', delegate.address).build(),
-          ])
-          .build(),
-      );
+        const proposal = proposeTransactionDtoBuilder()
+          .with('to', transaction.to)
+          .with('value', transaction.value)
+          .with('data', transaction.data)
+          .with('nonce', transaction.nonce.toString())
+          .with('operation', transaction.operation)
+          .with('safeTxGas', transaction.safeTxGas!.toString())
+          .with('baseGas', transaction.baseGas!.toString())
+          .with('gasPrice', transaction.gasPrice as string)
+          .with('gasToken', transaction.gasToken as Address)
+          .with('refundReceiver', transaction.refundReceiver)
+          .with('safeTxHash', transaction.safeTxHash)
+          .with('sender', delegate.address)
+          .with('signature', signature)
+          .build();
 
-      await expect(
-        target.verifyProposal({ chainId, safe, proposal, transaction }),
-      ).resolves.not.toThrow();
+        return { chainId, safe, proposal, transaction };
+      }
+
+      /** Reports the sender of {@link proposal} as delegated by {@link delegator}. */
+      function withDelegator(
+        proposal: ProposeTransactionDto,
+        delegator: Address,
+      ): void {
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>()
+            .with('results', [
+              delegateBuilder()
+                .with('delegate', proposal.sender)
+                .with('delegator', delegator)
+                .build(),
+            ])
+            .build(),
+        );
+      }
+
+      it('should allow a transaction from a delegate of an owner', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          faker.helpers.arrayElement(args.safe.owners),
+        );
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+
+        expect(mockLoggingRepository.error).not.toHaveBeenCalled();
+      });
+
+      it('should allow a transaction from a delegate of an owner regardless of address case', async () => {
+        const args = await proposalFromDelegate();
+        // Lowercase is not the checksummed form, cast as the schema would not emit it.
+        const lowercaseOwner = faker.helpers
+          .arrayElement(args.safe.owners)
+          .toLowerCase() as Address;
+        withDelegator(args.proposal, lowercaseOwner);
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+      });
+
+      it('should throw and log if the delegator of the delegate is not an owner', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          getAddress(faker.finance.ethereumAddress()),
+        );
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
+
+        expect(mockLoggingRepository.error).toHaveBeenCalledTimes(1);
+        expect(mockLoggingRepository.error).toHaveBeenNthCalledWith(1, {
+          event: 'Recovered address does not match signer',
+          chainId: args.chainId,
+          safeAddress: args.safe.address,
+          safeVersion: args.safe.version,
+          safeTxHash: args.transaction.safeTxHash,
+          signerAddress: args.proposal.sender,
+          signature: args.proposal.signature,
+          type: 'TRANSACTION_VALIDITY',
+          source: 'PROPOSAL',
+        });
+      });
+
+      it('should throw if the delegator stopped being an owner', async () => {
+        const args = await proposalFromDelegate();
+        const formerOwner = faker.helpers.arrayElement(args.safe.owners);
+        withDelegator(args.proposal, formerOwner);
+        args.safe.owners = args.safe.owners.filter(
+          (owner) => owner !== formerOwner,
+        );
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
+      });
     });
 
     it('should throw if the nonce is below that of the Safe', async () => {

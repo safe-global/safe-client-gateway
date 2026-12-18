@@ -17,6 +17,7 @@ import { asError } from '#/logging/utils';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
+import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { ActivePolicy } from '#/modules/policies/domain/entities/active-policy.entity';
 import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -764,9 +765,9 @@ export class PoliciesService {
    *
    * The Safes are independent reads, so they go out concurrently rather than
    * one at a time. Concurrency is capped at `policies.batchSize`. A Safe
-   * whose delegates could not be read is reported as `null` rather than
-   * failing the whole request - the caller skips just that Safe's proposer
-   * policy instead.
+   * whose delegates or owners could not be read is reported as `null` rather
+   * than failing the whole request - the caller skips just that Safe's
+   * proposer policy instead.
    */
   private async delegatesPerSafe(
     safes: ReadonlyArray<SafeRef>,
@@ -792,17 +793,21 @@ export class PoliciesService {
   }
 
   /**
-   * The addresses registered as delegates of the Safe - what a proposer grant
-   * is.
+   * The delegates of the Safe registered by one of its current owners - what a
+   * proposer grant is.
    */
   private async delegates(safe: SafeRef): Promise<Array<Delegate>> {
+    const { owners } = await this.safeRepository.getSafe({
+      chainId: safe.chainId,
+      address: safe.address,
+    });
     const { results } = await this.delegatesV3Repository.getDelegates({
       chainId: safe.chainId,
       safeAddress: safe.address,
       limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
     });
 
-    return results;
+    return results.filter((delegate) => isDelegatedByOwner(delegate, owners));
   }
 
   /**
