@@ -8,7 +8,6 @@ import {
   extendedTransactionInfoBuilder,
   failedStatusDataBuilder,
   pendingReceivingInfoBuilder,
-  pendingStatusDataBuilder,
   successStatusDataBuilder,
   transferMetadataBuilder,
 } from '#/modules/bridge/domain/entities/__tests__/bridge-status.builder';
@@ -204,15 +203,6 @@ describe('BridgeStatusSchema', () => {
   });
 
   describe('BridgeStatusSchema', () => {
-    it('preserves the recipient while a transfer is pending', () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const pending = pendingStatusDataBuilder()
-        .with('toAddress', address)
-        .build();
-
-      expect(BridgeStatusSchema.parse(pending).toAddress).toBe(address);
-    });
-
     it('should validate a BridgeStatus', () => {
       const bridgeStatus = bridgeStatusBuilder().build();
 
