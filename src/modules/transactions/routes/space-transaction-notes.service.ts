@@ -5,6 +5,7 @@ import { type Address, getAddress, type Hex, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { getChainAddressKey } from '#/domain/common/utils/chain-address-key';
 import { getSafeTxHash } from '#/domain/common/utils/safe';
 import {
   type ILoggingService,
@@ -17,7 +18,6 @@ import { IFeatureFlagService } from '#/modules/chains/feature-flags/feature-flag
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
 import { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
-import { getChainSafeKey } from '#/modules/safe/domain/helpers/chain-safe-key.helper';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type {
   FoundSpaceTransactionNote,
@@ -413,7 +413,7 @@ export class SpaceTransactionNotesService {
       if (safeAddress === null) {
         continue;
       }
-      const key = getChainSafeKey(chainId, safeAddress);
+      const key = getChainAddressKey({ chainId, address: safeAddress });
       if (!safes.has(key)) {
         safes.set(key, { chainId, address: safeAddress });
       }
@@ -431,7 +431,7 @@ export class SpaceTransactionNotesService {
     return args.notes.filter(
       ({ chainId, safeAddress }) =>
         safeAddress !== null &&
-        safesInSpace.has(getChainSafeKey(chainId, safeAddress)),
+        safesInSpace.has(getChainAddressKey({ chainId, address: safeAddress })),
     );
   }
 

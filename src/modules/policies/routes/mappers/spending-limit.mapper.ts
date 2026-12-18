@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Injectable } from '@nestjs/common';
 import { type Address, isAddressEqual } from 'viem';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import type {
   ActivePolicy,
   SpendingLimitAllowance,
@@ -11,10 +15,6 @@ import { moduleEnforcement } from '#/modules/policies/domain/entities/policy-enf
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { Token } from '#/modules/policies/domain/entities/token.entity';
-import {
-  type TokenMetadataKey,
-  tokenMetadataKey,
-} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 
 const MILLISECONDS_IN_MINUTE = 60_000;
 
@@ -40,11 +40,11 @@ export class SpendingLimitMapper {
     enabledModules: ReadonlyArray<Address>;
     /**
      * Metadata of every token this batch of allowances may reference, already
-     * fetched by the caller and keyed by {@link tokenMetadataKey}. Looked up
+     * fetched by the caller and keyed by {@link getChainAddressKey}. Looked up
      * here, never fetched - a Safe's allowances can repeat a token across
      * spenders, and fetching per-entry would repeat the same lookup.
      */
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>;
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>;
   }): Array<ActivePolicy> {
     const nonZeroAllowances = args.allowances.filter(
       (allowance) => BigInt(allowance.amount) > 0n,
@@ -76,7 +76,7 @@ export class SpendingLimitMapper {
    */
   private toSpenders(
     allowances: ReadonlyArray<PolicyIndexerSafeAllowance>,
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>,
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>,
   ): SpendingLimitPolicyData['spenders'] {
     const limitsBySpender = this.groupByDelegate(allowances);
 
@@ -102,7 +102,7 @@ export class SpendingLimitMapper {
    */
   private toAllowance(
     allowance: PolicyIndexerSafeAllowance,
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>,
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>,
   ): SpendingLimitAllowance {
     const resetsPeriodically = allowance.resetTimeMinutes > 0;
     const hasReset = resetsPeriodically && this.hasWindowElapsed(allowance);
@@ -111,7 +111,7 @@ export class SpendingLimitMapper {
       tokenAddress: allowance.token,
       tokenMetadata:
         tokenMetadata.get(
-          tokenMetadataKey({
+          getChainAddressKey({
             chainId: allowance.chainId,
             address: allowance.token,
           }),
