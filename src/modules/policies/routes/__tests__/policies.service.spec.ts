@@ -256,7 +256,10 @@ describe('PoliciesService', () => {
   /** Reports {@link delegates} as the registrations the delegates API holds. */
   function withDelegates(delegates: Array<Delegate>): void {
     mockDelegatesV3Repository.getDelegates.mockResolvedValue(
-      pageBuilder<Delegate>().with('results', delegates).build(),
+      pageBuilder<Delegate>()
+        .with('results', delegates)
+        .with('next', null)
+        .build(),
     );
   }
 
@@ -743,7 +746,7 @@ describe('PoliciesService', () => {
         guardPolicyKinds: everyGuardKind,
         safes: [{ chainId: SEPOLIA, address: safeAddress }],
       });
-      expect(mockDelegatesV3Repository.getDelegates).toHaveBeenCalledTimes(1);
+      expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(1);
     });
 
     it('should reject a requested safe that is not in the space', async () => {
@@ -820,6 +823,7 @@ describe('PoliciesService', () => {
           : Promise.resolve(
               pageBuilder<Delegate>()
                 .with('results', [registeredOnOther])
+                .with('next', null)
                 .build(),
             ),
       );
@@ -849,7 +853,72 @@ describe('PoliciesService', () => {
         chainId: SEPOLIA,
         safeAddress,
         limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+        offset: 0,
       });
+    });
+
+    it('should report a registration held on a later page', async () => {
+      const firstPage = Array.from(
+        { length: SAFE_QUEUE_SERVICE_MAX_LIMIT },
+        () =>
+          registrationOn(
+            safeAddress,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+      );
+      const onSecondPage = registrationOn(safeAddress);
+      mockDelegatesV3Repository.getDelegates
+        .mockResolvedValueOnce(
+          pageBuilder<Delegate>()
+            .with('results', firstPage)
+            .with('next', faker.internet.url())
+            .build(),
+        )
+        .mockResolvedValueOnce(
+          pageBuilder<Delegate>()
+            .with('results', [onSecondPage])
+            .with('next', null)
+            .build(),
+        );
+
+      const policies = await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(mockDelegatesV3Repository.getDelegates).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ offset: SAFE_QUEUE_SERVICE_MAX_LIMIT }),
+      );
+      expect(policies).toMatchObject([
+        { data: { proposers: [{ proposer: onSecondPage.delegate }] } },
+      ]);
+    });
+
+    it('should stop reading the delegates at the page cap and log it', async () => {
+      mockDelegatesV3Repository.getDelegates.mockResolvedValue(
+        pageBuilder<Delegate>()
+          .with('results', [])
+          .with('next', faker.internet.url())
+          .build(),
+      );
+
+      await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(mockDelegatesV3Repository.getDelegates).toHaveBeenCalledTimes(
+        PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN,
+      );
+      expect(mockLoggingService.debug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Truncated the delegates of a Safe at the page cap',
+          chainId: SEPOLIA,
+          safeAddress,
+          pages: PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN,
+        }),
+      );
     });
 
     it('should report no proposer policy when no registration is held', async () => {
@@ -962,8 +1031,10 @@ describe('PoliciesService', () => {
       });
 
       expect(policies).toStrictEqual([]);
+      expect(mockDelegatesV3Repository.getDelegates).not.toHaveBeenCalled();
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         expect.objectContaining({
+          message: 'Could not read a Safe',
           chainId: SEPOLIA,
           safeAddress,
         }),
@@ -980,6 +1051,7 @@ describe('PoliciesService', () => {
       expect(policies).toStrictEqual([]);
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         expect.objectContaining({
+          message: 'Could not read delegates of a Safe',
           chainId: SEPOLIA,
           safeAddress,
         }),
@@ -1021,6 +1093,7 @@ describe('PoliciesService', () => {
                 (delegate) => delegate.safe === args.safeAddress,
               ),
             )
+            .with('next', null)
             .build(),
         ),
       );
@@ -1049,7 +1122,10 @@ describe('PoliciesService', () => {
         mostInFlight = Math.max(mostInFlight, inFlight);
         await Promise.resolve();
         inFlight -= 1;
-        return pageBuilder<Delegate>().with('results', []).build();
+        return pageBuilder<Delegate>()
+          .with('results', [])
+          .with('next', null)
+          .build();
       });
       target = policiesService(3);
 

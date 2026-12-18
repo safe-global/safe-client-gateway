@@ -296,6 +296,7 @@ describe('Space Policies Controller', () => {
                   safeQueueDelegateFrom(delegate, chainId).build(),
                 ),
               )
+              .with('next', null)
               .build(),
           ),
           status: 200,
