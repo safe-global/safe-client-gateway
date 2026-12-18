@@ -111,6 +111,16 @@ export const RootConfigurationSchema = z
     BILLING_WEBHOOK_JWT_PUBLIC_KEY: z.string().optional(),
     BILLING_WEBHOOK_JWT_ISSUER: z.string().optional(),
     BILLING_WEBHOOK_JWT_KMS_KEY_ID: z.string().optional(),
+    BILLING_TRIAL_PLANS_RATE_LIMIT_MAX: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     // Only consumed by scripts/generate-token.ts, never by the running app.
     // Declared here so the production guard below can see it.
     BILLING_WEBHOOK_JWT_PRIVATE_KEY: z.string().optional(),

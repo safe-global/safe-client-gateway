@@ -744,6 +744,18 @@ export default () => ({
         webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE,
       },
     },
+    trialPlans: {
+      rateLimit: {
+        max: Number.parseInt(
+          process.env.BILLING_TRIAL_PLANS_RATE_LIMIT_MAX ?? `${60}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.BILLING_TRIAL_PLANS_RATE_LIMIT_WINDOW_SECONDS ?? `${60}`,
+          10,
+        ),
+      },
+    },
   },
   locking: {
     eligibility: {
