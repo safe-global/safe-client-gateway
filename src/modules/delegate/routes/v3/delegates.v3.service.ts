@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import {
-  HttpStatus,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { Address } from 'viem';
-import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type { Page } from '#/domain/entities/page.entity';
 import {
   type ILoggingService,
   LoggingService,
 } from '#/logging/logging.interface';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
-import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { CreateDelegateDto } from '#/modules/delegate/routes/entities/create-delegate.dto.entity';
 import type { GetDelegateDto } from '#/modules/delegate/routes/entities/get-delegate.dto.entity';
+import { DelegatorVerifierHelper } from '#/modules/delegate/routes/helpers/delegator-verifier.helper';
 import type { DeleteDelegateV3Dto } from '#/modules/delegate/routes/v3/entities/delete-delegate.v3.dto.entity';
 import type { UpdateDelegateV3Dto } from '#/modules/delegate/routes/v3/entities/update-delegate.v3.dto.entity';
-import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import {
   cursorUrlFromLimitAndOffset,
   type PaginationData,
@@ -30,8 +23,7 @@ export class DelegatesV3Service {
   constructor(
     @Inject(IDelegatesV3Repository)
     private readonly repository: IDelegatesV3Repository,
-    @Inject(ISafeRepository)
-    private readonly safeRepository: ISafeRepository,
+    private readonly delegatorVerifier: DelegatorVerifierHelper,
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
   ) {}
@@ -72,7 +64,7 @@ export class DelegatesV3Service {
   }): Promise<void> {
     const { safe, delegate, delegator, signature, label } =
       args.createDelegateDto;
-    await this.assertDelegatorOwnsSafe({
+    await this.delegatorVerifier.assertDelegatorOwnsSafe({
       chainId: args.chainId,
       safeAddress: safe,
       delegator,
@@ -93,7 +85,7 @@ export class DelegatesV3Service {
   }): Promise<void> {
     const { safe, delegate, delegator, signature, label } =
       args.updateDelegateV3Dto;
-    await this.assertDelegatorOwnsSafe({
+    await this.delegatorVerifier.assertDelegatorOwnsSafe({
       chainId: args.chainId,
       safeAddress: safe,
       delegator,
@@ -137,29 +129,6 @@ export class DelegatesV3Service {
       safeAddress: safe,
       signature,
     });
-  }
-
-  /** A registration that names no Safe covers every Safe of its delegator. */
-  private async assertDelegatorOwnsSafe(args: {
-    chainId: string;
-    safeAddress: Address | null;
-    delegator: Address;
-  }): Promise<void> {
-    if (!args.safeAddress) {
-      return;
-    }
-
-    const { owners } = await this.safeRepository.getSafe({
-      chainId: args.chainId,
-      address: args.safeAddress,
-    });
-
-    if (!isDelegatedByOwner({ delegator: args.delegator }, owners)) {
-      throw new HttpExceptionNoLog(
-        'The delegator is not an owner of the Safe',
-        HttpStatus.UNPROCESSABLE_ENTITY,
-      );
-    }
   }
 
   private async _getDelegatorForDelegateAndSafe(
