@@ -651,6 +651,7 @@ describe('Propose transaction - Transactions Controller', () => {
           .with('chainId', chainId)
           .with('safe', safeAddress)
           .with('delegate', delegate.address)
+          .with('delegator', faker.helpers.arrayElement(safe.owners))
           .build(),
       ])
       .build();
