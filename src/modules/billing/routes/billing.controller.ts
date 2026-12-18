@@ -47,6 +47,7 @@ import {
 } from '#/modules/billing/routes/entities/update-subscription.dto.entity';
 import { UrlResponse } from '#/modules/billing/routes/entities/url.entity';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
+import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { ElevationGuard } from '#/routes/common/auth/elevation.guard';
@@ -114,7 +115,7 @@ export class BillingController {
       'The general trial payment links a space that does not exist yet is offered: the standard trial, no negotiated links. Same shape as the payment links of a space.',
   })
   @ApiOkResponse({ type: PaymentLink, isArray: true })
-  @UseGuards(AuthGuard)
+  @UseGuards(TrialPlansRateLimitGuard)
   @Get('/trial-plans')
   public async getTrialPlans(): Promise<Array<PaymentLink>> {
     return await this.billingService.listTrialPlans();

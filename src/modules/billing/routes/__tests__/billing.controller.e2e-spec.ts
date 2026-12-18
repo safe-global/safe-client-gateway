@@ -43,6 +43,7 @@ import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__test
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { BillingController } from '#/modules/billing/routes/billing.controller';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
+import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
@@ -55,6 +56,8 @@ describe('BillingController', () => {
   let billingBaseUri: string;
   let postLoginRedirectUri: string;
   let fakeCacheService: FakeCacheService;
+  // Low, so the 429 case stays a few requests; every other case sends at most two.
+  const trialPlansRateLimitMax = faker.number.int({ min: 3, max: 5 });
 
   beforeAll(async () => {
     vi.resetAllMocks();
@@ -81,6 +84,12 @@ describe('BillingController', () => {
         webhook: {
           ...defaultConfiguration.billing.webhook,
           publicKey: 'dummy-public-key',
+        },
+        trialPlans: {
+          rateLimit: {
+            ...defaultConfiguration.billing.trialPlans.rateLimit,
+            max: trialPlansRateLimitMax,
+          },
         },
       },
     });
@@ -409,6 +418,132 @@ describe('BillingController', () => {
           negotiatedLink.id,
         ]);
       });
+  });
+
+  describe('GET /v1/billing/trial-plans', () => {
+    it('is rate limited per client IP', () => {
+      checkGuardIsApplied(
+        TrialPlansRateLimitGuard,
+        BillingController.prototype.getTrialPlans,
+      );
+    });
+
+    it('returns the general trial plans without an access token', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(true).build(), trialLink],
+      });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.map((link: { id: string }) => link.id)).toEqual([
+            trialLink.id,
+          ]);
+        });
+    });
+
+    it('returns the same body with or without an access token', async () => {
+      const { accessToken } = await registerAndCreateSpace();
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      const signedOut = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200);
+      const signedIn = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+
+      expect(signedIn.body).toEqual(signedOut.body);
+    });
+
+    it('returns 200 for an invalid access token', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({ general: [trialLink] });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${faker.string.alphanumeric(32)}`])
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toEqual([expect.objectContaining({ id: trialLink.id })]);
+        });
+    });
+
+    it('never asks for, nor returns, the payment links of a space', async () => {
+      const { accessToken } = await registerAndCreateSpace();
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      mockPaymentLinkCatalog({
+        general: [trialLink],
+        spaceSpecific: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.map((link: { id: string }) => link.id)).toEqual([
+            trialLink.id,
+          ]);
+        });
+
+      expect(networkService.get).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkRequest: expect.objectContaining({
+            params: expect.objectContaining({ customerId: expect.anything() }),
+          }),
+        }),
+      );
+    });
+
+    it('does not return the payment link url', async () => {
+      const trialLink = trialPaymentLinkBuilder(false).build();
+      const upstreamLink = { ...trialLink, url: faker.internet.url() };
+      mockPaymentLinkCatalog({ general: [upstreamLink] });
+
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body).toEqual([expect.objectContaining({ id: trialLink.id })]);
+          expect(body[0]).not.toHaveProperty('url');
+        });
+    });
+
+    it('maps a billing service failure the same with or without an access token', async () => {
+      const { accessToken } = await registerAndCreateSpace();
+      networkService.get.mockRejectedValue(new Error(faker.lorem.sentence()));
+
+      const signedOut = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(503);
+      const signedIn = await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(503);
+
+      expect(signedOut.body).toEqual(signedIn.body);
+    });
+
+    it('returns 429 once a client exceeds the rate limit', async () => {
+      mockPaymentLinkCatalog({
+        general: [trialPaymentLinkBuilder(false).build()],
+      });
+
+      for (let i = 0; i < trialPlansRateLimitMax; i++) {
+        await request(app.getHttpServer())
+          .get('/v1/billing/trial-plans')
+          .expect(200);
+      }
+      await request(app.getHttpServer())
+        .get('/v1/billing/trial-plans')
+        .expect(429);
+    });
   });
 
   describe('GET /v1/billing/spaces/:spaceId/payment-links/:paymentLinkId/checkout-url', () => {
