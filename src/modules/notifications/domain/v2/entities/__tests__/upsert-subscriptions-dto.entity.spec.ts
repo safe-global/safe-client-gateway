@@ -267,4 +267,133 @@ describe('UpsertSubscriptionsDtoSchema', () => {
       },
     ]);
   });
+
+  it('should allow a cloudMessagingToken of 255 characters', () => {
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('cloudMessagingToken', faker.string.alphanumeric({ length: 255 }))
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(result.success).toBe(true);
+  });
+
+  it('should not allow a cloudMessagingToken longer than 255 characters', () => {
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('cloudMessagingToken', faker.string.alphanumeric({ length: 256 }))
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(!result.success && result.error.issues[0]).toMatchObject({
+      code: 'too_big',
+      maximum: 255,
+      path: ['cloudMessagingToken'],
+    });
+  });
+
+  it('should not allow null bytes in cloudMessagingToken', () => {
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('cloudMessagingToken', 'token\u0000')
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(!result.success && result.error.issues).toStrictEqual([
+      {
+        code: 'custom',
+        message: 'Must not contain null bytes',
+        path: ['cloudMessagingToken'],
+      },
+    ]);
+  });
+
+  it.each([
+    ['a null byte', '1\u0000'],
+    ['a non-numeric value', 'not-a-chain-id'],
+    ['a value longer than 78 characters', '1'.repeat(79)],
+  ])('should not allow %s for safes[number].chainId', (_, chainId) => {
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('safes', [
+        {
+          chainId,
+          address: getAddress(faker.finance.ethereumAddress()),
+          notificationTypes: faker.helpers.arrayElements(
+            Object.values(NotificationType),
+          ),
+        },
+      ])
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(!result.success && result.error.issues[0]).toMatchObject({
+      code: 'custom',
+      path: ['safes', 0, 'chainId'],
+    });
+  });
+
+  it('should not allow the same Safe twice in safes', () => {
+    const chainId = faker.string.numeric();
+    const address = faker.finance.ethereumAddress();
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('safes', [
+        {
+          chainId,
+          address: getAddress(address),
+          notificationTypes: [NotificationType.INCOMING_ETHER],
+        },
+        {
+          chainId,
+          // Different casing must still count as the same Safe
+          address: address.toLowerCase() as Address,
+          notificationTypes: [NotificationType.INCOMING_TOKEN],
+        },
+      ])
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(!result.success && result.error.issues).toStrictEqual([
+      {
+        code: 'custom',
+        message: 'Duplicate Safe',
+        path: ['safes', 1],
+      },
+    ]);
+  });
+
+  it('should allow the same Safe address on different chains', () => {
+    const address = getAddress(faker.finance.ethereumAddress());
+    const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+      .with('safes', [
+        {
+          chainId: '1',
+          address,
+          notificationTypes: [NotificationType.INCOMING_ETHER],
+        },
+        {
+          chainId: '10',
+          address,
+          notificationTypes: [NotificationType.INCOMING_ETHER],
+        },
+      ])
+      .build();
+
+    const result = UpsertSubscriptionsDtoSchema.safeParse(
+      upsertSubscriptionsDto,
+    );
+
+    expect(result.success).toBe(true);
+  });
 });
