@@ -7,6 +7,7 @@ import type { Delegate } from '#/modules/delegate/routes/entities/delegate.entit
 import type { DeleteDelegateDto } from '#/modules/delegate/routes/entities/delete-delegate.dto.entity';
 import type { DeleteSafeDelegateDto } from '#/modules/delegate/routes/entities/delete-safe-delegate.dto.entity';
 import type { GetDelegateDto } from '#/modules/delegate/routes/entities/get-delegate.dto.entity';
+import { DelegatorVerifierHelper } from '#/modules/delegate/routes/helpers/delegator-verifier.helper';
 import type { Page } from '#/routes/common/entities/page.entity';
 import {
   cursorUrlFromLimitAndOffset,
@@ -18,6 +19,7 @@ export class DelegatesService {
   constructor(
     @Inject(IDelegateRepository)
     private readonly repository: IDelegateRepository,
+    private readonly delegatorVerifier: DelegatorVerifierHelper,
   ) {}
 
   async getDelegates(args: {
@@ -54,6 +56,11 @@ export class DelegatesService {
     chainId: string;
     createDelegateDto: CreateDelegateDto;
   }): Promise<void> {
+    await this.delegatorVerifier.assertDelegatorOwnsSafe({
+      chainId: args.chainId,
+      safeAddress: args.createDelegateDto.safe,
+      delegator: args.createDelegateDto.delegator,
+    });
     await this.repository.postDelegate({
       chainId: args.chainId,
       safeAddress: args.createDelegateDto.safe,
