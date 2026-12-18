@@ -22,6 +22,7 @@ import {
   ApiParam,
   ApiQuery,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -115,6 +116,7 @@ export class BillingController {
       'The general trial payment links a space that does not exist yet is offered: the standard trial, no negotiated links. Same shape as the payment links of a space.',
   })
   @ApiOkResponse({ type: PaymentLink, isArray: true })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
   @UseGuards(TrialPlansRateLimitGuard)
   @Get('/trial-plans')
   public async getTrialPlans(): Promise<Array<PaymentLink>> {
