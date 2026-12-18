@@ -4,6 +4,7 @@ import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import { BalancesModule } from '#/modules/balances/balances.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
 import { ZerionPortfolioApi } from '#/modules/portfolio/datasources/zerion-portfolio-api.service';
+import { SafeValuationHelper } from '#/modules/portfolio/domain/helpers/safe-valuation.helper';
 import { PortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository';
 import { IPortfolioRepository } from '#/modules/portfolio/domain/portfolio.repository.interface';
 import { PortfolioService } from '#/modules/portfolio/domain/portfolio.service';
@@ -36,7 +37,13 @@ import { ZerionModule } from '#/modules/zerion/zerion.module';
     PortfolioRouteMapper,
     PortfolioSummariesV2Service,
     PortfolioSummaryMapper,
+    SafeValuationHelper,
   ],
-  exports: [IPortfolioApi, IPortfolioRepository, IPortfolioService],
+  exports: [
+    IPortfolioApi,
+    IPortfolioRepository,
+    IPortfolioService,
+    SafeValuationHelper,
+  ],
 })
 export class PortfolioModule {}
