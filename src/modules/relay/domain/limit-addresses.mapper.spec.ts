@@ -1833,6 +1833,29 @@ describe('LimitAddressesMapper', () => {
         ).rejects.toThrow(InvalidTransferError);
       });
 
+      it('should reject a Safe creation with no owners as an invalid transfer', async () => {
+        const data = createProxyWithNonceEncoder()
+          .with(
+            'singleton',
+            faker.helpers.arrayElement(
+              getSafeSingletonDeployments({ version, chainId }),
+            ),
+          )
+          .with('initializer', setupEncoder().with('owners', []).encode())
+          .encode();
+
+        await expect(
+          target.resolveTarget({
+            version,
+            chainId,
+            data,
+            to: faker.helpers.arrayElement(
+              getProxyFactoryDeployments({ version, chainId }),
+            ),
+          }),
+        ).rejects.toThrow(InvalidTransferError);
+      });
+
       it('should reject a MultiSend with an empty batch as an invalid multiSend', async () => {
         const multiSendVersion = faker.helpers.arrayElement(
           MULTI_SEND_CALL_ONLY_VERSIONS[chainId],

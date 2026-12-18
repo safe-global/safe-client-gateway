@@ -2,11 +2,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Address, Hex } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import { CacheRouter } from '#/datasources/cache/cache.router';
-import {
-  CacheService,
-  type ICacheService,
-} from '#/datasources/cache/cache.service.interface';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import {
   type INetworkService,
@@ -41,7 +36,6 @@ export class RhinestoneApi implements IRelayApi {
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
     private readonly httpErrorFactory: HttpErrorFactory,
-    @Inject(CacheService) private readonly cacheService: ICacheService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {
     this.baseUri =
@@ -128,28 +122,5 @@ export class RhinestoneApi implements IRelayApi {
       );
       throw this.httpErrorFactory.from(error);
     }
-  }
-
-  async getRelayCount(args: {
-    chainId: string;
-    address: Address;
-  }): Promise<number> {
-    const cacheDir = CacheRouter.getRelayCacheDir(args);
-    const count = await this.cacheService.hGet(cacheDir);
-    return count ? Number.parseInt(count, 10) : 0;
-  }
-
-  async setRelayCount(args: {
-    chainId: string;
-    address: Address;
-    count: number;
-    ttlSeconds: number;
-  }): Promise<void> {
-    const cacheDir = CacheRouter.getRelayCacheDir(args);
-    await this.cacheService.hSet(
-      cacheDir,
-      args.count.toString(),
-      args.ttlSeconds,
-    );
   }
 }

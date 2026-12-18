@@ -131,8 +131,8 @@ export class LimitAddressesMapper {
         this.relayTransactionHelper.getOwnersFromCreateProxyWithNonce(
           args.data,
         );
-      if (!owners) {
-        // The initializer is not a decodable setup call.
+      if (!owners?.length) {
+        // The initializer is not a decodable setup call, or limits no one.
         throw new InvalidTransferError();
       }
       // Owners of safe-to-be-created will be limited; the Safe does not exist
