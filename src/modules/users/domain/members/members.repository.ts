@@ -334,7 +334,7 @@ export class MembersRepository implements IMembersRepository {
     return invitations;
   }
 
-  /** @returns `reinvite: true` when an existing `INVITED` member was updated. */
+  /** @returns `reinvite: true` when an existing `INVITED` or `DECLINED` member was turned into a fresh invite. */
   private async insertOrUpdateInvite(args: {
     entityManager: EntityManager;
     space: Space;
@@ -392,10 +392,11 @@ export class MembersRepository implements IMembersRepository {
       return { reinvite: false };
     }
 
-    if (
-      existingMember.status === 'INVITED' &&
-      args.onPendingInvite === 'renew'
-    ) {
+    if (args.onPendingInvite !== 'renew') {
+      throw duplicateInviteError();
+    }
+
+    if (existingMember.status === 'INVITED') {
       await entityManager.update(DbMember, existingMember.id, {
         name: encryptedName,
         role,
@@ -403,6 +404,24 @@ export class MembersRepository implements IMembersRepository {
         inviteExpiresAt,
       });
       return { reinvite: true };
+    }
+
+    if (existingMember.status === 'DECLINED') {
+      // Guarded on the status so that only one concurrent re-invite wins the row.
+      const { affected } = await entityManager.update(
+        DbMember,
+        { id: existingMember.id, status: 'DECLINED' },
+        {
+          name: encryptedName,
+          role,
+          status: 'INVITED',
+          invitedBy,
+          inviteExpiresAt,
+        },
+      );
+      if (affected) {
+        return { reinvite: true };
+      }
     }
 
     throw duplicateInviteError();
