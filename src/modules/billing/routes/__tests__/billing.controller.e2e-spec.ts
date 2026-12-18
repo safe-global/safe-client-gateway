@@ -43,10 +43,16 @@ import {
   NetworkService,
 } from '#/datasources/network/network.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
-import { BillingController } from '#/modules/billing/routes/billing.controller';
-import { TRIAL_PLANS_UNAVAILABLE_MESSAGE } from '#/modules/billing/routes/billing.service';
+import {
+  BillingController,
+  TRIAL_PLANS_UNAVAILABLE_MESSAGE,
+} from '#/modules/billing/routes/billing.controller';
 import { BillingWebhookAuthGuard } from '#/modules/billing/routes/guards/billing-webhook-auth.guard';
 import { TrialPlansRateLimitGuard } from '#/modules/billing/routes/guards/trial-plans-rate-limit.guard';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
@@ -61,6 +67,7 @@ describe('BillingController', () => {
   let billingBaseUri: string;
   let postLoginRedirectUri: string;
   let fakeCacheService: FakeCacheService;
+  let loggingService: ILoggingService;
   // Low, so the 429 case stays a few requests; every other case sends at most two.
   const trialPlansRateLimitMax = faker.number.int({ min: 3, max: 5 });
 
@@ -121,6 +128,7 @@ describe('BillingController', () => {
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
     networkService = moduleFixture.get(NetworkService);
     fakeCacheService = moduleFixture.get<FakeCacheService>(CacheService);
+    loggingService = moduleFixture.get<ILoggingService>(LoggingService);
     const configurationService = moduleFixture.get<IConfigurationService>(
       IConfigurationService,
     );
@@ -527,13 +535,15 @@ describe('BillingController', () => {
     });
 
     it.each([HttpStatus.INTERNAL_SERVER_ERROR, HttpStatus.NOT_FOUND])(
-      'answers an upstream %i with 503 and a fixed message, never the upstream one',
+      'answers an upstream %i with 503 and a fixed message, and logs the upstream one',
       async (status) => {
+        const upstreamMessage = faker.lorem.sentence();
+        const warn = vi.spyOn(loggingService, 'warn');
         networkService.get.mockRejectedValue(
           new NetworkResponseError(
             new URL(`${billingBaseUri}/api/v1/payment-links`),
             new Response(null, { status }),
-            { message: faker.lorem.sentence() },
+            { message: upstreamMessage },
           ),
         );
 
@@ -541,6 +551,13 @@ describe('BillingController', () => {
           .get('/v1/billing/trial-plans')
           .expect(503)
           .expect(trialPlansUnavailableBody);
+
+        expect(warn).toHaveBeenCalledWith({
+          message: 'Failed to list the trial plans',
+          code: status,
+          error: upstreamMessage,
+        });
+        warn.mockRestore();
       },
     );
 

@@ -4,10 +4,12 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
   Param,
   Patch,
   Post,
   Query,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -21,6 +23,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
@@ -28,6 +31,12 @@ import {
 import { z } from 'zod';
 import type { SubscriptionStatusFilter } from '#/datasources/billing-api/entities/subscription.entity';
 import { SubscriptionStatusFilterSchema } from '#/datasources/billing-api/entities/subscription.entity';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import type { WebhookEvent } from '#/modules/billing/domain/entities/webhook-event.entity';
@@ -63,13 +72,20 @@ const opaqueIdPipe = new ValidationPipe(OpaqueIdSchema);
 // customer URL.
 const uuidPipe = new ValidationPipe(UuidSchema);
 
+/** What a signed-out visitor sees when the billing service fails. */
+export const TRIAL_PLANS_UNAVAILABLE_MESSAGE =
+  'Trial plans are unavailable right now. Please try again later.';
+
 @ApiTags('billing')
 @Controller({
   path: 'billing',
   version: '1',
 })
 export class BillingController {
-  public constructor(private readonly billingService: BillingService) {}
+  public constructor(
+    private readonly billingService: BillingService,
+    @Inject(LoggingService) private readonly loggingService: ILoggingService,
+  ) {}
 
   @ApiExcludeEndpoint()
   @UseGuards(BillingWebhookAuthGuard)
@@ -117,10 +133,23 @@ export class BillingController {
   })
   @ApiOkResponse({ type: PaymentLink, isArray: true })
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
+  @ApiServiceUnavailableResponse({
+    description: 'The billing service failed to list the plans',
+  })
   @UseGuards(TrialPlansRateLimitGuard)
   @Get('/trial-plans')
   public async getTrialPlans(): Promise<Array<PaymentLink>> {
-    return await this.billingService.listTrialPlans();
+    // Public, so the upstream text is logged and never relayed.
+    try {
+      return await this.billingService.listTrialPlans();
+    } catch (error) {
+      this.loggingService.warn({
+        message: 'Failed to list the trial plans',
+        code: error instanceof DataSourceError ? error.code : undefined,
+        error: asError(error).message,
+      });
+      throw new ServiceUnavailableException(TRIAL_PLANS_UNAVAILABLE_MESSAGE);
+    }
   }
 
   @ApiOperation({ summary: 'Get a plan by id' })
