@@ -226,7 +226,7 @@ The message's `domain` and the authority of its `uri` are checked against `auth.
 
 A successful login sets a JWT in an `httpOnly` cookie named `access_token` (`ACCESS_TOKEN_COOKIE_NAME`, `src/modules/auth/utils/auth-cookie.utils.ts`); `secure` is always `true`, and `sameSite` is `lax` in production, `none` otherwise.
 The signing algorithm is pinned to `HS256` (`JWT_HS_ALGORITHM`, `src/datasources/jwt/jwt.service.ts`) for both `sign` and `verify` — a token asserting any other algorithm is rejected.
-OIDC login (Auth0) is a separate, feature-flagged path (`src/modules/auth/oidc/`) that verifies ID tokens against Auth0's JWKS endpoint via `createRemoteJWKSet`, with the key set cached and cooldown-limited per `auth.auth0.jwksCacheMaxAgeMs`/`jwksCooldownMs`.
+OIDC login (Auth0) is a separate path (`src/modules/auth/oidc/`) that verifies ID tokens against Auth0's JWKS endpoint via `createRemoteJWKSet`, with the key set cached and cooldown-limited per `auth.auth0.jwksCacheMaxAgeMs`/`jwksCooldownMs`.
 Within it, `src/modules/auth/oidc/auth0/` keeps the same datasource/domain split as a feature module: a datasource (`auth0-api.service.ts`) calls Auth0's token endpoint, and a domain layer (`auth0.repository.ts`, `auth0-token.verifier.ts`) owns verification.
 The post-login redirect target that flow ends on is itself Zod-validated with `RedirectUrlSchema` (`src/modules/auth/oidc/routes/oidc-auth.controller.ts`), then checked same-origin against `auth.allowedRedirectDomain` before falling back to the configured `auth.postLoginRedirectUri` (`src/modules/auth/utils/auth-redirect.helper.ts`).
 
