@@ -5,6 +5,7 @@ import { faker } from '@faker-js/faker';
 import { HttpStatus, type INestApplication } from '@nestjs/common';
 import type postgres from 'postgres';
 import request from 'supertest';
+import type { MockedObject } from 'vitest';
 import { TestDbFactory } from '#/__tests__/db.factory';
 import {
   initTestApplication,
@@ -18,10 +19,14 @@ import {
   CacheService,
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
+import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { DB_MAX_SAFE_INTEGER } from '#/domain/common/constants';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
+import { TestSesEmailModule } from '#/modules/email/ses/__tests__/test.ses-email.module';
+import { SesEmailModule } from '#/modules/email/ses/ses-email.module';
+import { SesEmailQueueService } from '#/modules/email/ses/ses-email-queue.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
@@ -32,7 +37,7 @@ import {
 import type { InviteUserInput } from '#/modules/users/domain/entities/invite-user.entity';
 
 const INVITE_RATE_LIMIT_MAX = 2;
-const MAX_EMAILS_PER_WORKSPACE = 1;
+const MAX_EMAILS_PER_WORKSPACE = 2;
 const EMAIL_LIMIT_MESSAGE =
   'This workspace has reached its limit of invitation emails. Try again later.';
 
@@ -41,6 +46,7 @@ describe('MembersController invitation limits', () => {
   let jwtService: IJwtService;
   let postgresDatabaseService: PostgresDatabaseService;
   let cacheService: ICacheService;
+  let sesEmailQueueService: MockedObject<SesEmailQueueService>;
 
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
   const testDbFactory = new TestDbFactory();
@@ -66,6 +72,7 @@ describe('MembersController invitation limits', () => {
           ...defaultConfiguration.features,
           auth: true,
           users: true,
+          sesEmail: true,
         },
         spaces: {
           ...defaultConfiguration.spaces,
@@ -98,11 +105,16 @@ describe('MembersController invitation limits', () => {
           originalModule: NotificationsRepositoryV2Module,
           testModule: TestNotificationsRepositoryV2Module,
         },
+        {
+          originalModule: SesEmailModule,
+          testModule: TestSesEmailModule,
+        },
       ],
     });
     jwtService = moduleFixture.get(IJwtService);
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
     cacheService = moduleFixture.get(CacheService);
+    sesEmailQueueService = moduleFixture.get(SesEmailQueueService);
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
   });
@@ -116,6 +128,15 @@ describe('MembersController invitation limits', () => {
       }
     }
   });
+
+  beforeEach(() => {
+    sesEmailQueueService.enqueue.mockReset().mockResolvedValue(undefined);
+  });
+
+  async function emailCount(cacheDir: CacheDir): Promise<number | null> {
+    const count = await cacheService.hGet(cacheDir);
+    return count === null ? null : Number(count);
+  }
 
   function createSpace(): ReturnType<typeof createSpaceForSigner> {
     return createSpaceForSigner({ app, jwtService, postgresDatabaseService });
@@ -214,9 +235,9 @@ describe('MembersController invitation limits', () => {
       accessToken,
       users: [emailInviteUserDtoBuilder().build()],
     }).expect(HttpStatus.CREATED);
-    await cacheService.setCounter(
-      CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(spaceId),
-      MAX_EMAILS_PER_WORKSPACE,
+    await cacheService.hSet(
+      CacheRouter.getSpaceInviteEmailsCacheDir(spaceId),
+      MAX_EMAILS_PER_WORKSPACE.toString(),
       faker.number.int({ min: 60, max: 600 }),
     );
 
@@ -227,5 +248,63 @@ describe('MembersController invitation limits', () => {
       .set('Cookie', [`access_token=${accessToken}`])
       .expect(HttpStatus.TOO_MANY_REQUESTS)
       .expect(({ body }) => expect(body.message).toBe(EMAIL_LIMIT_MESSAGE));
+  });
+
+  it('emails an invitee re-invited within the cooldown once and charges each limit once', async () => {
+    const { accessToken, spaceUuid, spaceId } = await createSpace();
+    const emailInvite = emailInviteUserDtoBuilder().build();
+
+    const invitation = await invite({
+      spaceUuid,
+      accessToken,
+      users: [emailInvite],
+    }).expect(HttpStatus.CREATED);
+    await invite({ spaceUuid, accessToken, users: [emailInvite] }).expect(
+      HttpStatus.CREATED,
+    );
+
+    expect(sesEmailQueueService.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ to: emailInvite.email }),
+    );
+    const ids = { spaceId, userId: invitation.body[0].userId };
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteEmailCooldownCacheDir(ids)),
+    ).resolves.toBe(1);
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteeInviteEmailsCacheDir(ids)),
+    ).resolves.toBe(1);
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteEmailsCacheDir(spaceId)),
+    ).resolves.toBe(1);
+  });
+
+  it('gives back the email slots of an invite whose email fails to enqueue', async () => {
+    const { accessToken, spaceUuid, spaceId } = await createSpace();
+    const emailInvite = emailInviteUserDtoBuilder().build();
+    sesEmailQueueService.enqueue.mockRejectedValueOnce(
+      new Error('Queue unavailable'),
+    );
+
+    const invitation = await invite({
+      spaceUuid,
+      accessToken,
+      users: [emailInvite],
+    }).expect(HttpStatus.CREATED);
+    const ids = { spaceId, userId: invitation.body[0].userId };
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteEmailCooldownCacheDir(ids)),
+    ).resolves.toBe(0);
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteEmailsCacheDir(spaceId)),
+    ).resolves.toBe(0);
+
+    await invite({ spaceUuid, accessToken, users: [emailInvite] }).expect(
+      HttpStatus.CREATED,
+    );
+
+    expect(sesEmailQueueService.enqueue).toHaveBeenCalledTimes(2);
+    await expect(
+      emailCount(CacheRouter.getSpaceInviteEmailsCacheDir(spaceId)),
+    ).resolves.toBe(1);
   });
 });

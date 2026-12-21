@@ -7,7 +7,6 @@ import type { ICacheService } from '#/datasources/cache/cache.service.interface'
 import { CacheKeyPrefix, MAX_TTL } from '#/datasources/cache/constants';
 import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
-import { DECREMENT_IF_EXISTS_SCRIPT } from '#/datasources/cache/scripts/decrement-if-exists.script';
 import { DECREMENT_IF_POSITIVE_SCRIPT } from '#/datasources/cache/scripts/decrement-if-positive.script';
 import {
   INCREMENT_IF_BELOW_SCRIPT,
@@ -267,12 +266,6 @@ export class RedisCacheService
     }
     const [incrRes] = await transaction.get(key).exec();
     return Number(incrRes);
-  }
-
-  async decrement(cacheKey: string): Promise<void> {
-    await this.client.eval(DECREMENT_IF_EXISTS_SCRIPT, {
-      keys: [this._prefixKey(cacheKey)],
-    });
   }
 
   async setCounter(

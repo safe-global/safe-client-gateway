@@ -558,30 +558,6 @@ describe('RedisCacheService', () => {
     expect(ttl).toBeLessThanOrEqual(maxExpireTime);
   });
 
-  it('decrements an existing counter and keeps its TTL', async () => {
-    const expireTime = faker.number.int({ min: 1, max: maxTtlDeviated });
-    const key = faker.string.alphanumeric();
-    const initialValue = faker.number.int({ min: 1, max: 100 });
-    await redisClient.set(key, initialValue, { EX: expireTime });
-
-    await redisCacheService.decrement(key);
-
-    await expect(redisCacheService.getCounter(key)).resolves.toEqual(
-      initialValue - 1,
-    );
-    const ttl = await redisClient.ttl(key);
-    expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(expireTime);
-  });
-
-  it('leaves a missing counter missing when decrementing it', async () => {
-    const key = faker.string.alphanumeric();
-
-    await redisCacheService.decrement(key);
-
-    await expect(redisClient.exists(key)).resolves.toEqual(0);
-  });
-
   it('sets and gets the value of a counter key', async () => {
     const key = faker.string.alphanumeric();
     const value = faker.number.int({ min: 100 });

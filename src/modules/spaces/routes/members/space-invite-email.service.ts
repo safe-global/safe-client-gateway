@@ -6,6 +6,7 @@ import {
   CacheService,
   type ICacheService,
 } from '#/datasources/cache/cache.service.interface';
+import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import {
   type ILoggingService,
   LoggingService,
@@ -83,10 +84,11 @@ export class SpaceInviteEmailService {
     if (args.emailCount === 0) {
       return;
     }
-    const sent =
-      (await this.cacheService.getCounter(
-        CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(args.spaceId),
-      )) ?? 0;
+    const sent = Number(
+      (await this.cacheService.hGet(
+        CacheRouter.getSpaceInviteEmailsCacheDir(args.spaceId),
+      )) ?? 0,
+    );
     if (sent + args.emailCount > this.maxEmailsPerWorkspace) {
       throw new InviteEmailLimitExceededError();
     }
@@ -94,7 +96,8 @@ export class SpaceInviteEmailService {
 
   /**
    * Enqueues the invite email of each recipient, skipping those emailed
-   * within the cooldown or over the invitee or Workspace limit.
+   * within the cooldown or over the invitee or Workspace limit. A recipient
+   * whose email is not enqueued is charged against none of the limits.
    *
    * @param args.recipients - Invitees with an email address.
    * @param args.spaceId - Space the invitations belong to.
@@ -108,99 +111,155 @@ export class SpaceInviteEmailService {
     }
     const queue = this.sesEmailQueueService;
 
+    let workspaceName: string;
     try {
-      const workspaceName = await this.getWorkspaceName(args.spaceId);
-      const recipients = await this.claimSendSlots(args);
-
-      await Promise.all(
-        recipients.map((recipient) => {
-          const templateArgs = {
-            email: recipient.email,
-            workspaceName,
-            actionUrl: this.inviteUrl,
-          };
-          return queue.enqueue({
-            to: recipient.email,
-            subject: SPACE_INVITE_EMAIL_SUBJECT,
-            htmlBody: renderSpaceInviteEmailHtml(templateArgs),
-            textBody: renderSpaceInviteEmailText(templateArgs),
-            metadata: {
-              spaceId: args.spaceId,
-            },
-          });
-        }),
-      );
+      workspaceName = await this.getWorkspaceName(args.spaceId);
     } catch (error) {
-      this.loggingService.warn(
-        `Error while enqueueing space invite email: ${asError(error).message}`,
-      );
+      this.logEnqueueError(error);
+      return;
     }
+    const limits = this.getSendLimits(args.spaceId);
+    const results = await Promise.allSettled(
+      args.recipients.map((recipient) =>
+        this.enqueueWithinLimits({
+          recipient,
+          limits,
+          enqueue: () =>
+            queue.enqueue(
+              this.buildInviteEmail({
+                recipient,
+                workspaceName,
+                spaceId: args.spaceId,
+              }),
+            ),
+        }),
+      ),
+    );
+    this.logOutcome(args.spaceId, results);
   }
 
-  /**
-   * The recipients outside the cooldown, while the invitee and Workspace
-   * limits allow. A recipient who is not emailed is charged against none of them.
-   */
-  private async claimSendSlots(args: {
-    recipients: Array<InviteEmailRecipient>;
+  private buildInviteEmail(args: {
+    recipient: InviteEmailRecipient;
+    workspaceName: string;
     spaceId: Space['id'];
-  }): Promise<Array<InviteEmailRecipient>> {
-    const limits = this.getSendLimits(args.spaceId);
-    const claimed = await Promise.all(
-      args.recipients.map((recipient) => this.claimAll(recipient, limits)),
-    );
-    const granted = args.recipients.filter((_, index) => claimed[index]);
-    const skipped = args.recipients.length - granted.length;
-    if (skipped > 0) {
-      this.loggingService.info(
-        `Skipped ${skipped} invite email(s) to space ${args.spaceId}: sent recently or over an email limit`,
-      );
+  }): Parameters<SesEmailQueueService['enqueue']>[0] {
+    const templateArgs = {
+      email: args.recipient.email,
+      workspaceName: args.workspaceName,
+      actionUrl: this.inviteUrl,
+    };
+    return {
+      to: args.recipient.email,
+      subject: SPACE_INVITE_EMAIL_SUBJECT,
+      htmlBody: renderSpaceInviteEmailHtml(templateArgs),
+      textBody: renderSpaceInviteEmailText(templateArgs),
+      metadata: {
+        spaceId: args.spaceId,
+      },
+    };
+  }
+
+  /** @returns whether the email was enqueued; when it was not, every slot it took is given back. */
+  private async enqueueWithinLimits(args: {
+    recipient: InviteEmailRecipient;
+    limits: Array<InviteEmailSendLimit>;
+    enqueue: () => Promise<unknown>;
+  }): Promise<boolean> {
+    const slots = await this.claimAll(args.recipient, args.limits);
+    if (!slots) {
+      return false;
     }
-    return granted;
+    try {
+      await args.enqueue();
+    } catch (error) {
+      await this.release(slots);
+      throw error;
+    }
+    return true;
   }
 
   /** In claim order: the cooldown, then the invitee limit, then the Workspace limit. */
   private getSendLimits(spaceId: Space['id']): Array<InviteEmailSendLimit> {
     return [
       {
-        key: ({ userId }) =>
-          CacheRouter.getSpaceInviteEmailCooldownCacheKey({ spaceId, userId }),
+        slot: ({ userId }) =>
+          CacheRouter.getSpaceInviteEmailCooldownCacheDir({ spaceId, userId }),
         ttlSeconds: this.cooldownSeconds,
         max: 1,
       },
       {
-        key: ({ userId }) =>
-          CacheRouter.getSpaceInviteeInviteEmailsRateLimitCacheKey({
-            spaceId,
-            userId,
-          }),
+        slot: ({ userId }) =>
+          CacheRouter.getSpaceInviteeInviteEmailsCacheDir({ spaceId, userId }),
         ttlSeconds: this.emailWindowSeconds,
         max: this.maxEmailsPerInvitee,
       },
       {
-        key: () => CacheRouter.getSpaceInviteEmailsRateLimitCacheKey(spaceId),
+        slot: () => CacheRouter.getSpaceInviteEmailsCacheDir(spaceId),
         ttlSeconds: this.emailWindowSeconds,
         max: this.maxEmailsPerWorkspace,
       },
     ];
   }
 
-  /** Counts one email on each limit in turn; on the first one exceeded, gives back every count taken. */
+  /** Takes a slot of every limit or, giving back what it took, none: `null` when a limit is reached. */
   private async claimAll(
     recipient: InviteEmailRecipient,
     limits: Array<InviteEmailSendLimit>,
-  ): Promise<boolean> {
-    const counted: Array<string> = [];
+  ): Promise<Array<CacheDir> | null> {
+    const claimed: Array<CacheDir> = [];
     for (const limit of limits) {
-      const key = limit.key(recipient);
-      const count = await this.cacheService.increment(key, limit.ttlSeconds, 0);
-      counted.push(key);
-      if (count > limit.max) {
-        await Promise.all(counted.map((k) => this.cacheService.decrement(k)));
-        return false;
+      const slot = limit.slot(recipient);
+      const { incremented } = await this.cacheService
+        .hIncrementIfBelow(slot, limit.max, limit.ttlSeconds)
+        .catch(async (error: unknown) => {
+          await this.release(claimed);
+          throw error;
+        });
+      if (!incremented) {
+        await this.release(claimed);
+        return null;
+      }
+      claimed.push(slot);
+    }
+    return claimed;
+  }
+
+  private async release(slots: Array<CacheDir>): Promise<void> {
+    const results = await Promise.allSettled(
+      slots.map((slot) => this.cacheService.hDecrementIfPositive(slot)),
+    );
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.loggingService.error(
+          `Error while releasing a space invite email slot: ${asError(result.reason).message}`,
+        );
       }
     }
-    return true;
+  }
+
+  private logOutcome(
+    spaceId: Space['id'],
+    results: Array<PromiseSettledResult<boolean>>,
+  ): void {
+    const skipped = results.filter(
+      (result) => result.status === 'fulfilled' && !result.value,
+    ).length;
+    if (skipped > 0) {
+      this.loggingService.info(
+        `Skipped ${skipped} invite email(s) to space ${spaceId}: sent recently or over an email limit`,
+      );
+    }
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.logEnqueueError(result.reason);
+      }
+    }
+  }
+
+  private logEnqueueError(error: unknown): void {
+    this.loggingService.warn(
+      `Error while enqueueing space invite email: ${asError(error).message}`,
+    );
   }
 
   private async getWorkspaceName(spaceId: Space['id']): Promise<string> {

@@ -50,9 +50,6 @@ export interface ICacheService {
     expireDeviatePercent?: number,
   ): Promise<number>;
 
-  /** Takes one off an existing counter, e.g. to give back an unused increment; a missing key stays missing. */
-  decrement(cacheKey: string): Promise<void>;
-
   setCounter(
     key: string,
     value: number,

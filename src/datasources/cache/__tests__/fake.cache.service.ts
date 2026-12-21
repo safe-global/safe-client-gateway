@@ -156,14 +156,6 @@ export class FakeCacheService implements ICacheService, ICacheReadiness {
     return Promise.resolve(currentValue);
   }
 
-  decrement(cacheKey: string): Promise<void> {
-    const currentValue = this.cache[cacheKey];
-    if (typeof currentValue === 'number') {
-      this.cache[cacheKey] = currentValue - 1;
-    }
-    return Promise.resolve();
-  }
-
   setCounter(
     key: string,
     value: number,
