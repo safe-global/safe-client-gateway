@@ -43,6 +43,7 @@ import {
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
+import { AccountAuthorizationRateLimitGuard } from '#/modules/users/routes/guards/account-authorization-rate-limit.guard';
 import { UsersController } from '#/modules/users/routes/users.controller';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
 
@@ -138,6 +139,13 @@ describe('UsersController', () => {
     for (const fn of endpoints) {
       checkGuardIsApplied(AuthGuard, fn);
     }
+  });
+
+  it('should rate limit authorization challenges', () => {
+    checkGuardIsApplied(
+      AccountAuthorizationRateLimitGuard,
+      UsersController.prototype.issueAuthorizationChallenge,
+    );
   });
 
   describe('GET /v1/users', () => {

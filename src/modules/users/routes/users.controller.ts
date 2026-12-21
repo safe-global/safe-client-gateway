@@ -22,6 +22,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
@@ -42,6 +43,7 @@ import {
 import { CreatedUserWithWallet } from '#/modules/users/routes/entities/created-user-with-wallet.entity';
 import { UserWithWallets } from '#/modules/users/routes/entities/user-with-wallets.entity';
 import { WalletAddedToUser } from '#/modules/users/routes/entities/wallet-added-to-user.entity';
+import { AccountAuthorizationRateLimitGuard } from '#/modules/users/routes/guards/account-authorization-rate-limit.guard';
 import { AccountOriginGuard } from '#/modules/users/routes/guards/account-origin.guard';
 import { UsersService } from '#/modules/users/routes/users.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
@@ -164,9 +166,10 @@ export class UsersController {
   @ApiForbiddenResponse({
     description: 'Untrusted origin or missing SIWE session',
   })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
   @Header('Cache-Control', 'no-store')
   @Post('/authorization-challenges')
-  @UseGuards(AuthGuard, AccountOriginGuard)
+  @UseGuards(AccountAuthorizationRateLimitGuard, AuthGuard, AccountOriginGuard)
   public async issueAuthorizationChallenge(
     @Auth() authPayload: AuthPayload,
     @Req() request: HttpRequest,
