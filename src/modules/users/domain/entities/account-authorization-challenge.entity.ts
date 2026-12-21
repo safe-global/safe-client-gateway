@@ -4,7 +4,11 @@ import { z } from 'zod';
 /** Hex SHA-256 digest; the migration's `varchar(64)` must match. */
 export const ACCOUNT_AUTHORIZATION_BINDING_LENGTH = 64;
 
-export const AccountAuthorizationChallengeSchema = z.object({
+/**
+ * A short-lived, single-use nonce row keyed by its binding digest; it has no
+ * id or timestamps because it is deleted on use or expiry.
+ */
+const AccountAuthorizationChallengeSchema = z.object({
   binding: z.string().length(ACCOUNT_AUTHORIZATION_BINDING_LENGTH),
   expiresAt: z.date(),
 });
