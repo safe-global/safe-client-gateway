@@ -123,19 +123,8 @@ describe('Transactions Controller - Safe Queue Service', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const testConfiguration: typeof configuration = () => {
-      const cfg = configuration();
-      return {
-        ...cfg,
-        features: {
-          ...cfg.features,
-          ethSign: false,
-        },
-      };
-    };
-
     const moduleFixture: TestingModule = await createTestModule({
-      config: testConfiguration,
+      config: configuration,
       providers: [{ provide: APP_FILTER, useClass: GlobalErrorFilter }],
     });
 

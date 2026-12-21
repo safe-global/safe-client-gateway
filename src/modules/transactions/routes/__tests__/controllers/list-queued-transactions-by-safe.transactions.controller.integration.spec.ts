@@ -75,16 +75,7 @@ describe('List queued transactions by Safe - Transactions Controller', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        ethSign: true,
-      },
-    });
-
-    await initApp(testConfiguration);
+    await initApp(configuration);
   });
 
   afterEach(async () => {

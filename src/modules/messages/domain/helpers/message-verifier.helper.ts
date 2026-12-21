@@ -2,7 +2,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Address, Hash, Hex } from 'viem';
 import { isAddressEqual } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import { LogSource } from '#/domain/common/entities/log-source.entity';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
@@ -26,17 +25,10 @@ export class MessageVerifierHelper {
   // Methods are only used for incoming messages
   private static readonly StatusCode = HttpStatus.UNPROCESSABLE_ENTITY;
 
-  private readonly isEthSignEnabled: boolean;
-
   constructor(
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
-  ) {
-    this.isEthSignEnabled =
-      this.configurationService.getOrThrow('features.ethSign');
-  }
+  ) {}
 
   public verifyCreation(args: {
     chainId: string;
@@ -136,10 +128,7 @@ export class MessageVerifierHelper {
       code: MessageVerifierHelper.StatusCode,
     });
 
-    if (
-      !this.isEthSignEnabled &&
-      signature.signatureType === SignatureType.EthSign
-    ) {
+    if (signature.signatureType === SignatureType.EthSign) {
       throw new HttpExceptionNoLog(
         'eth_sign is disabled',
         MessageVerifierHelper.StatusCode,

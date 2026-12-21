@@ -3,7 +3,6 @@
 import { faker } from '@faker-js/faker';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
-import type { IConfigurationService } from '#/config/configuration.service.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { IContractsRepository } from '#/modules/contracts/domain/contracts.repository.interface';
 import { dataDecodedBuilder } from '#/modules/data-decoder/domain/v2/entities/__tests__/data-decoded.builder';
@@ -60,10 +59,6 @@ const multisigTransactionNoteMapper = vi.mocked({
   mapTxNote: vi.fn(),
 });
 
-const mockConfigurationService = vi.mocked({
-  getOrThrow: vi.fn(),
-} as MockedObject<IConfigurationService>);
-
 const mockDelegatesRepository = vi.mocked({
   getDelegates: vi.fn(),
 } as MockedObject<DelegatesV3Repository>);
@@ -79,10 +74,9 @@ const mockContractsRepository = vi.mocked({
 describe('MultisigTransactionDetails mapper (Unit)', () => {
   let mapper: MultisigTransactionDetailsMapper;
 
-  function initTarget(args: { ethSign: boolean }): void {
-    mockConfigurationService.getOrThrow.mockImplementation((key): boolean => {
-      return args.ethSign && key === 'features.ethSign';
-    });
+  beforeEach(() => {
+    vi.resetAllMocks();
+
     mapper = new MultisigTransactionDetailsMapper(
       addressInfoHelper,
       statusMapper,
@@ -92,18 +86,11 @@ describe('MultisigTransactionDetails mapper (Unit)', () => {
       multisigExecutionDetailsMapper,
       multisigTransactionNoteMapper,
       new TransactionVerifierHelper(
-        mockConfigurationService,
         mockDelegatesRepository,
         mockLoggingService,
         mockContractsRepository,
       ),
     );
-  }
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-
-    initTarget({ ethSign: true });
   });
 
   it('should return a TransactionDetails object with null addressInfoIndex', async () => {

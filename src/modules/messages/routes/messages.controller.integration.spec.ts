@@ -1046,6 +1046,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       const errorMessage = faker.word.words();
       const error = new NetworkResponseError(
@@ -1116,6 +1117,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       networkService.post.mockImplementation(({ url }) => {
         switch (url) {
@@ -1167,6 +1169,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       networkService.post.mockImplementation(({ url }) =>
         url === `${queueBaseUri}/api/v1/safes/${safe.address}/messages`
@@ -1228,6 +1231,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       const createMessageDto = createMessageDtoBuilder()
         .with('message', message.message)
@@ -1477,18 +1481,7 @@ describe('Messages controller', () => {
         expect(loggingService.error).not.toHaveBeenCalled();
       });
 
-      it('should disable eth_sign', async () => {
-        const defaultConfiguration = configuration();
-        const testConfiguration = (): ReturnType<typeof configuration> => {
-          return {
-            ...defaultConfiguration,
-            features: {
-              ...defaultConfiguration.features,
-              ethSign: false,
-            },
-          };
-        };
-        await initApp(testConfiguration);
+      it('should reject an eth_sign signature', async () => {
         const chain = chainBuilder().build();
         const privateKey = generatePrivateKey();
         const signer = privateKeyToAccount(privateKey);
@@ -1543,6 +1536,7 @@ describe('Messages controller', () => {
             chainId: chain.chainId,
             safe,
             signers: [signer],
+            signatureType: SignatureType.Eoa,
           });
         safe.owners = [getAddress(faker.finance.ethereumAddress())];
         networkService.get.mockImplementation(({ url }) => {
@@ -1601,6 +1595,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       networkService.get.mockImplementation(({ url }) => {
         switch (url) {
@@ -1655,6 +1650,7 @@ describe('Messages controller', () => {
           chainId: chain.chainId,
           safe,
           signers: [signer],
+          signatureType: SignatureType.Eoa,
         });
       const errorMessage = faker.word.words();
       const transactionServiceUrl = `${queueBaseUri}/api/v1/messages/${message.messageHash}/signatures`;
@@ -2024,18 +2020,7 @@ describe('Messages controller', () => {
         expect(loggingService.error).not.toHaveBeenCalled();
       });
 
-      it('should disable eth_sign', async () => {
-        const defaultConfiguration = configuration();
-        const testConfiguration = (): ReturnType<typeof configuration> => {
-          return {
-            ...defaultConfiguration,
-            features: {
-              ...defaultConfiguration.features,
-              ethSign: false,
-            },
-          };
-        };
-        await initApp(testConfiguration);
+      it('should reject an eth_sign signature', async () => {
         const chain = chainBuilder().build();
         const privateKey = generatePrivateKey();
         const signer = privateKeyToAccount(privateKey);
@@ -2098,6 +2083,7 @@ describe('Messages controller', () => {
             chainId: chain.chainId,
             safe,
             signers: [signer],
+            signatureType: SignatureType.Eoa,
           });
         safe.owners = [getAddress(faker.finance.ethereumAddress())];
         networkService.get.mockImplementation(({ url }) => {
