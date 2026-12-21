@@ -88,6 +88,46 @@ function validateFieldEncryptionConfig(
   }
 }
 
+// OidcAuthModule and SesEmailModule always load and read these when the app
+// starts, so they are required in every environment, deployed or not.
+function validateStartupConfig(
+  config: {
+    AUTH0_API_AUDIENCE?: string;
+    AUTH0_CLIENT_ID?: string;
+    AUTH0_CLIENT_SECRET?: string;
+    AUTH0_DOMAIN?: string;
+    AUTH0_REDIRECT_URI?: string;
+    AWS_SES_FROM_EMAIL?: string;
+    AWS_WEB_IDENTITY_TOKEN_FILE?: string;
+    SES_AWS_ACCESS_KEY_ID?: string;
+    SES_AWS_SECRET_ACCESS_KEY?: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  for (const field of [
+    'AUTH0_API_AUDIENCE',
+    'AUTH0_CLIENT_ID',
+    'AUTH0_CLIENT_SECRET',
+    'AUTH0_DOMAIN',
+    'AUTH0_REDIRECT_URI',
+    'AWS_SES_FROM_EMAIL',
+  ] as const) {
+    if (!config[field]) {
+      ctx.addIssue({ code: 'custom', message: 'is required', path: [field] });
+    }
+  }
+  const hasStaticSesCredentials =
+    !!config.SES_AWS_ACCESS_KEY_ID && !!config.SES_AWS_SECRET_ACCESS_KEY;
+  if (!(config.AWS_WEB_IDENTITY_TOKEN_FILE || hasStaticSesCredentials)) {
+    ctx.addIssue({
+      code: 'custom',
+      message:
+        'AWS credentials are required for SES email: set AWS_WEB_IDENTITY_TOKEN_FILE, or SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY',
+      path: ['AWS_WEB_IDENTITY_TOKEN_FILE'],
+    });
+  }
+}
+
 const DomainSchema = z.string().refine(
   (val) => {
     try {
@@ -502,6 +542,7 @@ export const RootConfigurationSchema = z
     // Field encryption validation runs regardless of environment: enabling it
     // without its dependencies is always broken, deployed or not.
     validateFieldEncryptionConfig(config, ctx);
+    validateStartupConfig(config, ctx);
 
     if (!isDeployedEnv) {
       return;
@@ -523,12 +564,6 @@ export const RootConfigurationSchema = z
       { field: 'CSV_AWS_ACCESS_KEY_ID' },
       { field: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { field: 'BLOCKAID_CLIENT_API_KEY' },
-      // OidcAuthModule reads these when the app starts.
-      { field: 'AUTH0_API_AUDIENCE' },
-      { field: 'AUTH0_CLIENT_ID' },
-      { field: 'AUTH0_CLIENT_SECRET' },
-      { field: 'AUTH0_DOMAIN' },
-      { field: 'AUTH0_REDIRECT_URI' },
       {
         field: 'SAFE_AUTH_SERVICE_BASE_URI',
         requiredWhen: isAuthServiceEnabled,
