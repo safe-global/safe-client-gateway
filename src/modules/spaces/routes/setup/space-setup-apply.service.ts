@@ -212,7 +212,7 @@ export class SpaceSetupApplyService implements ISpaceSetupApplier {
           spaceId: args.spaceId,
           actorUserId: args.creatorId,
           users: [invite],
-          onPendingInvite: 'refuse',
+          onExistingInvite: 'refuse',
         });
       } catch (error) {
         // Already a member, already invited, or over the invitation email limit.

@@ -37,8 +37,8 @@ import type { Member } from '#/modules/users/domain/entities/member.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import type {
+  ExistingInvitePolicy,
   IMembersRepository,
-  PendingInvitePolicy,
 } from '#/modules/users/domain/members/members.repository.interface';
 import {
   activeOrPendingMemberWhere,
@@ -223,7 +223,7 @@ export class MembersRepository implements IMembersRepository {
     spaceId: Space['id'];
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
-    onPendingInvite?: PendingInvitePolicy;
+    onExistingInvite?: ExistingInvitePolicy;
   }): Promise<Array<Invitation>> {
     const userId = args.actorUserId;
 
@@ -304,7 +304,7 @@ export class MembersRepository implements IMembersRepository {
           userToInvite,
           invitedBy: userId,
           inviteExpiresAt: args.inviteExpiresAt,
-          onPendingInvite: args.onPendingInvite ?? 'renew',
+          onExistingInvite: args.onExistingInvite ?? 'renew',
         });
 
         await this.spaceAuditRepository.record(entityManager, {
@@ -342,7 +342,7 @@ export class MembersRepository implements IMembersRepository {
     userToInvite: InviteUserInput;
     invitedBy: number | null;
     inviteExpiresAt: Date;
-    onPendingInvite: PendingInvitePolicy;
+    onExistingInvite: ExistingInvitePolicy;
   }): Promise<{ reinvite: boolean }> {
     const {
       entityManager,
@@ -392,7 +392,7 @@ export class MembersRepository implements IMembersRepository {
       return { reinvite: false };
     }
 
-    if (args.onPendingInvite !== 'renew') {
+    if (args.onExistingInvite !== 'renew') {
       throw duplicateInviteError();
     }
 

@@ -328,7 +328,7 @@ describe('MembersRepository', () => {
               },
             ],
             inviteExpiresAt,
-            onPendingInvite: 'refuse',
+            onExistingInvite: 'refuse',
           }),
         ).rejects.toThrow(
           new UniqueConstraintError(

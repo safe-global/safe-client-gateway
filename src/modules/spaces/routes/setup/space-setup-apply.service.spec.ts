@@ -353,7 +353,7 @@ describe('SpaceSetupApplyService', () => {
         spaceId,
         actorUserId: creatorId,
         users: [invite],
-        onPendingInvite: 'refuse',
+        onExistingInvite: 'refuse',
       });
     }
   });

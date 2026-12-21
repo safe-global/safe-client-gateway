@@ -45,7 +45,7 @@ import {
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
-import type { PendingInvitePolicy } from '#/modules/users/domain/members/members.repository.interface';
+import type { ExistingInvitePolicy } from '#/modules/users/domain/members/members.repository.interface';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
@@ -873,7 +873,7 @@ describe('MembersRepository', () => {
             },
           ],
           inviteExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
-          onPendingInvite: 'refuse',
+          onExistingInvite: 'refuse',
         }),
       ).rejects.toBeInstanceOf(UniqueConstraintError);
 
@@ -987,7 +987,7 @@ describe('MembersRepository', () => {
         spaceId: Space['id'];
         address: Address;
         name?: string;
-        onPendingInvite?: PendingInvitePolicy;
+        onExistingInvite?: ExistingInvitePolicy;
       }): ReturnType<MembersRepository['inviteUsers']> {
         return membersRepository.inviteUsers({
           actorUserId: args.ownerId,
@@ -1001,7 +1001,7 @@ describe('MembersRepository', () => {
             },
           ],
           inviteExpiresAt: faker.date.future(),
-          onPendingInvite: args.onPendingInvite,
+          onExistingInvite: args.onExistingInvite,
         });
       }
 
@@ -1082,7 +1082,7 @@ describe('MembersRepository', () => {
             ownerId,
             spaceId,
             address: declined.authPayloadDto.signer_address,
-            onPendingInvite: 'refuse',
+            onExistingInvite: 'refuse',
           }),
         ).rejects.toThrow(
           `${declined.authPayloadDto.signer_address} is already in this workspace or has a pending invite.`,

@@ -16,7 +16,7 @@ import type { User } from '#/modules/users/domain/entities/user.entity';
 
 export const IMembersRepository = Symbol('IMembersRepository');
 
-export type PendingInvitePolicy = 'renew' | 'refuse';
+export type ExistingInvitePolicy = 'renew' | 'refuse';
 
 export interface IMembersRepository {
   findOneOrFail(
@@ -50,7 +50,7 @@ export interface IMembersRepository {
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
     /** `refuse` answers a pending or declined invite as a duplicate instead of re-inviting. Default `renew`. */
-    onPendingInvite?: PendingInvitePolicy;
+    onExistingInvite?: ExistingInvitePolicy;
   }): Promise<Array<Invitation>>;
 
   /**
