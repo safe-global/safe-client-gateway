@@ -68,7 +68,7 @@
     "@safe-global/safe-modules-deployments": "3.1.0",
     "amqp-connection-manager": "5.0.1",
     "amqplib": "2.4.0",
-    "bullmq": "^6.7.5",
+    "bullmq": "^6.7.14",
     "cache-manager": "7.2.9",
     "csv-stringify": "^6.9.0",
     "dd-trace": "6.27.0",
