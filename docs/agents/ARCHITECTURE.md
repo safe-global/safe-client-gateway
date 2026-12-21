@@ -240,7 +240,6 @@ Guard inventory:
 | --- | --- | --- |
 | `AuthGuard` / `OptionalAuthGuard` | User-facing routes | Verifies the `access_token` cookie JWT; the optional variant lets the request through when no cookie is present |
 | `BasicAuthGuard` | Internal/service endpoints (e.g. `POST /hooks/events`) | A static shared credential compared against `Basic <token>` |
-| `TenderlySignatureGuard` | Tenderly alert webhooks | HMAC-SHA256 over the request body and timestamp, compared with `crypto.timingSafeEqual` |
 | `RateLimitGuard` subclasses (e.g. `OidcAuthRateLimitGuard`) | Any route they are applied to | Per-route/IP counter in the cache service, 429 once the configured window's max is exceeded |
 | `CaptchaGuard` | Routes gated by `captcha.enabled` | Verifies a Cloudflare Turnstile token from the `x-captcha-token` header |
 
@@ -287,7 +286,7 @@ The rest of the codebase asks its manager for "the client for this chain" rather
 | Coingecko | Fiat prices for native coins and tokens; requests are batched and chunked (`src/modules/balances/datasources/coingecko-api.service.ts`) |
 | Zerion | Wallet/Safe positions and portfolio data (`src/modules/zerion/`, `src/modules/positions/`) |
 | Blockaid | Address and transaction threat analysis (`src/modules/safe-shield/threat-analysis/blockaid`) |
-| Tenderly | Transaction simulation and alert webhooks, HMAC-verified (`src/modules/alerts/`) |
+| Tenderly | Transaction simulation for relay (`src/modules/relay/datasources/`) |
 | AWS KMS | Field-level encryption and asymmetric signing (`src/datasources/kms/`) |
 | AWS S3 | CSV export and targeted-messaging file storage (`src/datasources/storage/`) |
 | AWS SES | Transactional email (`src/modules/email/ses/`) |
