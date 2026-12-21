@@ -578,7 +578,8 @@ export default () => ({
     spaceAuditLog: process.env.FF_SPACE_AUDIT_LOG?.toLowerCase() === 'true',
     // Owner: Workspace 2FA (WA-2725). Gates step-up enforcement so the gateway
     // can ship ahead of the clients that turn a 403 `elevation_required` into a
-    // step-up round-trip. Remove the flag, and the branch in `ElevationGuard`,
+    // step-up round-trip. Remove the flag, and the branch in
+    // `createFreshMfaCheck` (used by `ElevationGuard` and account deletion),
     // once the wallet-monorepo work (WA-2726) has shipped everywhere.
     mfaStepUp: process.env.FF_MFA_STEP_UP?.toLowerCase() === 'true',
     // Owner: Copilot plan gating (PLA-1964). Temporary disable of Core's

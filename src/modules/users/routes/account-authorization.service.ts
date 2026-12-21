@@ -18,7 +18,7 @@ import {
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
-import { ELEVATION_REQUIRED_ERROR } from '#/routes/common/auth/elevation.guard';
+import { createFreshMfaCheck } from '#/routes/common/auth/elevation.guard';
 import type { HttpRequest } from '#/routes/common/http/http-request.utils';
 
 type AuthorizationContext = Pick<HttpRequest, 'headers' | 'cookies'>;
@@ -28,8 +28,7 @@ const ChallengeIdSchema = z.uuidv4();
 @Injectable()
 export class AccountAuthorizationService {
   private readonly ttlSeconds: number;
-  private readonly isMfaStepUpEnabled: boolean;
-  private readonly elevationWindowSeconds: number;
+  private readonly assertFreshMfa: (auth: AuthPayload) => void;
 
   constructor(
     @Inject(IConfigurationService) configuration: IConfigurationService,
@@ -44,11 +43,7 @@ export class AccountAuthorizationService {
     this.ttlSeconds = configuration.getOrThrow<number>(
       'auth.accountAuthorizationTtlSeconds',
     );
-    this.isMfaStepUpEnabled =
-      configuration.getOrThrow<boolean>('features.mfaStepUp');
-    this.elevationWindowSeconds = configuration.getOrThrow<number>(
-      'auth.elevationWindowSeconds',
-    );
+    this.assertFreshMfa = createFreshMfaCheck(configuration);
   }
 
   async issue(
@@ -125,19 +120,6 @@ export class AccountAuthorizationService {
       throw new AccountAuthorizationRequiredError();
     }
     return { method: 'siwe', binding };
-  }
-
-  // Same rollout switch as ElevationGuard, for clients without step-up yet.
-  private assertFreshMfa(auth: AuthPayload): void {
-    if (
-      this.isMfaStepUpEnabled &&
-      !auth.hasFreshMfa(this.elevationWindowSeconds)
-    ) {
-      throw new HttpExceptionNoLog(
-        ELEVATION_REQUIRED_ERROR,
-        HttpStatus.FORBIDDEN,
-      );
-    }
   }
 
   private getBinding(

@@ -21,6 +21,33 @@ import type { HttpRequest } from '#/routes/common/http/http-request.utils';
 export const ELEVATION_REQUIRED_ERROR = 'elevation_required';
 
 /**
+ * Returns a check that throws `elevation_required` unless the session has a
+ * recent second factor. It admits every session while `features.mfaStepUp` is
+ * off, so all step-up checks follow the same rollout switch.
+ */
+export function createFreshMfaCheck(
+  configurationService: IConfigurationService,
+): (payload: AuthPayload) => void {
+  const isEnabled =
+    configurationService.getOrThrow<boolean>('features.mfaStepUp');
+  const elevationWindowSeconds = configurationService.getOrThrow<number>(
+    'auth.elevationWindowSeconds',
+  );
+  return (payload) => {
+    if (isEnabled && !payload.hasFreshMfa(elevationWindowSeconds)) {
+      // Not a ForbiddenException: a lapsed window is the expected steady state
+      // once the elevation window is short relative to a session, so every
+      // routine step-up would otherwise be logged at info with a stacktrace by
+      // `GlobalErrorFilter`.
+      throw new HttpExceptionNoLog(
+        ELEVATION_REQUIRED_ERROR,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  };
+}
+
+/**
  * Allows a sensitive action only when the session presented a second factor
  * recently — either at login (which is itself multi-factor) or through a
  * step-up round-trip. Must be listed after `AuthGuard`, which is what attaches
@@ -38,25 +65,16 @@ export const ELEVATION_REQUIRED_ERROR = 'elevation_required';
  */
 @Injectable()
 export class ElevationGuard implements CanActivate {
-  private readonly isEnabled: boolean;
-  private readonly elevationWindowSeconds: number;
+  private readonly assertFreshMfa: (payload: AuthPayload) => void;
 
   constructor(
     @Inject(IConfigurationService)
     configurationService: IConfigurationService,
   ) {
-    this.isEnabled =
-      configurationService.getOrThrow<boolean>('features.mfaStepUp');
-    this.elevationWindowSeconds = configurationService.getOrThrow<number>(
-      'auth.elevationWindowSeconds',
-    );
+    this.assertFreshMfa = createFreshMfaCheck(configurationService);
   }
 
   canActivate(context: ExecutionContext): boolean {
-    if (!this.isEnabled) {
-      return true;
-    }
-
     const request = context.switchToHttp().getRequest<HttpRequest>();
     const payload = new AuthPayload(request[AUTH_PAYLOAD_REQUEST_PROPERTY]);
 
@@ -70,17 +88,7 @@ export class ElevationGuard implements CanActivate {
       return true;
     }
 
-    if (!payload.hasFreshMfa(this.elevationWindowSeconds)) {
-      // Not a ForbiddenException: a lapsed window is the expected steady state
-      // once the elevation window is short relative to a session, so every
-      // routine step-up would otherwise be logged at info with a stacktrace by
-      // `GlobalErrorFilter`.
-      throw new HttpExceptionNoLog(
-        ELEVATION_REQUIRED_ERROR,
-        HttpStatus.FORBIDDEN,
-      );
-    }
-
+    this.assertFreshMfa(payload);
     return true;
   }
 }
