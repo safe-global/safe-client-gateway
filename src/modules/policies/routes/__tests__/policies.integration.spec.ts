@@ -526,11 +526,6 @@ describe('Space Policies Controller', () => {
           },
         },
       },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
       policies: {
         ...defaultConfiguration.policies,
         // Pinned: the faker mirror randomises it, and this file stores several

@@ -21,7 +21,7 @@ import { SafenetModule } from '#/modules/safenet/safenet.module';
 import { SpacesModule } from '#/modules/spaces/spaces.module';
 import { UsersModule } from '#/modules/users/users.module';
 
-// Sponsored-check route and queue; loaded under FF_SAFENET, FF_USERS and FF_BILLING_SERVICE.
+// Sponsored-check route and queue; loaded under FF_SAFENET and FF_BILLING_SERVICE.
 @Module({
   imports: [
     BullModule.registerQueueAsync({

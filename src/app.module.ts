@@ -86,14 +86,10 @@ import { RouteLoggerInterceptor } from '#/routes/common/interceptors/route-logge
 export class AppModule implements NestModule {
   static register(configFactory = configuration): DynamicModule {
     const {
-      auth: isAuthFeatureEnabled,
-      oidc_auth: isOidcAuthFeatureEnabled,
-      users: isUsersFeatureEnabled,
       email: isEmailFeatureEnabled,
       zerionPositions: isZerionPositionsFeatureEnabled,
       billingService: isBillingServiceFeatureEnabled,
       safenet: isSafenetFeatureEnabled,
-      sesEmail: isSesEmailFeatureEnabled,
       monthEndCapture: isMonthEndCaptureFeatureEnabled,
       workspaceReports: isWorkspaceReportsFeatureEnabled,
     } = configFactory().features;
@@ -104,8 +100,8 @@ export class AppModule implements NestModule {
         PostgresDatabaseModule,
         // features
         AboutModule,
-        ...(isAuthFeatureEnabled ? [AuthModule] : []),
-        ...(isOidcAuthFeatureEnabled ? [OidcAuthModule] : []),
+        AuthModule,
+        OidcAuthModule,
         BalancesModule,
         // ISpaceSetupBilling: the billing service, or the special case without it.
         ...(isBillingServiceFeatureEnabled
@@ -129,23 +125,17 @@ export class AppModule implements NestModule {
         HooksModule,
         NotificationsModule,
         MessagesModule,
-        ...(isUsersFeatureEnabled
-          ? [
-              UsersModule,
-              SpacesModule,
-              ...(isSesEmailFeatureEnabled ? [SesEmailModule] : []),
-              CounterfactualSafesModule,
-              SpaceSafeShieldModule,
-              SpaceTransactionsModule,
-              PoliciesModule,
-              SurveysModule,
-              ...(isMonthEndCaptureFeatureEnabled
-                ? [MonthEndCaptureModule]
-                : []),
-              ...(isWorkspaceReportsFeatureEnabled ? [ReportsModule] : []),
-            ]
-          : []),
-        ...(isBillingServiceFeatureEnabled && isUsersFeatureEnabled
+        UsersModule,
+        SpacesModule,
+        SesEmailModule,
+        CounterfactualSafesModule,
+        SpaceSafeShieldModule,
+        SpaceTransactionsModule,
+        PoliciesModule,
+        SurveysModule,
+        ...(isMonthEndCaptureFeatureEnabled ? [MonthEndCaptureModule] : []),
+        ...(isWorkspaceReportsFeatureEnabled ? [ReportsModule] : []),
+        ...(isBillingServiceFeatureEnabled
           ? [
               EntitlementsRoutesModule,
               SpaceRelayModule,

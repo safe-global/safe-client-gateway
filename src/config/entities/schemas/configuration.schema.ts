@@ -144,7 +144,6 @@ export const RootConfigurationSchema = z
     KMS_AWS_WEB_IDENTITY_TOKEN_FILE: z.string().optional(),
     SES_AWS_ACCESS_KEY_ID: z.string().optional(),
     SES_AWS_SECRET_ACCESS_KEY: z.string().optional(),
-    FF_SES_EMAIL: z.string().optional(),
     FF_AUTH_SERVICE: z.string().optional(),
     FF_BILLING_SERVICE: z.string().optional(),
     FF_MFA_STEP_UP: z.string().optional(),
@@ -507,7 +506,6 @@ export const RootConfigurationSchema = z
     if (!isDeployedEnv) {
       return;
     }
-    const isSesEnabled = config.FF_SES_EMAIL?.toLowerCase() === 'true';
     const isAuthServiceEnabled =
       config.FF_AUTH_SERVICE?.toLowerCase() === 'true';
     const isBillingServiceEnabled =
@@ -538,12 +536,7 @@ export const RootConfigurationSchema = z
           'is required in production and staging environments when the auth service is enabled',
       },
       // SES permissions are set via IRSA in deployed environments, not static AWS keys.
-      {
-        field: 'AWS_WEB_IDENTITY_TOKEN_FILE',
-        requiredWhen: isSesEnabled,
-        message:
-          'is required in production and staging environments when SES email is enabled',
-      },
+      { field: 'AWS_WEB_IDENTITY_TOKEN_FILE' },
       {
         field: 'SAFE_BILLING_SERVICE_API_TOKEN',
         requiredWhen: isBillingServiceEnabled,

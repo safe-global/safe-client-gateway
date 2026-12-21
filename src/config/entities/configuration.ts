@@ -363,7 +363,7 @@ export default () => ({
     },
   },
   email: {
-    // AWS SES email configuration. Enabled via FF_SES_EMAIL feature flag.
+    // AWS SES email configuration.
     // SES region is resolved from AWS_REGION by the SDK default credential chain.
     // AWS_REGION
     ses: {
@@ -514,7 +514,6 @@ export default () => ({
   },
   features: {
     email: process.env.FF_EMAIL?.toLowerCase() === 'true',
-    sesEmail: process.env.FF_SES_EMAIL?.toLowerCase() === 'true',
     zerion: process.env.FF_ZERION_ENABLED?.toLowerCase() === 'true',
     // Zerion reports the real fiat price of testnet assets, which is zero. We
     // keep this off to serve testnets from the transaction service with
@@ -526,14 +525,11 @@ export default () => ({
     debugLogs: process.env.FF_DEBUG_LOGS?.toLowerCase() === 'true',
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
-    auth: process.env.FF_AUTH?.toLowerCase() === 'true',
     // Owner: Platform (PLA-2579). Gates the safe-auth-service integration
     // while users move to it. Remove the flag once provisioning is on in
     // every environment and its rollback margin has passed.
     authService: process.env.FF_AUTH_SERVICE?.toLowerCase() === 'true',
-    oidc_auth: process.env.FF_OIDC_AUTH?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
-    users: process.env.FF_USERS?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
     ethSign: process.env.FF_ETH_SIGN?.toLowerCase() === 'true',

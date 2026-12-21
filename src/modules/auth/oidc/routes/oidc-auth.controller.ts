@@ -53,8 +53,6 @@ import { ValidationPipe } from '#/validation/pipes/validation.pipe';
  * Authorization Code Flow with PKCE, ending in the `access_token` cookie.
  * See `src/modules/auth/AUTH.md` for the full flow, the state cookie and the
  * callback error handling.
- *
- * Note: OIDC authentication is gated by the `FF_OIDC_AUTH` feature flag.
  */
 @ApiTags('auth')
 @UseGuards(OidcAuthRateLimitGuard)

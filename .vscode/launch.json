@@ -14,11 +14,9 @@
       "console": "integratedTerminal",
       "outputCapture": "std",
       "env": {
-        "FF_AUTH": "true",
         "FF_DELEGATES_V2": "true",
         "FF_EMAIL": "true",
-        "FF_ETH_SIGN": "true",
-        "FF_USERS": "true"
+        "FF_ETH_SIGN": "true"
       }
     },
     {

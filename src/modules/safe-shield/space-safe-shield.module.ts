@@ -10,10 +10,7 @@ import { UsersModule } from '#/modules/users/users.module';
 
 /**
  * Space-scoped Safe Shield recipient/counterparty analysis, kept apart from
- * `SafeShieldModule` because that module is unconditional and `SpacesModule`
- * is not: importing `SpacesModule` from there would serve its controllers
- * even with `features.users` off. `AppModule` registers this one alongside
- * `SpacesModule`, under the same flag.
+ * `SafeShieldModule` so that module does not depend on `SpacesModule`.
  *
  * `AuthGuard` resolves `IAuthRepository` here, `SpaceIdPipe`
  * `ISpacesRepository`, and `assertMember` `IMembersRepository`.

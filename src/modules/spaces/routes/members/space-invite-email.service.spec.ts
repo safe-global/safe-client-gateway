@@ -42,17 +42,6 @@ describe('SpaceInviteEmailService', () => {
     typeof createMockSpaceEncryptionService
   >;
 
-  const buildService = (
-    queue?: SesEmailQueueService,
-  ): SpaceInviteEmailService =>
-    new SpaceInviteEmailService(
-      configurationServiceMock,
-      spacesRepositoryMock,
-      loggingServiceMock,
-      spaceEncryptionServiceMock,
-      queue,
-    );
-
   beforeEach(() => {
     vi.resetAllMocks();
     // Recreated after the reset so the passthrough implementation survives.
@@ -67,7 +56,13 @@ describe('SpaceInviteEmailService', () => {
     spacesRepositoryMock.findOneOrFail.mockResolvedValue(
       spaceBuilder().with('name', workspaceName).build(),
     );
-    service = buildService(sesEmailQueueServiceMock);
+    service = new SpaceInviteEmailService(
+      configurationServiceMock,
+      spacesRepositoryMock,
+      loggingServiceMock,
+      spaceEncryptionServiceMock,
+      sesEmailQueueServiceMock,
+    );
   });
 
   it('should enqueue an email job for an email invite using the configured invite URL', async () => {
@@ -153,22 +148,6 @@ describe('SpaceInviteEmailService', () => {
     expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
   });
 
-  it('should be a no-op when the SES email queue is not available', async () => {
-    const noQueueService = buildService(undefined);
-    const spaceId = faker.number.int({ min: 1 });
-    const invite = emailInviteUserDtoBuilder().build();
-
-    await expect(
-      noQueueService.enqueueInviteEmails({
-        users: [invite],
-        spaceId,
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(spacesRepositoryMock.findOneOrFail).not.toHaveBeenCalled();
-    expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
-  });
-
   it('should swallow and log errors raised while enqueueing', async () => {
     const spaceId = faker.number.int({ min: 1 });
     const invite = emailInviteUserDtoBuilder().build();
@@ -209,22 +188,6 @@ describe('SpaceInviteEmailService', () => {
           htmlBody: expect.stringContaining(workspaceName),
         }),
       );
-    });
-
-    it('should be a no-op when the SES email queue is not available', async () => {
-      const noQueueService = buildService(undefined);
-      const spaceId = faker.number.int({ min: 1 });
-
-      await expect(
-        noQueueService.enqueueRenewalEmail({
-          name: nameBuilder(),
-          email: fakeEmailAddress(),
-          spaceId,
-        }),
-      ).resolves.toBeUndefined();
-
-      expect(spacesRepositoryMock.findOneOrFail).not.toHaveBeenCalled();
-      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
     });
 
     it('should swallow and log errors raised while enqueueing', async () => {

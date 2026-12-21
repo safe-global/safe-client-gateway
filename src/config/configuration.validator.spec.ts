@@ -22,6 +22,7 @@ describe('Configuration validator', () => {
     AWS_KMS_ENCRYPTION_KEY_ID: faker.string.uuid(),
     AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
     AWS_REGION: faker.string.alphanumeric(),
+    AWS_WEB_IDENTITY_TOKEN_FILE: `/var/run/secrets/${faker.string.alphanumeric(8)}/token`,
     ALERTS_PROVIDER_SIGNING_KEY: faker.string.uuid(),
     ALERTS_PROVIDER_API_KEY: faker.string.uuid(),
     ALERTS_PROVIDER_ACCOUNT: faker.string.alphanumeric(),
@@ -228,6 +229,7 @@ describe('Configuration validator', () => {
       { key: 'CSV_AWS_ACCESS_KEY_ID' },
       { key: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { key: 'BLOCKAID_CLIENT_API_KEY' },
+      { key: 'AWS_WEB_IDENTITY_TOKEN_FILE' },
     ])(`should require $key configuration in ${env} environment`, ({ key }) => {
       process.env.NODE_ENV = 'production';
       const config = { ...omit(validConfiguration, key), CGW_ENV: env };
@@ -237,42 +239,13 @@ describe('Configuration validator', () => {
         `Configuration is invalid: ${key} is required in production and staging environments`,
       );
     });
-
-    it(`should require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is enabled in ${env} environment`, () => {
-      process.env.NODE_ENV = 'production';
-      const config = {
-        ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
-        CGW_ENV: env,
-        FF_SES_EMAIL: 'true',
-      };
-
-      expect(() =>
-        configurationValidator(config, RootConfigurationSchema),
-      ).toThrow(
-        `Configuration is invalid: AWS_WEB_IDENTITY_TOKEN_FILE is required in production and staging environments when SES email is enabled`,
-      );
-    });
-
-    it(`should not require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is disabled in ${env} environment`, () => {
-      process.env.NODE_ENV = 'production';
-      const config = {
-        ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
-        CGW_ENV: env,
-        FF_SES_EMAIL: 'false',
-      };
-
-      expect(configurationValidator(config, RootConfigurationSchema)).toBe(
-        config,
-      );
-    });
   });
 
-  it('should not require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is enabled outside staging and production', () => {
+  it('should not require AWS_WEB_IDENTITY_TOKEN_FILE outside staging and production', () => {
     process.env.NODE_ENV = 'production';
     const config = {
       ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
       CGW_ENV: 'development',
-      FF_SES_EMAIL: 'true',
     };
 
     expect(configurationValidator(config, RootConfigurationSchema)).toBe(

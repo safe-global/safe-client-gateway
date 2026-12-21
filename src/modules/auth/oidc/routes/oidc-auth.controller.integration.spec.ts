@@ -179,10 +179,6 @@ describe('OidcAuthController', () => {
           ...defaultConfiguration.application,
           isProduction: true,
         },
-        features: {
-          ...defaultConfiguration.features,
-          oidc_auth: true,
-        },
       });
 
       await initApp(testConfiguration);
@@ -239,10 +235,6 @@ describe('OidcAuthController', () => {
           application: {
             ...defaultConfiguration.application,
             isProduction: false,
-          },
-          features: {
-            ...defaultConfiguration.features,
-            oidc_auth: true,
           },
         });
 
@@ -1303,10 +1295,6 @@ describe('OidcAuthController', () => {
             windowSeconds: 60,
           },
         },
-        features: {
-          ...defaultConfiguration.features,
-          oidc_auth: true,
-        },
       });
 
       await initApp(testConfiguration);
@@ -1356,10 +1344,6 @@ describe('OidcAuthController', () => {
             postLoginRedirectUri: `https://app.${allowedDomain}/welcome`,
             allowedRedirectDomain: allowedDomain,
           },
-          features: {
-            ...defaultConfiguration.features,
-            oidc_auth: true,
-          },
         });
 
         await initApp(testConfiguration);
@@ -1408,10 +1392,6 @@ describe('OidcAuthController', () => {
             ...defaultConfiguration.auth,
             postLoginRedirectUri: `https://app.${allowedDomain}/welcome`,
             allowedRedirectDomain: allowedDomain,
-          },
-          features: {
-            ...defaultConfiguration.features,
-            oidc_auth: true,
           },
         });
 

@@ -87,8 +87,6 @@ describe('Billing webhook → entitlements materialization', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: true,
       },
       billing: {

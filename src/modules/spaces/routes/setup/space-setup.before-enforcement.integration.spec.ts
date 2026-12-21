@@ -71,8 +71,6 @@ describe('Workspace setup before enforcement', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: true,
       },
       entitlements: {
