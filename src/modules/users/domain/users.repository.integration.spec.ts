@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DataSource } from 'typeorm';
+import { DataSource, type Repository } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
@@ -72,6 +72,30 @@ describe('UsersRepository', () => {
   });
   const testConfiguration = configuration();
   const oidcAuthorization: AccountAuthorization = { method: 'oidc' };
+
+  const insertSiweUser = async (): Promise<{
+    userId: User['id'];
+    authPayload: AuthPayload;
+    walletRepository: Repository<Wallet>;
+  }> => {
+    const userInsertResult = await dataSource
+      .getRepository(User)
+      .insert({ status: faker.helpers.arrayElement(UserStatusKeys) });
+    const userId = userInsertResult.identifiers[0].id as User['id'];
+    const authPayloadDto = siweAuthPayloadDtoBuilder()
+      .with('sub', String(userId))
+      .build();
+    const walletRepository = dataSource.getRepository(Wallet);
+    await walletRepository.insert({
+      user: { id: userId },
+      address: authPayloadDto.signer_address,
+    });
+    return {
+      userId,
+      authPayload: new AuthPayload(authPayloadDto),
+      walletRepository,
+    };
+  };
 
   const approve = async (
     expiresAt: Date = faker.date.soon(),
@@ -646,6 +670,56 @@ describe('UsersRepository', () => {
         }),
       );
     });
+    it('should reject an expired approval that is still stored', async () => {
+      const { authPayload, walletRepository } = await insertSiweUser();
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization: await approve(faker.date.recent()),
+          authPayload,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(1);
+    });
+
+    it('should reject a replayed approval', async () => {
+      const { authPayload, walletRepository } = await insertSiweUser();
+      const authorization = await approve();
+      await usersRepository.addWalletToUser({
+        authorization,
+        authPayload,
+        walletAddress: getAddress(faker.finance.ethereumAddress()),
+      });
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization,
+          authPayload,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+
+    it('should throw if the signer is not linked to the account', async () => {
+      const { userId, walletRepository } = await insertSiweUser();
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization: await approve(),
+          authPayload: unlinkedSigner,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
+
+      await expect(walletRepository.find()).resolves.toHaveLength(1);
+    });
   });
 
   describe('activateIfPending', () => {
@@ -1040,6 +1114,52 @@ describe('UsersRepository', () => {
           authPayload,
         }),
       ).rejects.toThrow('Wallet not found.');
+    });
+    it('should reject an expired approval that is still stored', async () => {
+      const { userId, authPayload, walletRepository } = await insertSiweUser();
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await walletRepository.insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization: await approve(faker.date.recent()),
+          authPayload,
+          walletAddress,
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+
+    it('should reject a replayed approval', async () => {
+      const { userId, authPayload, walletRepository } = await insertSiweUser();
+      const [first, second] = [
+        getAddress(faker.finance.ethereumAddress()),
+        getAddress(faker.finance.ethereumAddress()),
+      ];
+      await walletRepository.insert([
+        { user: { id: userId }, address: first },
+        { user: { id: userId }, address: second },
+      ]);
+      const authorization = await approve();
+      await usersRepository.deleteWalletFromUser({
+        authorization,
+        authPayload,
+        walletAddress: first,
+      });
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization,
+          authPayload,
+          walletAddress: second,
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
     });
   });
 

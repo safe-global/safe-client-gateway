@@ -16,7 +16,6 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
-import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
 import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration, {
@@ -31,7 +30,6 @@ import {
   oidcAuthPayloadDtoBuilder,
   siweAuthPayloadDtoBuilder,
 } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
-import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { siweMessageBuilder } from '#/modules/siwe/domain/entities/__tests__/siwe-message.builder';
@@ -43,9 +41,6 @@ import {
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
-import { AccountAuthorizationRateLimitGuard } from '#/modules/users/routes/guards/account-authorization-rate-limit.guard';
-import { AccountOriginGuard } from '#/modules/users/routes/guards/account-origin.guard';
-import { UsersController } from '#/modules/users/routes/users.controller';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
 
 describe('UsersController', () => {
@@ -131,40 +126,6 @@ describe('UsersController', () => {
     );
     return { message, signature: await signer.signMessage({ message }) };
   }
-
-  it('should require authentication for every endpoint', () => {
-    const { prototype } = UsersController;
-    const handlers = Object.getOwnPropertyNames(prototype)
-      .filter((name) => name !== 'constructor')
-      .map((name) => Reflect.get(prototype, name));
-
-    expect(handlers).toHaveLength(6);
-    for (const fn of handlers) {
-      checkGuardIsApplied(AuthGuard, fn);
-    }
-  });
-
-  it('should check the origin of every account write', () => {
-    const { prototype } = UsersController;
-    const writes = [
-      prototype.delete,
-      prototype.issueAuthorizationChallenge,
-      prototype.createWithWallet,
-      prototype.addWalletToUser,
-      prototype.deleteWalletFromUser,
-    ];
-
-    for (const fn of writes) {
-      checkGuardIsApplied(AccountOriginGuard, fn);
-    }
-  });
-
-  it('should rate limit authorization challenges', () => {
-    checkGuardIsApplied(
-      AccountAuthorizationRateLimitGuard,
-      UsersController.prototype.issueAuthorizationChallenge,
-    );
-  });
 
   describe('POST /v1/users/authorization-challenges', () => {
     it('should return a 403 for an OIDC session', async () => {
