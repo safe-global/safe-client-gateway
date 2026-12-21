@@ -840,6 +840,42 @@ describe('Alerts Controller', () => {
           .send(alert)
           .expect(403);
       });
+
+      it('returns 403 (Forbidden) for missing signature header', async () => {
+        const alert = alertBuilder().build();
+        const timestamp = Date.now().toString();
+
+        await request(app.getHttpServer())
+          .post('/v1/alerts')
+          .set('date', timestamp)
+          .send(alert)
+          .expect(403)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({
+              statusCode: 403,
+              message: 'Invalid signature header',
+              error: 'Forbidden',
+            });
+          });
+      });
+
+      it('returns 403 (Forbidden) for missing timestamp header', async () => {
+        const alert = alertBuilder().build();
+        const signature = faker.string.alphanumeric({ length: 64 });
+
+        await request(app.getHttpServer())
+          .post('/v1/alerts')
+          .set('x-tenderly-signature', signature)
+          .send(alert)
+          .expect(403)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({
+              statusCode: 403,
+              message: 'Timestamp header not found',
+              error: 'Forbidden',
+            });
+          });
+      });
     });
   });
 
