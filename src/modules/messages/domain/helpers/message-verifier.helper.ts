@@ -27,7 +27,6 @@ export class MessageVerifierHelper {
   private static readonly StatusCode = HttpStatus.UNPROCESSABLE_ENTITY;
 
   private readonly isEthSignEnabled: boolean;
-  private readonly isMessageVerificationEnabled: boolean;
 
   constructor(
     @Inject(IConfigurationService)
@@ -37,9 +36,6 @@ export class MessageVerifierHelper {
   ) {
     this.isEthSignEnabled =
       this.configurationService.getOrThrow('features.ethSign');
-    this.isMessageVerificationEnabled = this.configurationService.getOrThrow(
-      'features.messageVerification',
-    );
   }
 
   public verifyCreation(args: {
@@ -48,10 +44,6 @@ export class MessageVerifierHelper {
     message: Message['message'];
     signature: Hex;
   }): void {
-    if (!this.isMessageVerificationEnabled) {
-      return;
-    }
-
     // We can't verify the messageHash as we have no comparison hash
     const calculatedHash = this.calculateMessageHash({
       ...args,
@@ -74,10 +66,6 @@ export class MessageVerifierHelper {
     messageHash: Hash;
     signature: Hex;
   }): void {
-    if (!this.isMessageVerificationEnabled) {
-      return;
-    }
-
     this.verifyMessageHash({
       chainId: args.chainId,
       safe: args.safe,

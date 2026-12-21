@@ -38,12 +38,7 @@ enum ErrorMessage {
 
 @Injectable()
 export class TransactionVerifierHelper {
-  private readonly isTrustedDelegateCallEnabled: boolean;
   private readonly isEthSignEnabled: boolean;
-  private readonly isApiHashVerificationEnabled: boolean;
-  private readonly isApiSignatureVerificationEnabled: boolean;
-  private readonly isProposalHashVerificationEnabled: boolean;
-  private readonly isProposalSignatureVerificationEnabled: boolean;
 
   constructor(
     @Inject(IConfigurationService)
@@ -55,26 +50,8 @@ export class TransactionVerifierHelper {
     @Inject(IContractsRepository)
     private readonly contractsRepository: IContractsRepository,
   ) {
-    this.isTrustedDelegateCallEnabled = this.configurationService.getOrThrow(
-      'features.trustedDelegateCall',
-    );
     this.isEthSignEnabled =
       this.configurationService.getOrThrow('features.ethSign');
-    this.isApiHashVerificationEnabled = this.configurationService.getOrThrow(
-      'features.hashVerification.api',
-    );
-    this.isApiSignatureVerificationEnabled =
-      this.configurationService.getOrThrow(
-        'features.signatureVerification.api',
-      );
-    this.isProposalHashVerificationEnabled =
-      this.configurationService.getOrThrow(
-        'features.hashVerification.proposal',
-      );
-    this.isProposalSignatureVerificationEnabled =
-      this.configurationService.getOrThrow(
-        'features.signatureVerification.proposal',
-      );
   }
 
   public verifyApiTransaction(args: {
@@ -87,12 +64,8 @@ export class TransactionVerifierHelper {
     }
     const code = HttpStatus.BAD_GATEWAY;
 
-    if (this.isApiHashVerificationEnabled) {
-      this.verifyApiSafeTxHash({ ...args, code });
-    }
-    if (this.isApiSignatureVerificationEnabled) {
-      this.verifyApiSignatures({ ...args, code });
-    }
+    this.verifyApiSafeTxHash({ ...args, code });
+    this.verifyApiSignatures({ ...args, code });
   }
 
   public async verifyProposal(args: {
@@ -109,12 +82,8 @@ export class TransactionVerifierHelper {
 
     await this.verifyProposalDelegateCall({ ...args, code });
 
-    if (this.isProposalHashVerificationEnabled) {
-      this.verifyProposalSafeTxHash({ ...args, code });
-    }
-    if (this.isProposalSignatureVerificationEnabled) {
-      await this.verifyProposalSignature({ ...args, code });
-    }
+    this.verifyProposalSafeTxHash({ ...args, code });
+    await this.verifyProposalSignature({ ...args, code });
   }
 
   public verifyConfirmation(args: {
@@ -131,12 +100,8 @@ export class TransactionVerifierHelper {
 
     this.verifyApiTransaction(args);
 
-    if (this.isProposalHashVerificationEnabled) {
-      this.verifyConfirmSafeTxHash({ ...args, code });
-    }
-    if (this.isProposalHashVerificationEnabled) {
-      this.verifyConfirmationSignature({ ...args, code });
-    }
+    this.verifyConfirmSafeTxHash({ ...args, code });
+    this.verifyConfirmationSignature({ ...args, code });
   }
 
   private async verifyProposalDelegateCall(args: {
@@ -148,23 +113,18 @@ export class TransactionVerifierHelper {
       return;
     }
 
-    const error = new HttpExceptionNoLog(
-      ErrorMessage.DelegateCallDisabled,
-      args.code,
-    );
-    if (!this.isTrustedDelegateCallEnabled) {
-      throw error;
-    }
-
-    const isTrustedDelegateCallEnabled = await this.contractsRepository
+    const isTrustedForDelegateCall = await this.contractsRepository
       .isTrustedForDelegateCall({
         chainId: args.chainId,
         contractAddress: args.proposal.to,
       })
       .catch(() => false);
 
-    if (!isTrustedDelegateCallEnabled) {
-      throw error;
+    if (!isTrustedForDelegateCall) {
+      throw new HttpExceptionNoLog(
+        ErrorMessage.DelegateCallDisabled,
+        args.code,
+      );
     }
   }
 

@@ -81,13 +81,7 @@ describe('MultisigTransactionDetails mapper (Unit)', () => {
 
   function initTarget(args: { ethSign: boolean }): void {
     mockConfigurationService.getOrThrow.mockImplementation((key): boolean => {
-      return [
-        'features.hashVerification.api',
-        'features.signatureVerification.api',
-        'features.hashVerification.proposal',
-        'features.signatureVerification.proposal',
-        args.ethSign ? 'features.ethSign' : null,
-      ].includes(key);
+      return args.ethSign && key === 'features.ethSign';
     });
     mapper = new MultisigTransactionDetailsMapper(
       addressInfoHelper,

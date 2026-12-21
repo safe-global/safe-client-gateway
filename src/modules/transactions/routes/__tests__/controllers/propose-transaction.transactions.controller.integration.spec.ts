@@ -96,7 +96,6 @@ describe('Propose transaction - Transactions Controller', () => {
       features: {
         ...baseConfiguration.features,
         ethSign: true,
-        trustedDelegateCall: true,
       },
     });
 
@@ -800,18 +799,6 @@ describe('Propose transaction - Transactions Controller', () => {
     });
 
     it('should allow trusted delegate calls', async () => {
-      const baseConfiguration = configuration();
-      const testConfiguration = (): typeof baseConfiguration => ({
-        ...baseConfiguration,
-        features: {
-          ...baseConfiguration.features,
-          ethSign: true,
-          trustedDelegateCall: true,
-          trustedForDelegateCallContractsList: true,
-        },
-      });
-      await initApp(testConfiguration);
-
       const chainId = faker.string.numeric();
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const chain = chainBuilder().with('chainId', chainId).build();
@@ -932,99 +919,7 @@ describe('Propose transaction - Transactions Controller', () => {
         );
     });
 
-    it('should throw for delegate calls by default', async () => {
-      const baseConfiguration = configuration();
-      const testConfiguration = (): typeof baseConfiguration => ({
-        ...baseConfiguration,
-        features: {
-          ...baseConfiguration.features,
-          ethSign: true,
-          trustedDelegateCall: false,
-        },
-      });
-      await initApp(testConfiguration);
-
-      const chainId = faker.string.numeric();
-      const safeAddress = getAddress(faker.finance.ethereumAddress());
-      const chain = chainBuilder().with('chainId', chainId).build();
-      const privateKey = generatePrivateKey();
-      const signer = privateKeyToAccount(privateKey);
-      const safe = safeBuilder()
-        .with('address', safeAddress)
-        .with('owners', [signer.address])
-        .build();
-      const transaction = await multisigTransactionBuilder()
-        .with('safe', safeAddress)
-        .with('nonce', safe.nonce)
-        .with('operation', Operation.DELEGATE)
-        .buildWithConfirmations({
-          chainId,
-          safe,
-          signers: [signer],
-        });
-      const proposeTransactionDto = proposeTransactionDtoBuilder()
-        .with('to', transaction.to)
-        .with('value', transaction.value)
-        .with('data', transaction.data)
-        .with('nonce', transaction.nonce.toString())
-        .with('operation', transaction.operation)
-        .with('safeTxGas', transaction.safeTxGas!.toString())
-        .with('baseGas', transaction.baseGas!.toString())
-        .with('gasPrice', transaction.gasPrice as string)
-        .with('gasToken', transaction.gasToken as Address)
-        .with('refundReceiver', transaction.refundReceiver)
-        .with('safeTxHash', transaction.safeTxHash)
-        .with('sender', transaction.confirmations![0].owner)
-        .with('signature', transaction.confirmations![0].signature)
-        .build();
-      networkService.get.mockImplementation(({ url }) => {
-        const getChainUrl = `${safeConfigUrl}/api/v1/chains/${chainId}`;
-        const getMultisigTransactionUrl = `${queueBaseUri}/api/v1/multisig-transactions/${proposeTransactionDto.safeTxHash}`;
-        const getSafeUrl = `${chain.transactionService}/api/v1/safes/${safeAddress}/`;
-        switch (url) {
-          case getChainUrl:
-            return Promise.resolve({ data: rawify(chain), status: 200 });
-          case getMultisigTransactionUrl:
-            return Promise.resolve({
-              data: rawify(
-                safeQueueMultisigTransactionFrom(
-                  transaction,
-                  chain.chainId,
-                ).build(),
-              ),
-              status: 200,
-            });
-          case getSafeUrl:
-            return Promise.resolve({ data: rawify(safe), status: 200 });
-          default:
-            return Promise.reject(new Error(`Could not match ${url}`));
-        }
-      });
-      await request(app.getHttpServer())
-        .post(`/v1/chains/${chainId}/transactions/${safeAddress}/propose`)
-        .send(proposeTransactionDto)
-        .expect(422)
-        .expect({
-          message: 'Delegate call is disabled',
-          statusCode: 422,
-        });
-
-      expect(loggingService.error).not.toHaveBeenCalled();
-    });
-
-    it('should throw for untrusted delegate calls if only trusted delegate calls are enabled', async () => {
-      const baseConfiguration = configuration();
-      const testConfiguration = (): typeof baseConfiguration => ({
-        ...baseConfiguration,
-        features: {
-          ...baseConfiguration.features,
-          ethSign: true,
-          trustedDelegateCall: true,
-          trustedForDelegateCallContractsList: true,
-        },
-      });
-      await initApp(testConfiguration);
-
+    it('should throw for untrusted delegate calls', async () => {
       const chainId = faker.string.numeric();
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const chain = chainBuilder().with('chainId', chainId).build();
@@ -1143,19 +1038,7 @@ describe('Propose transaction - Transactions Controller', () => {
       expect(loggingService.error).not.toHaveBeenCalled();
     });
 
-    it('should throw for delegate calls when the contract cannot be found and only trusted delegate calls are enabled', async () => {
-      const baseConfiguration = configuration();
-      const testConfiguration = (): typeof baseConfiguration => ({
-        ...baseConfiguration,
-        features: {
-          ...baseConfiguration.features,
-          ethSign: true,
-          trustedDelegateCall: true,
-          trustedForDelegateCallContractsList: true,
-        },
-      });
-      await initApp(testConfiguration);
-
+    it('should throw for delegate calls when the contract cannot be found', async () => {
       const chainId = faker.string.numeric();
       const safeAddress = getAddress(faker.finance.ethereumAddress());
       const chain = chainBuilder().with('chainId', chainId).build();

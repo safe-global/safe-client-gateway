@@ -538,26 +538,7 @@ export default () => ({
       process.env.FF_HOOK_HTTP_POST_EVENT?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
-    hashVerification: {
-      api: process.env.FF_HASH_VERIFICATION_API?.toLowerCase() === 'true',
-      proposal:
-        process.env.FF_HASH_VERIFICATION_PROPOSAL?.toLowerCase() === 'true',
-    },
-    signatureVerification: {
-      api: process.env.FF_SIGNATURE_VERIFICATION_API?.toLowerCase() === 'true',
-      proposal:
-        process.env.FF_SIGNATURE_VERIFICATION_PROPOSAL?.toLowerCase() ===
-        'true',
-    },
-    messageVerification:
-      process.env.FF_MESSAGE_VERIFICATION?.toLowerCase() === 'true',
     ethSign: process.env.FF_ETH_SIGN?.toLowerCase() === 'true',
-    trustedDelegateCall:
-      process.env.FF_TRUSTED_DELEGATE_CALL?.toLowerCase() === 'true',
-    // TODO: Remove this feature flag once the feature is established.
-    trustedForDelegateCallContractsList:
-      process.env.FF_TRUSTED_FOR_DELEGATE_CALL_CONTRACTS_LIST?.toLowerCase() ===
-      'true',
     cacheInFlightRequests:
       process.env.HTTP_CLIENT_CACHE_IN_FLIGHT_REQUESTS?.toLowerCase() ===
       'true',

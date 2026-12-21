@@ -265,18 +265,7 @@ export default (): ReturnType<typeof configuration> => ({
     users: false,
     hookHttpPostEvent: false,
     ownersMaliciousFilter: false,
-    signatureVerification: {
-      api: true,
-      proposal: true,
-    },
-    hashVerification: {
-      api: true,
-      proposal: true,
-    },
-    messageVerification: true,
     ethSign: true,
-    trustedDelegateCall: false,
-    trustedForDelegateCallContractsList: false,
     cacheInFlightRequests: false,
     spaceAuditLog: true,
     mfaStepUp: true,
