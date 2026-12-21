@@ -31,7 +31,6 @@ import {
   getSafeSingletonDeployments,
   getSignerFactoryDeployments,
 } from '#/domain/common/utils/deployments';
-import { execTransactionFromModuleEncoder } from '#/modules/alerts/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
@@ -50,6 +49,7 @@ import { FeatureType } from '#/modules/entitlements/domain/entities/feature.enti
 import { QUOTA_EXCEEDED_ERROR_CODE } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
+import { execTransactionFromModuleEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import { createProxyWithNonceEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/proxy-factory-encoder.builder';
 import { createSignerEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/signer-factory-encoder.builder';
 import { GasPaymentOption } from '#/modules/relay/domain/entities/gas-payment-option.entity';

@@ -523,6 +523,12 @@ export const RootConfigurationSchema = z
       { field: 'CSV_AWS_ACCESS_KEY_ID' },
       { field: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { field: 'BLOCKAID_CLIENT_API_KEY' },
+      // OidcAuthModule reads these when the app starts.
+      { field: 'AUTH0_API_AUDIENCE' },
+      { field: 'AUTH0_CLIENT_ID' },
+      { field: 'AUTH0_CLIENT_SECRET' },
+      { field: 'AUTH0_DOMAIN' },
+      { field: 'AUTH0_REDIRECT_URI' },
       {
         field: 'SAFE_AUTH_SERVICE_BASE_URI',
         requiredWhen: isAuthServiceEnabled,
