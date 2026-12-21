@@ -145,7 +145,8 @@ export class TransactionsController {
     name: 'value',
     required: false,
     type: String,
-    description: 'Filter by transaction value in wei',
+    description:
+      'Filter by transaction value in ether, as a decimal (e.g. 1.5), converted to wei',
   })
   @ApiQuery({
     name: 'nonce',
@@ -400,7 +401,8 @@ export class TransactionsController {
     name: 'value',
     required: false,
     type: String,
-    description: 'Filter by transfer value in wei',
+    description:
+      "Filter by transfer value as a decimal (e.g. 1.5) in the units of token_address, or in ether without it, converted to the token's smallest unit",
   })
   @ApiQuery({
     name: 'token_address',
