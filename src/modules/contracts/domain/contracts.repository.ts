@@ -52,10 +52,14 @@ export class ContractsRepository implements IContractsRepository {
     chainId: string;
     contractAddress: Address;
   }): Promise<boolean> {
-    return await this.isIncludedInTrustedForDelegateCallContractsList({
-      chainId: args.chainId,
-      contractAddress: args.contractAddress,
-    });
+    const trustedContracts = await this.getTrustedForDelegateCallContracts(
+      args.chainId,
+    );
+    return trustedContracts.some(
+      (contract) =>
+        isAddressEqual(contract.address, args.contractAddress) &&
+        contract.trustedForDelegateCall,
+    );
   }
 
   private async getTrustedForDelegateCallContracts(
@@ -95,19 +99,5 @@ export class ContractsRepository implements IContractsRepository {
     }
 
     return contracts;
-  }
-
-  private async isIncludedInTrustedForDelegateCallContractsList(args: {
-    chainId: string;
-    contractAddress: Address;
-  }): Promise<boolean> {
-    const trustedContracts = await this.getTrustedForDelegateCallContracts(
-      args.chainId,
-    );
-    return trustedContracts.some(
-      (contract) =>
-        isAddressEqual(contract.address, args.contractAddress) &&
-        contract.trustedForDelegateCall,
-    );
   }
 }
