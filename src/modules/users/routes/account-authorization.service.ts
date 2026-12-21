@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, type UUID } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { isHex, verifyMessage } from 'viem';
-import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import type {
@@ -14,6 +13,7 @@ import type { AccountAuthorization } from '#/modules/users/domain/entities/accou
 import { AccountAuthorizationRequiredError } from '#/modules/users/domain/errors/account-authorization-required.error';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import {
+  AccountAuthorizationChallengeIdSchema,
   type AccountAuthorizationChallengeResponse,
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
@@ -22,9 +22,6 @@ import { createFreshMfaCheck } from '#/routes/common/auth/elevation.guard';
 import type { HttpRequest } from '#/routes/common/http/http-request.utils';
 
 type AuthorizationContext = Pick<HttpRequest, 'headers' | 'cookies'>;
-
-// Challenge IDs come from randomUUID(), so only v4 is ever valid.
-const ChallengeIdSchema = z.uuidv4();
 
 @Injectable()
 export class AccountAuthorizationService {
@@ -86,7 +83,7 @@ export class AccountAuthorizationService {
       return { method: 'oidc' };
     }
 
-    const id = ChallengeIdSchema.safeParse(
+    const id = AccountAuthorizationChallengeIdSchema.safeParse(
       request.headers[AccountAuthorizationHeader.Challenge.toLowerCase()],
     );
     const signature =
@@ -125,7 +122,7 @@ export class AccountAuthorizationService {
 
   private getBinding(
     request: AuthorizationContext,
-    challengeId: string,
+    challengeId: UUID,
     action: AccountAuthorizationRequest,
   ): string {
     const accessToken = request.cookies?.[ACCESS_TOKEN_COOKIE_NAME];
@@ -150,7 +147,7 @@ export class AccountAuthorizationService {
     request: AuthorizationContext,
     auth: SiweAuthPayload,
     action: AccountAuthorizationRequest,
-    challengeId: string,
+    challengeId: UUID,
     expiresAt: string,
   ): string {
     return [

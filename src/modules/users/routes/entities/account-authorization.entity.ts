@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import type { UUID } from 'node:crypto';
 import { ApiProperty } from '@nestjs/swagger';
 import { z } from 'zod';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
@@ -8,6 +9,11 @@ export const AccountAuthorizationAction = {
   RemoveWallet: 'remove-wallet',
   DeleteAccount: 'delete-account',
 } as const;
+
+// Challenge IDs come from randomUUID(), so only v4 is ever valid.
+export const AccountAuthorizationChallengeIdSchema = z
+  .uuidv4()
+  .transform((id) => id as UUID);
 
 export const AccountAuthorizationRequestSchema = z.discriminatedUnion(
   'action',
@@ -28,8 +34,8 @@ export type AccountAuthorizationRequest = z.infer<
 >;
 
 export class AccountAuthorizationChallengeResponse {
-  @ApiProperty({ format: 'uuid' })
-  challengeId!: string;
+  @ApiProperty({ type: String, format: 'uuid' })
+  challengeId!: UUID;
 
   @ApiProperty({ description: 'Exact message to sign with the current signer' })
   message!: string;
