@@ -138,7 +138,6 @@ const FEATURE_FIXTURES = [
     .with('freeEnabled', true)
     .with('freeValue', 'free')
     .build(),
-  // Internal: configures the subscription, never published.
   featureBuilder()
     .with('key', PAID_FEATURES_ON_TRIAL_FEATURE_KEY)
     .with('type', FeatureType.Binary)
@@ -1406,7 +1405,6 @@ describe('EntitlementsService', () => {
       quota: number | null;
       periodStart: Date;
       status?: ActiveSubscriptionStatus;
-      // Adds the `paid_features_on_trial` row, enabled or not, when set.
       paidFeaturesOnTrial?: boolean;
     }): Promise<MaterializedSubscription> {
       const subscription = materializedSubscriptionBuilder()

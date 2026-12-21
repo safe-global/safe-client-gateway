@@ -4,8 +4,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 /**
  * Seeds the internal `paid_features_on_trial` flag. A subscription sets it
  * through its `FEATURE_PAID_FEATURES_ON_TRIAL` metadata to lift the trial
- * withholding of paid-plan-only features. It configures the subscription and
- * is never published in the API.
+ * withholding of paid-plan-only features.
  */
 export class SeedPaidFeaturesOnTrialFeature1797871466037
   implements MigrationInterface

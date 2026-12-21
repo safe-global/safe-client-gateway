@@ -104,9 +104,6 @@ export function fitsWithinQuota(args: {
  * A trial keeps a paid-plan-only feature its package grants, with a quota of 0:
  * clients still show the feature and say that it starts once the plan is paid.
  * A trial flagged with `paid_features_on_trial` keeps the purchased quota.
- *
- * @param args.subscription - the subscription that holds the workspace's active
- *   slot, or null on the Free plan.
  */
 export function effectiveEntitlement(args: {
   feature: FeatureDefaults;

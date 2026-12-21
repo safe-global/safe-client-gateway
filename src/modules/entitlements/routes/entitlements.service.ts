@@ -1043,7 +1043,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
   /**
    * Logs the keys {@link toEntitlementsResponse} leaves out, once for however
    * many workspaces were resolved: they all read the same catalog. Internal
-   * keys are left out by design, so they are not reported.
+   * keys are skipped: leaving them out is intended.
    */
   private warnUnpublished(resolved: Iterable<ResolvedEntitlements>): void {
     const unpublished = new Set<string>();
