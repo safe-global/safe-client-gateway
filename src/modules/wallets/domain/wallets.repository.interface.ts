@@ -13,6 +13,12 @@ import type { Wallet } from '#/modules/wallets/datasources/entities/wallets.enti
 
 export const IWalletsRepository = Symbol('IWalletsRepository');
 
+export type EncryptedWallet = {
+  userId: number;
+  address: Address;
+  addressIndex: string | null;
+};
+
 export interface IWalletsRepository {
   findOneOrFail(
     where: Array<FindOptionsWhere<Wallet>> | FindOptionsWhere<Wallet>,
@@ -57,5 +63,16 @@ export interface IWalletsRepository {
       walletAddress: Address;
     },
     entityManager: EntityManager | Repository<Wallet>,
+  ): Promise<InsertResult>;
+
+  /** Encrypts outside a transaction, so KMS isn't called while rows are locked. */
+  encrypt(args: {
+    userId: number;
+    walletAddress: Address;
+  }): Promise<EncryptedWallet>;
+
+  insert(
+    wallet: EncryptedWallet,
+    entityManager: EntityManager,
   ): Promise<InsertResult>;
 }

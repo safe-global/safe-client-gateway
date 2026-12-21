@@ -31,6 +31,8 @@ describe('UsersRepository', () => {
   const walletsRepository = {
     findOneByAddress: vi.fn(),
     findOneOrFail: vi.fn(),
+    encrypt: vi.fn(),
+    insert: vi.fn(),
   } as MockedObject<IWalletsRepository>;
   // Passthrough crypto (disabled-like): blind index null, values unchanged, so
   // existing plaintext assertions hold. Encryption + blind-index lookups are
@@ -229,6 +231,57 @@ describe('UsersRepository', () => {
         address: ciphertext,
         addressIndex,
       });
+    });
+  });
+
+  describe('addWalletToUser', () => {
+    it('encrypts the wallet before locking the user', async () => {
+      const userId = faker.number.int({ min: 1 });
+      const authPayload = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      const walletId = faker.number.int({ min: 1 });
+      const encrypted = {
+        userId,
+        address: walletAddress,
+        addressIndex: faker.string.alphanumeric(24),
+      };
+      const entityManager = {
+        findOne: vi
+          .fn()
+          .mockResolvedValueOnce({ id: userId })
+          .mockResolvedValueOnce({ id: faker.number.int({ min: 1 }) }),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      walletsRepository.findOneByAddress.mockResolvedValue(null);
+      walletsRepository.encrypt.mockResolvedValue(encrypted);
+      walletsRepository.insert.mockResolvedValue({
+        identifiers: [{ id: walletId }],
+      } as never);
+      postgresDatabaseService.transaction.mockImplementation((work) => {
+        expect(walletsRepository.encrypt).toHaveBeenCalledWith({
+          userId,
+          walletAddress,
+        });
+        return work(entityManager as unknown as EntityManager);
+      });
+
+      await expect(
+        target.addWalletToUser({
+          walletAddress,
+          authPayload,
+          authorization: {
+            method: 'siwe',
+            binding: faker.string.hexadecimal({ length: 64, prefix: '' }),
+          },
+        }),
+      ).resolves.toEqual({ id: walletId });
+
+      expect(walletsRepository.insert).toHaveBeenCalledWith(
+        encrypted,
+        entityManager,
+      );
     });
   });
 

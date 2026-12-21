@@ -239,6 +239,10 @@ export class UsersRepository implements IUsersRepository {
     await this.assertWalletDoesNotExist(walletAddress);
 
     const userId = getAuthenticatedUserIdOrFail(authPayload);
+    const wallet = await this.walletsRepository.encrypt({
+      userId,
+      walletAddress,
+    });
     return this.postgresDatabaseService.transaction(async (entityManager) => {
       await lockUserForAdminChange(entityManager, userId);
       await this.consumeAccountAuthorization({
@@ -252,11 +256,11 @@ export class UsersRepository implements IUsersRepository {
         authPayload.signer_address,
       );
 
-      const wallet = await this.walletsRepository.create(
-        { userId, walletAddress },
+      const inserted = await this.walletsRepository.insert(
+        wallet,
         entityManager,
       );
-      return { id: wallet.identifiers[0].id };
+      return { id: inserted.identifiers[0].id };
     });
   }
 
