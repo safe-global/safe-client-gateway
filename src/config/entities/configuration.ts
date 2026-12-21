@@ -62,8 +62,9 @@ export default () => ({
       process.env.AUTH_ELEVATION_WINDOW_SECONDS ?? `${30 * 60}`,
       10, // 30 minutes
     ),
-    accountAuthorizationTtlSeconds: Number(
-      process.env.AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS ?? 5 * 60,
+    accountAuthorizationTtlSeconds: Number.parseInt(
+      process.env.AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS ?? `${5 * 60}`,
+      10, // 5 minutes
     ),
     postLoginRedirectUri: process.env.AUTH_POST_LOGIN_REDIRECT_URI,
     accountMutationOrigins: process.env.AUTH_ACCOUNT_MUTATION_ORIGINS?.split(

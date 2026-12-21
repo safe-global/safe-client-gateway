@@ -23,6 +23,7 @@ import type { HttpRequest } from '#/routes/common/http/http-request.utils';
 
 type AuthorizationContext = Pick<HttpRequest, 'headers' | 'cookies'>;
 
+// Challenge IDs come from randomUUID(), so only v4 is ever valid.
 const ChallengeIdSchema = z.uuidv4();
 
 @Injectable()

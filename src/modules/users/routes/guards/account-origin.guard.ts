@@ -20,8 +20,9 @@ export class AccountOriginGuard implements CanActivate {
     const configured = configuration.get<Array<string>>(
       'auth.accountMutationOrigins',
     );
-    const redirect = configuration.get<string>('auth.postLoginRedirectUri');
-    const url = redirect ? URL.parse(redirect) : null;
+    const url = URL.parse(
+      configuration.getOrThrow<string>('auth.postLoginRedirectUri'),
+    );
     const fallback =
       url?.protocol === 'https:' || url?.protocol === 'http:'
         ? [url.origin]

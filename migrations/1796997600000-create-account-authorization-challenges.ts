@@ -6,11 +6,12 @@ export class CreateAccountAuthorizationChallenges1796997600000
 {
   name = 'CreateAccountAuthorizationChallenges1796997600000';
 
-  async up(queryRunner: QueryRunner): Promise<void> {
+  public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       CREATE TABLE "account_authorization_challenges" (
-        "binding" varchar(64) PRIMARY KEY,
-        "expires_at" timestamptz NOT NULL
+        "binding" varchar(64) NOT NULL,
+        "expires_at" timestamptz NOT NULL,
+        CONSTRAINT "PK_account_authorization_challenges_binding" PRIMARY KEY ("binding")
       )
     `);
     await queryRunner.query(`
@@ -19,7 +20,7 @@ export class CreateAccountAuthorizationChallenges1796997600000
     `);
   }
 
-  async down(queryRunner: QueryRunner): Promise<void> {
+  public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query('DROP TABLE "account_authorization_challenges"');
   }
 }

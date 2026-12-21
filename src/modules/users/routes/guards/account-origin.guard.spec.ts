@@ -14,7 +14,7 @@ describe('AccountOriginGuard', () => {
 
   const createGuard = (args: {
     accountMutationOrigins?: Array<string>;
-    postLoginRedirectUri?: string;
+    postLoginRedirectUri: string;
   }): AccountOriginGuard => {
     const configurationService = new FakeConfigurationService();
     configurationService.set(

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { z } from 'zod';
 
+/** Hex SHA-256 digest; the migration's `varchar(64)` must match. */
+export const ACCOUNT_AUTHORIZATION_BINDING_LENGTH = 64;
+
 export const AccountAuthorizationChallengeSchema = z.object({
-  binding: z.string().length(64),
+  binding: z.string().length(ACCOUNT_AUTHORIZATION_BINDING_LENGTH),
   expiresAt: z.date(),
 });
 
