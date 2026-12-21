@@ -50,7 +50,9 @@ import {
   UpdateRoleDto,
   UpdateRoleDtoSchema,
 } from '#/modules/spaces/routes/members/entities/update-role.dto.entity';
+import { SpacesInviteRateLimitGuard } from '#/modules/spaces/routes/members/guards/spaces-invite-rate-limit.guard';
 import { MembersService } from '#/modules/spaces/routes/members/members.service';
+import { InviteEmailLimitExceededExceptionFilter } from '#/modules/users/domain/members/exception-filters/invite-email-limit-exceeded.exception-filter';
 import { TooManyInvitesExceptionFilter } from '#/modules/users/domain/members/exception-filters/too-many-invites.exception-filter';
 import { Auth } from '#/routes/common/auth/auth.decorator';
 import { ElevationGuard } from '#/routes/common/auth/elevation.guard';
@@ -96,9 +98,16 @@ export class MembersController {
       'Authentication required or user not admin or member not active',
   })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Too many invite requests, or the space reached its limit of invitation emails',
+  })
   @Post('/:spaceId/members/invite')
-  @UseGuards(AuthGuard, ElevationGuard)
-  @UseFilters(TooManyInvitesExceptionFilter)
+  @UseGuards(AuthGuard, ElevationGuard, SpacesInviteRateLimitGuard)
+  @UseFilters(
+    TooManyInvitesExceptionFilter,
+    InviteEmailLimitExceededExceptionFilter,
+  )
   public async inviteUser(
     @Auth() authPayload: AuthPayload,
     @Param('spaceId', SpaceIdPipe) spaceId: number,
@@ -199,8 +208,11 @@ export class MembersController {
     summary: 'Renew space invitation',
     description:
       'Renews a pending invitation to a space, refreshing its expiry. ' +
-      'Only space admins can renew, and only pending invitations can be renewed.' +
-      'Note: renewal for email invites also resends the invitation email.',
+      'Only space admins can renew, and only pending invitations can be renewed. ' +
+      'Note: renewal for email invites also resends the invitation email, ' +
+      'unless the invitee was emailed within the resend cooldown or reached ' +
+      'their limit of invitation emails from this space. The invitation is ' +
+      'then still renewed, without an email.',
   })
   @ApiParam({
     name: 'spaceId',
@@ -228,11 +240,13 @@ export class MembersController {
     description: 'Invitation is not in a pending state',
   })
   @ApiTooManyRequestsResponse({
-    description: 'Invitation was renewed recently',
+    description:
+      'Invitation was renewed recently, too many renewal requests, or the space reached its limit of invitation emails',
   })
   @ApiBadRequestResponse({ description: 'Invalid space identifier' })
   @Post('/:spaceId/members/:userId/invite/renew')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, SpacesInviteRateLimitGuard)
+  @UseFilters(InviteEmailLimitExceededExceptionFilter)
   public async renewInvite(
     @Auth() authPayload: AuthPayload,
     @Param('spaceId', SpaceIdPipe) spaceId: number,

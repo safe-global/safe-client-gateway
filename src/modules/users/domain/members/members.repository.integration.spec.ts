@@ -1077,6 +1077,61 @@ describe('MembersRepository', () => {
       expect(invitations[0].userId).toBe(existingUserId);
     });
 
+    it('should return the invitation of each user in input order, emails and wallets mixed', async () => {
+      const inviteExpiresAt = faker.date.future();
+      const { user: owner, authPayload } = await createSiweUser();
+      const space = await dbSpacesRepository.insert({
+        name: nameBuilder(),
+        status: 'ACTIVE',
+      });
+      const spaceId = space.generatedMaps[0].id;
+      await dbMembersRepository.insert({
+        user: owner,
+        space: space.generatedMaps[0],
+        name: nameBuilder(),
+        role: 'ADMIN',
+        status: 'ACTIVE',
+        invitedBy: null,
+      });
+      const emailInvite = (): InviteUserInput => ({
+        type: InviteType.Email,
+        email: EmailAddressSchema.parse(faker.internet.email()),
+        role: 'MEMBER',
+        name: nameBuilder(),
+      });
+      const walletInvite = (): InviteUserInput => ({
+        type: InviteType.Wallet,
+        address: getAddress(faker.finance.ethereumAddress()),
+        role: 'MEMBER',
+        name: nameBuilder(),
+      });
+      const users = faker.helpers.shuffle([
+        emailInvite(),
+        emailInvite(),
+        walletInvite(),
+        walletInvite(),
+      ]);
+
+      const invitations = await membersRepository.inviteUsers({
+        actorUserId: Number(authPayload.sub),
+        spaceId,
+        users,
+        inviteExpiresAt,
+      });
+
+      expect(invitations.map(({ name }) => name)).toEqual(
+        users.map(({ name }) => name),
+      );
+      for (const [index, user] of users.entries()) {
+        if (user.type === InviteType.Email) {
+          const invitee = await dbUserRepo.findOneOrFail({
+            where: { id: invitations[index].userId },
+          });
+          expect(invitee.email).toBe(user.email);
+        }
+      }
+    });
+
     it('should throw an error if the space does not exist', async () => {
       const inviteExpiresAt = faker.date.future();
       const { authPayload } = await createSiweUser();
