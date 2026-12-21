@@ -86,16 +86,7 @@ describe('Get by id - Transactions Controller', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        ethSign: true,
-      },
-    });
-
-    await initApp(testConfiguration);
+    await initApp(configuration);
   });
 
   afterEach(async () => {

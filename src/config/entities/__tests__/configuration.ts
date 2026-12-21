@@ -259,7 +259,6 @@ export default (): ReturnType<typeof configuration> => ({
     authService: false,
     billingService: false,
     ownersMaliciousFilter: false,
-    ethSign: true,
     cacheInFlightRequests: false,
     spaceAuditLog: true,
     mfaStepUp: true,

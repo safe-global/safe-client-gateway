@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { get } from 'lodash';
 import { type Address, concat, getAddress, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
-import type { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -31,10 +28,6 @@ import type { ProposeTransactionDto } from '#/modules/transactions/domain/entiti
 import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { TransactionVerifierHelper } from '#/modules/transactions/routes/helpers/transaction-verifier.helper';
 
-const mockConfigurationService = vi.mocked({
-  getOrThrow: vi.fn(),
-} as MockedObject<IConfigurationService>);
-
 const mockDelegatesRepository = vi.mocked({
   getDelegates: vi.fn(),
 } as MockedObject<DelegatesV3Repository>);
@@ -47,26 +40,21 @@ const mockContractsRepository = vi.mocked({
   isTrustedForDelegateCall: vi.fn(),
 } as MockedObject<IContractsRepository>);
 
+const SIGNATURE_TYPES_EXCEPT_ETH_SIGN = Object.values(SignatureType).filter(
+  (signatureType) => signatureType !== SignatureType.EthSign,
+);
+
 describe('TransactionVerifierHelper', () => {
   let target: TransactionVerifierHelper;
-
-  function initTarget(config: typeof configuration): void {
-    mockConfigurationService.getOrThrow.mockImplementation((key) => {
-      return get(config(), key);
-    });
-
-    target = new TransactionVerifierHelper(
-      mockConfigurationService,
-      mockDelegatesRepository,
-      mockLoggingRepository,
-      mockContractsRepository,
-    );
-  }
 
   beforeEach(() => {
     vi.resetAllMocks();
 
-    initTarget(configuration);
+    target = new TransactionVerifierHelper(
+      mockDelegatesRepository,
+      mockLoggingRepository,
+      mockContractsRepository,
+    );
   });
 
   describe('verifyApiTransaction', () => {
@@ -718,10 +706,7 @@ describe('TransactionVerifierHelper', () => {
         const signature = await getSignature({
           signer: delegate,
           hash: transaction.safeTxHash,
-          signatureType: faker.helpers.arrayElement([
-            SignatureType.Eoa,
-            SignatureType.EthSign,
-          ]),
+          signatureType: SignatureType.Eoa,
         });
         const proposal = proposeTransactionDtoBuilder()
           .with('to', transaction.to)
@@ -1430,18 +1415,7 @@ describe('TransactionVerifierHelper', () => {
       },
     );
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -1494,17 +1468,6 @@ describe('TransactionVerifierHelper', () => {
     });
 
     it('should not throw if the eth_sign signature is an existing signature', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 2, max: 5 }) },
@@ -1625,7 +1588,9 @@ describe('TransactionVerifierHelper', () => {
       const signature = await getSignature({
         signer: sender,
         hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
+        signatureType: faker.helpers.arrayElement(
+          SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+        ),
       });
       const proposal = proposeTransactionDtoBuilder()
         .with('to', transaction.to)
@@ -1728,7 +1693,7 @@ describe('TransactionVerifierHelper', () => {
   });
 
   describe('verifyConfirmation', () => {
-    it.each(Object.values(SignatureType))(
+    it.each(SIGNATURE_TYPES_EXCEPT_ETH_SIGN)(
       'should allow a transaction with %s signature',
       async (signatureType) => {
         const chainId = faker.string.numeric();
@@ -2161,18 +2126,7 @@ describe('TransactionVerifierHelper', () => {
       },
     );
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -2287,6 +2241,9 @@ describe('TransactionVerifierHelper', () => {
             max: signers.length,
           }),
           safe,
+          signatureType: faker.helpers.arrayElement(
+            SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+          ),
         });
 
       expect(() => {

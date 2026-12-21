@@ -13,9 +13,7 @@
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "console": "integratedTerminal",
       "outputCapture": "std",
-      "env": {
-        "FF_ETH_SIGN": "true"
-      }
+      "env": {}
     },
     {
       "type": "node",

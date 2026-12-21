@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { type Address, type Hash, type Hex, isAddressEqual } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import { LogSource } from '#/domain/common/entities/log-source.entity';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { SafeSignature } from '#/domain/common/entities/safe-signature';
@@ -38,21 +37,14 @@ enum ErrorMessage {
 
 @Injectable()
 export class TransactionVerifierHelper {
-  private readonly isEthSignEnabled: boolean;
-
   constructor(
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     @Inject(IDelegatesV3Repository)
     private readonly delegatesV3Repository: IDelegatesV3Repository,
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
     @Inject(IContractsRepository)
     private readonly contractsRepository: IContractsRepository,
-  ) {
-    this.isEthSignEnabled =
-      this.configurationService.getOrThrow('features.ethSign');
-  }
+  ) {}
 
   public verifyApiTransaction(args: {
     chainId: string;
@@ -299,10 +291,7 @@ export class TransactionVerifierHelper {
         },
       );
 
-      if (
-        !(this.isEthSignEnabled || isExisting) &&
-        signature.signatureType === SignatureType.EthSign
-      ) {
+      if (!isExisting && signature.signatureType === SignatureType.EthSign) {
         throw new HttpExceptionNoLog(ErrorMessage.EthSignDisabled, args.code);
       }
 
@@ -370,10 +359,7 @@ export class TransactionVerifierHelper {
       code: args.code,
     });
 
-    if (
-      !this.isEthSignEnabled &&
-      signature.signatureType === SignatureType.EthSign
-    ) {
+    if (signature.signatureType === SignatureType.EthSign) {
       throw new HttpExceptionNoLog(ErrorMessage.EthSignDisabled, args.code);
     }
 

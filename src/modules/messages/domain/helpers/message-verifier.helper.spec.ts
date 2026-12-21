@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { get } from 'lodash';
 import { type Address, getAddress, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
-import type { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -18,32 +15,21 @@ import { messageBuilder } from '#/modules/messages/domain/entities/__tests__/mes
 import { MessageVerifierHelper } from '#/modules/messages/domain/helpers/message-verifier.helper';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 
-const mockConfigurationService = vi.mocked({
-  getOrThrow: vi.fn(),
-} as MockedObject<IConfigurationService>);
-
 const mockLoggingRepository = vi.mocked({
   error: vi.fn(),
 } as MockedObject<ILoggingService>);
 
+const SIGNATURE_TYPES_EXCEPT_ETH_SIGN = Object.values(SignatureType).filter(
+  (signatureType) => signatureType !== SignatureType.EthSign,
+);
+
 describe('MessageVerifierHelper', () => {
   let target: MessageVerifierHelper;
-
-  function initTarget(config: typeof configuration): void {
-    mockConfigurationService.getOrThrow.mockImplementation((key) => {
-      return get(config(), key);
-    });
-
-    target = new MessageVerifierHelper(
-      mockConfigurationService,
-      mockLoggingRepository,
-    );
-  }
 
   beforeEach(() => {
     vi.resetAllMocks();
 
-    initTarget(configuration);
+    target = new MessageVerifierHelper(mockLoggingRepository);
   });
 
   describe('verifyCreation', () => {
@@ -71,6 +57,9 @@ describe('MessageVerifierHelper', () => {
             max: signers.length,
           }),
           safe,
+          signatureType: faker.helpers.arrayElement(
+            SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+          ),
         });
 
       expect(() => {
@@ -133,18 +122,7 @@ describe('MessageVerifierHelper', () => {
       });
     });
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -345,6 +323,7 @@ describe('MessageVerifierHelper', () => {
           chainId,
           signers: [signer],
           safe,
+          signatureType: SignatureType.Eoa,
         });
       safe.owners = [getAddress(faker.finance.ethereumAddress())];
       expect(() => {
@@ -396,6 +375,9 @@ describe('MessageVerifierHelper', () => {
             max: signers.length,
           }),
           safe,
+          signatureType: faker.helpers.arrayElement(
+            SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+          ),
         });
 
       expect(() => {
@@ -511,18 +493,7 @@ describe('MessageVerifierHelper', () => {
       });
     });
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -727,6 +698,7 @@ describe('MessageVerifierHelper', () => {
           chainId,
           signers: [signer],
           safe,
+          signatureType: SignatureType.Eoa,
         });
       safe.owners = [getAddress(faker.finance.ethereumAddress())];
 

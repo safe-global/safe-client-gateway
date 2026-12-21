@@ -90,16 +90,7 @@ describe('Propose transaction - Transactions Controller', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        ethSign: true,
-      },
-    });
-
-    await initApp(testConfiguration);
+    await initApp(configuration);
   });
 
   afterEach(async () => {
@@ -1536,16 +1527,7 @@ describe('Propose transaction - Transactions Controller', () => {
       expect(loggingService.error).not.toHaveBeenCalled();
     });
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => ({
-        ...defaultConfiguration,
-        features: {
-          ...defaultConfiguration.features,
-          ethSign: false,
-        },
-      });
-      await initApp(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chain = chainBuilder().build();
       const privateKey = generatePrivateKey();
       const signer = privateKeyToAccount(privateKey);
@@ -1614,15 +1596,6 @@ describe('Propose transaction - Transactions Controller', () => {
     });
 
     it('should not throw if the eth_sign signature is an existing signature', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => ({
-        ...defaultConfiguration,
-        features: {
-          ...defaultConfiguration.features,
-          ethSign: false,
-        },
-      });
-      await initApp(testConfiguration);
       const chain = chainBuilder().build();
       const signers = Array.from(
         { length: faker.number.int({ min: 2, max: 5 }) },

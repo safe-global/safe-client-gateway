@@ -98,11 +98,8 @@ describe('PolicyConfigurationRequestVerifier', () => {
     mockDelegates([]);
   });
 
-  function verifierWith(
-    args: { ethSign: boolean } = { ethSign: true },
-  ): PolicyConfigurationRequestVerifier {
+  function verifierWith(): PolicyConfigurationRequestVerifier {
     const configurationService = new FakeConfigurationService();
-    configurationService.set('features.ethSign', args.ethSign);
     configurationService.set('policies.indexerLagSeconds', indexerLagSeconds);
     return new PolicyConfigurationRequestVerifier(
       safeRepository as MockedObject<ISafeRepository>,
@@ -265,30 +262,14 @@ describe('PolicyConfigurationRequestVerifier', () => {
       await expect(verify({ safe, transaction })).resolves.toBeUndefined();
     });
 
-    it('should accept an eth_sign confirmation when eth_sign is enabled', async () => {
+    it('should not count an eth_sign confirmation', async () => {
       const safe = aSafe();
       const transaction = await aQueuedRequest(safe, {
         signatureType: SignatureType.EthSign,
       });
       mockUpstream(safe, transaction);
 
-      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-    });
-
-    it('should not count an eth_sign confirmation when eth_sign is disabled', async () => {
-      const safe = aSafe();
-      const transaction = await aQueuedRequest(safe, {
-        signatureType: SignatureType.EthSign,
-      });
-      mockUpstream(safe, transaction);
-
-      await expect(
-        verify({
-          safe,
-          transaction,
-          verifier: verifierWith({ ethSign: false }),
-        }),
-      ).rejects.toThrow(notSigned);
+      await expect(verify({ safe, transaction })).rejects.toThrow(notSigned);
     });
 
     it.each([SignatureType.ContractSignature, SignatureType.ApprovedHash])(

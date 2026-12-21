@@ -531,7 +531,6 @@ export default () => ({
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
-    ethSign: process.env.FF_ETH_SIGN?.toLowerCase() === 'true',
     cacheInFlightRequests:
       process.env.HTTP_CLIENT_CACHE_IN_FLIGHT_REQUESTS?.toLowerCase() ===
       'true',
