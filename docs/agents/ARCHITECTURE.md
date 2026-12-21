@@ -187,8 +187,7 @@ Cache invalidation is event-driven.
 The Transaction Service publishes events to an AMQP topic exchange; CGW's `queues` module binds its queue to it with routing key `#` and subscribes and hands each message to `HooksRepository` (`src/modules/hooks/domain/hooks.repository.ts`), which parses it against `EventSchema` and delegates to `EventCacheHelper` (`src/modules/hooks/domain/helpers/event-cache.helper.ts`).
 `EventCacheHelper` maps each event type (`PENDING_MULTISIG_TRANSACTION`, `EXECUTED_MULTISIG_TRANSACTION`, `INCOMING_TOKEN`, `CHAIN_UPDATE`, and so on) to targeted deletes: the specific repository `clear*` calls that event affects, each of which ultimately calls `cacheService.deleteByKey`.
 An executed multisig transaction, for example, clears the safe's collectibles, transfers, multisig transactions and Safe info in one pass.
-A same-effect HTTP fallback exists at `POST /hooks/events` (`src/modules/hooks/routes/hooks.controller.ts`, guarded by `BasicAuthGuard`), gated by the `features.hookHttpPostEvent` flag.
-Config Service events (`CHAIN_UPDATE`, `SAFE_APPS_UPDATE`) always use this endpoint; the flag only gates Transaction Service events.
+A same-effect HTTP fallback exists at `POST /hooks/events` (`src/modules/hooks/routes/hooks.controller.ts`, guarded by `BasicAuthGuard`).
 
 ## Persistence
 
@@ -227,7 +226,7 @@ The message's `domain` and the authority of its `uri` are checked against `auth.
 
 A successful login sets a JWT in an `httpOnly` cookie named `access_token` (`ACCESS_TOKEN_COOKIE_NAME`, `src/modules/auth/utils/auth-cookie.utils.ts`); `secure` is always `true`, and `sameSite` is `lax` in production, `none` otherwise.
 The signing algorithm is pinned to `HS256` (`JWT_HS_ALGORITHM`, `src/datasources/jwt/jwt.service.ts`) for both `sign` and `verify` — a token asserting any other algorithm is rejected.
-OIDC login (Auth0) is a separate, feature-flagged path (`src/modules/auth/oidc/`) that verifies ID tokens against Auth0's JWKS endpoint via `createRemoteJWKSet`, with the key set cached and cooldown-limited per `auth.auth0.jwksCacheMaxAgeMs`/`jwksCooldownMs`.
+OIDC login (Auth0) is a separate path (`src/modules/auth/oidc/`) that verifies ID tokens against Auth0's JWKS endpoint via `createRemoteJWKSet`, with the key set cached and cooldown-limited per `auth.auth0.jwksCacheMaxAgeMs`/`jwksCooldownMs`.
 Within it, `src/modules/auth/oidc/auth0/` keeps the same datasource/domain split as a feature module: a datasource (`auth0-api.service.ts`) calls Auth0's token endpoint, and a domain layer (`auth0.repository.ts`, `auth0-token.verifier.ts`) owns verification.
 The post-login redirect target that flow ends on is itself Zod-validated with `RedirectUrlSchema` (`src/modules/auth/oidc/routes/oidc-auth.controller.ts`), then checked same-origin against `auth.allowedRedirectDomain` before falling back to the configured `auth.postLoginRedirectUri` (`src/modules/auth/utils/auth-redirect.helper.ts`).
 
@@ -241,7 +240,6 @@ Guard inventory:
 | --- | --- | --- |
 | `AuthGuard` / `OptionalAuthGuard` | User-facing routes | Verifies the `access_token` cookie JWT; the optional variant lets the request through when no cookie is present |
 | `BasicAuthGuard` | Internal/service endpoints (e.g. `POST /hooks/events`) | A static shared credential compared against `Basic <token>` |
-| `TenderlySignatureGuard` | Tenderly alert webhooks | HMAC-SHA256 over the request body and timestamp, compared with `crypto.timingSafeEqual` |
 | `RateLimitGuard` subclasses (e.g. `OidcAuthRateLimitGuard`) | Any route they are applied to | Per-route/IP counter in the cache service, 429 once the configured window's max is exceeded |
 | `CaptchaGuard` | Routes gated by `captcha.enabled` | Verifies a Cloudflare Turnstile token from the `x-captcha-token` header |
 
@@ -288,7 +286,7 @@ The rest of the codebase asks its manager for "the client for this chain" rather
 | Coingecko | Fiat prices for native coins and tokens; requests are batched and chunked (`src/modules/balances/datasources/coingecko-api.service.ts`) |
 | Zerion | Wallet/Safe positions and portfolio data (`src/modules/zerion/`, `src/modules/positions/`) |
 | Blockaid | Address and transaction threat analysis (`src/modules/safe-shield/threat-analysis/blockaid`) |
-| Tenderly | Transaction simulation and alert webhooks, HMAC-verified (`src/modules/alerts/`) |
+| Tenderly | Transaction simulation for relay (`src/modules/relay/datasources/`) |
 | AWS KMS | Field-level encryption and asymmetric signing (`src/datasources/kms/`) |
 | AWS S3 | CSV export and targeted-messaging file storage (`src/datasources/storage/`) |
 | AWS SES | Transactional email (`src/modules/email/ses/`) |

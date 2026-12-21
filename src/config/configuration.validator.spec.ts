@@ -18,14 +18,17 @@ describe('Configuration validator', () => {
     AUTH_TOKEN: faker.string.uuid(),
     AUTH_POST_LOGIN_REDIRECT_URI: faker.internet.url(),
     AUTH_ALLOWED_SIWE_DOMAINS: faker.internet.domainName(),
+    AUTH0_API_AUDIENCE: faker.internet.url(),
+    AUTH0_CLIENT_ID: faker.string.alphanumeric(32),
+    AUTH0_CLIENT_SECRET: faker.string.alphanumeric(64),
+    AUTH0_DOMAIN: faker.internet.domainName(),
+    AUTH0_REDIRECT_URI: faker.internet.url(),
     AWS_ACCESS_KEY_ID: faker.string.uuid(),
     AWS_KMS_ENCRYPTION_KEY_ID: faker.string.uuid(),
     AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
     AWS_REGION: faker.string.alphanumeric(),
-    ALERTS_PROVIDER_SIGNING_KEY: faker.string.uuid(),
-    ALERTS_PROVIDER_API_KEY: faker.string.uuid(),
-    ALERTS_PROVIDER_ACCOUNT: faker.string.alphanumeric(),
-    ALERTS_PROVIDER_PROJECT: faker.string.alphanumeric(),
+    AWS_SES_FROM_EMAIL: faker.internet.email(),
+    AWS_WEB_IDENTITY_TOKEN_FILE: `/var/run/secrets/${faker.string.alphanumeric(8)}/token`,
     EXPIRATION_DEVIATE_PERCENT: faker.number.int({ min: 0, max: 100 }),
     FINGERPRINT_ENCRYPTION_KEY: faker.string.uuid(),
     INFURA_API_KEY: faker.string.uuid(),
@@ -163,10 +166,6 @@ describe('Configuration validator', () => {
       ...JSON.parse(fakeJson()),
       AUTH_TOKEN: faker.string.uuid(),
       LOG_LEVEL: faker.word.words(),
-      ALERTS_PROVIDER_SIGNING_KEY: faker.string.uuid(),
-      ALERTS_PROVIDER_API_KEY: faker.string.uuid(),
-      ALERTS_PROVIDER_ACCOUNT: faker.string.alphanumeric(),
-      ALERTS_PROVIDER_PROJECT: faker.string.alphanumeric(),
       EXPIRATION_DEVIATE_PERCENT: faker.number.int({ min: 0, max: 100 }),
       FINGERPRINT_ENCRYPTION_KEY: faker.string.uuid(),
       INFURA_API_KEY: faker.string.uuid(),
@@ -218,10 +217,6 @@ describe('Configuration validator', () => {
       AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
       AWS_REGION: faker.lorem.word(),
       LOG_LEVEL: faker.helpers.arrayElement(['error', 'warn', 'info']),
-      ALERTS_PROVIDER_SIGNING_KEY: faker.string.uuid(),
-      ALERTS_PROVIDER_API_KEY: faker.string.uuid(),
-      ALERTS_PROVIDER_ACCOUNT: faker.string.alphanumeric(),
-      ALERTS_PROVIDER_PROJECT: faker.string.alphanumeric(),
       EXPIRATION_DEVIATE_PERCENT: faker.number.int({ min: 0, max: 100 }),
       FINGERPRINT_ENCRYPTION_KEY: faker.string.uuid(),
       INFURA_API_KEY: faker.string.uuid(),
@@ -254,57 +249,77 @@ describe('Configuration validator', () => {
       { key: 'CSV_AWS_ACCESS_KEY_ID' },
       { key: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { key: 'BLOCKAID_CLIENT_API_KEY' },
+      { key: 'AWS_WEB_IDENTITY_TOKEN_FILE' },
     ])(`should require $key configuration in ${env} environment`, ({ key }) => {
       process.env.NODE_ENV = 'production';
       const config = { ...omit(validConfiguration, key), CGW_ENV: env };
       expect(() =>
         configurationValidator(config, RootConfigurationSchema),
       ).toThrow(
-        `Configuration is invalid: ${key} is required in production and staging environments`,
-      );
-    });
-
-    it(`should require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is enabled in ${env} environment`, () => {
-      process.env.NODE_ENV = 'production';
-      const config = {
-        ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
-        CGW_ENV: env,
-        FF_SES_EMAIL: 'true',
-      };
-
-      expect(() =>
-        configurationValidator(config, RootConfigurationSchema),
-      ).toThrow(
-        `Configuration is invalid: AWS_WEB_IDENTITY_TOKEN_FILE is required in production and staging environments when SES email is enabled`,
-      );
-    });
-
-    it(`should not require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is disabled in ${env} environment`, () => {
-      process.env.NODE_ENV = 'production';
-      const config = {
-        ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
-        CGW_ENV: env,
-        FF_SES_EMAIL: 'false',
-      };
-
-      expect(configurationValidator(config, RootConfigurationSchema)).toBe(
-        config,
+        new RegExp(
+          `${key} .*is required in production and staging environments`,
+        ),
       );
     });
   });
 
-  it('should not require AWS_WEB_IDENTITY_TOKEN_FILE when SES email is enabled outside staging and production', () => {
+  it('should accept static SES keys instead of AWS_WEB_IDENTITY_TOKEN_FILE outside staging and production', () => {
     process.env.NODE_ENV = 'production';
     const config = {
       ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
+      SES_AWS_ACCESS_KEY_ID: faker.string.uuid(),
+      SES_AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
       CGW_ENV: 'development',
-      FF_SES_EMAIL: 'true',
     };
 
     expect(configurationValidator(config, RootConfigurationSchema)).toBe(
       config,
     );
   });
+
+  describe.each(['development', 'staging', 'production'])(
+    'startup configuration in %s environment',
+    (cgwEnv) => {
+      beforeEach(() => {
+        process.env.NODE_ENV = 'production';
+      });
+
+      describe.each([
+        'AUTH0_API_AUDIENCE',
+        'AUTH0_CLIENT_ID',
+        'AUTH0_CLIENT_SECRET',
+        'AUTH0_DOMAIN',
+        'AUTH0_REDIRECT_URI',
+        'AWS_SES_FROM_EMAIL',
+      ])('%s', (key) => {
+        it('should be required', () => {
+          const config = { ...omit(validConfiguration, key), CGW_ENV: cgwEnv };
+          expect(() =>
+            configurationValidator(config, RootConfigurationSchema),
+          ).toThrow(new RegExp(`${key} .*is required`));
+        });
+
+        it('should reject an empty string', () => {
+          const config = { ...validConfiguration, [key]: '', CGW_ENV: cgwEnv };
+          expect(() =>
+            configurationValidator(config, RootConfigurationSchema),
+          ).toThrow(new RegExp(`${key} .*is required`));
+        });
+      });
+
+      it('should require SES credentials', () => {
+        const config = {
+          ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
+          CGW_ENV: cgwEnv,
+        };
+        expect(() =>
+          configurationValidator(config, RootConfigurationSchema),
+        ).toThrow(
+          'AWS_WEB_IDENTITY_TOKEN_FILE AWS credentials are required for SES email',
+        );
+      });
+    },
+  );
 
   describe('BILLING_WEBHOOK_JWT_PRIVATE_KEY', () => {
     it.each(['production', 'staging'])(
@@ -673,13 +688,6 @@ describe('Configuration validator', () => {
         ...validConfiguration,
         AUTH0_DOMAIN: faker.internet.domainName(),
       };
-      expect(() =>
-        configurationValidator(config, RootConfigurationSchema),
-      ).not.toThrow();
-    });
-
-    it('should accept missing AUTH0_DOMAIN (optional)', () => {
-      const config = omit(validConfiguration, 'AUTH0_DOMAIN');
       expect(() =>
         configurationValidator(config, RootConfigurationSchema),
       ).not.toThrow();

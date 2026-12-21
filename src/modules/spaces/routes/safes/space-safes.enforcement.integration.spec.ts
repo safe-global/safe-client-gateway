@@ -64,8 +64,6 @@ describe('Safe seat enforcement', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         // Off on purpose: enforcement must not need the billing integration,
         // which is why `SubscriptionSyncModule` is separate.
         billingService: false,

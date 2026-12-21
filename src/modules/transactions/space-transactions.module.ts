@@ -17,11 +17,8 @@ import { UsersModule } from '#/modules/users/users.module';
 import { WalletsModule } from '#/modules/wallets/wallets.module';
 
 /**
- * The transaction queue of a Space, kept apart from `TransactionsModule`
- * because that module is unconditional and `SpacesModule` is not: importing
- * `SpacesModule` from there would serve its controllers even with
- * `features.users` off. `AppModule` registers this one alongside
- * `SpacesModule`.
+ * The transaction queue of a Space, kept apart from `TransactionsModule` so
+ * that module does not depend on `SpacesModule`.
  *
  * `AuthGuard` resolves `IAuthRepository` here, `SpaceIdPipe`
  * `ISpacesRepository`, `assertMember` `IMembersRepository`, and the "sign"

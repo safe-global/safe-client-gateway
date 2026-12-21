@@ -59,11 +59,6 @@ describe('AddressBooksController tags', () => {
           },
         },
       },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
     });
 
     const moduleFixture = await createTestModule({

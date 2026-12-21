@@ -67,8 +67,6 @@ describe('Safe address encryption', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: false,
       },
       encryption: {

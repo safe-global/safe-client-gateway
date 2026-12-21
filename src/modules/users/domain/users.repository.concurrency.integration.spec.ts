@@ -3,9 +3,10 @@
 import { faker } from '@faker-js/faker';
 import { ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { DataSource, type QueryRunner } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
+import { waitUntilBlockedBy } from '#/__tests__/util/wait-until-blocked-by';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
@@ -30,8 +31,6 @@ import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
 import { WalletsRepository } from '#/modules/wallets/domain/wallets.repository';
-
-const LOCK_POLL_INTERVAL_MS = 10;
 
 const mockLoggingService = {
   debug: vi.fn(),
@@ -218,41 +217,6 @@ describe('UsersRepository concurrency', () => {
     return result.identifiers[0].id as Member['id'];
   };
 
-  // Throws if `call` settles or the test aborts before it waits on `holder`'s lock.
-  const waitUntilBlockedBy = async (
-    holder: QueryRunner,
-    call: Promise<unknown>,
-    signal: AbortSignal,
-  ): Promise<void> => {
-    const [{ pid }]: Array<{ pid: number }> = await holder.query(
-      'SELECT pg_backend_pid() AS pid',
-    );
-    let settled = false;
-    call.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    while (!settled) {
-      signal.throwIfAborted();
-      const rows: Array<{ count: number }> = await dataSource.query(
-        `SELECT count(*)::int AS count FROM pg_stat_activity
-         WHERE $1 = ANY(pg_blocking_pids(pid))`,
-        [pid],
-      );
-      if (rows[0].count > 0) {
-        return;
-      }
-      await new Promise((resolve) =>
-        setTimeout(resolve, LOCK_POLL_INTERVAL_MS),
-      );
-    }
-    throw new Error('The call finished without waiting on the lock.');
-  };
-
   it('waits for an in-flight admin change before deciding', async ({
     signal,
   }) => {
@@ -280,7 +244,12 @@ describe('UsersRepository concurrency', () => {
       await queryRunner.manager.delete(Member, coAdminMemberId);
 
       deletion = usersRepository.delete(authPayload, authorization);
-      await waitUntilBlockedBy(queryRunner, deletion, signal);
+      await waitUntilBlockedBy({
+        dataSource,
+        holder: queryRunner,
+        call: deletion,
+        signal,
+      });
 
       await queryRunner.commitTransaction();
     } finally {
@@ -325,7 +294,12 @@ describe('UsersRepository concurrency', () => {
       });
 
       deletion = usersRepository.delete(authPayload, authorization);
-      await waitUntilBlockedBy(queryRunner, deletion, signal);
+      await waitUntilBlockedBy({
+        dataSource,
+        holder: queryRunner,
+        call: deletion,
+        signal,
+      });
 
       await queryRunner.commitTransaction();
     } finally {
@@ -377,7 +351,12 @@ describe('UsersRepository concurrency', () => {
         userId,
         role: 'ADMIN',
       });
-      await waitUntilBlockedBy(queryRunner, promotion, signal);
+      await waitUntilBlockedBy({
+        dataSource,
+        holder: queryRunner,
+        call: promotion,
+        signal,
+      });
 
       await queryRunner.commitTransaction();
     } finally {
@@ -430,7 +409,12 @@ describe('UsersRepository concurrency', () => {
         });
 
         change = act({ authPayload, authorization, walletAddress });
-        await waitUntilBlockedBy(queryRunner, change, signal);
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: change,
+          signal,
+        });
 
         await queryRunner.commitTransaction();
       } finally {
@@ -490,7 +474,12 @@ describe('UsersRepository concurrency', () => {
         await queryRunner.manager.delete(Member, actorMemberId);
 
         change = act({ actorUserId, userId: coAdminUserId, spaceId });
-        await waitUntilBlockedBy(queryRunner, change, signal);
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: change,
+          signal,
+        });
 
         await queryRunner.commitTransaction();
       } finally {

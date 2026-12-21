@@ -78,10 +78,6 @@ describe('Transactions History Controller - Imitation Transactions', () => {
           echoLimit,
         },
       },
-      features: {
-        ...configuration().features,
-        improvedAddressPoisoning: true,
-      },
     });
 
     const moduleFixture = await createTestModule({

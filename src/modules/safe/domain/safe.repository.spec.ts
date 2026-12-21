@@ -95,17 +95,17 @@ describe('SafeRepository', () => {
   let repository: SafeRepository;
   const maxSequentialPages = 5;
 
-  function createRepository(opts?: { usersEnabled?: boolean }): SafeRepository {
+  beforeEach(() => {
+    vi.resetAllMocks();
     mockConfigurationService.getOrThrow.mockImplementation((key: string) => {
       if (key === 'safeConfig.safes.maxSequentialPages') {
         return maxSequentialPages;
       }
-      if (key === 'features.users') {
-        return opts?.usersEnabled ?? false;
-      }
       throw new Error(`Unexpected key: ${key}`);
     });
-    return new SafeRepository(
+    mockTransactionApiManager.getApi.mockResolvedValue(mockTransactionApi);
+    mockSpaceSafesRepository.findSpaceIdsBySafe.mockResolvedValue([]);
+    repository = new SafeRepository(
       mockTransactionApiManager,
       mockLoggingService,
       mockChainsRepository,
@@ -114,12 +114,6 @@ describe('SafeRepository', () => {
       mockSafeQueueService,
       mockSpaceSafesRepository,
     );
-  }
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-    mockTransactionApiManager.getApi.mockResolvedValue(mockTransactionApi);
-    repository = createRepository();
   });
 
   describe('getSafesByOwnerV2', () => {
@@ -1365,7 +1359,6 @@ describe('SafeRepository', () => {
     });
 
     it('should clear the queue of every Space holding the Safe', async () => {
-      const repo = createRepository({ usersEnabled: true });
       const tx = multisigTransactionBuilder().with('safe', safeAddress).build();
       const spaceIds = faker.helpers.multiple(
         () => faker.number.int({ min: 1 }),
@@ -1377,7 +1370,7 @@ describe('SafeRepository', () => {
       mockSafeQueueService.deleteTransaction.mockResolvedValue(undefined);
       mockSpaceSafesRepository.findSpaceIdsBySafe.mockResolvedValue(spaceIds);
 
-      await repo.deleteTransaction({
+      await repository.deleteTransaction({
         chainId,
         safeTxHash: tx.safeTxHash,
         signature: faker.string.hexadecimal({ length: 16 }),
@@ -1481,7 +1474,6 @@ describe('SafeRepository', () => {
     });
 
     it('should clear the queue of every Space holding the Safe', async () => {
-      const repo = createRepository({ usersEnabled: true });
       const safe = safeBuilder().with('address', safeAddress).build();
       const proposeTransactionDto = proposeTransactionDtoBuilder().build();
       const spaceIds = faker.helpers.multiple(
@@ -1497,7 +1489,7 @@ describe('SafeRepository', () => {
       );
       mockSpaceSafesRepository.findSpaceIdsBySafe.mockResolvedValue(spaceIds);
 
-      await repo.proposeTransaction({
+      await repository.proposeTransaction({
         chainId,
         safeAddress,
         proposeTransactionDto,
@@ -1753,7 +1745,6 @@ describe('SafeRepository', () => {
     });
 
     it('should clear the queue of every Space holding the Safe', async () => {
-      const repo = createRepository({ usersEnabled: true });
       const safe = safeBuilder().with('address', safeAddress).build();
       const queueTx = safeQueueMultisigTransactionBuilder()
         .with('chainId', chainId)
@@ -1771,7 +1762,7 @@ describe('SafeRepository', () => {
       mockSafeQueueService.postConfirmation.mockResolvedValue();
       mockSpaceSafesRepository.findSpaceIdsBySafe.mockResolvedValue(spaceIds);
 
-      await repo.addConfirmation({
+      await repository.addConfirmation({
         chainId,
         safeTxHash: queueTx.safeTxHash,
         addConfirmationDto: {
@@ -1963,14 +1954,13 @@ describe('SafeRepository', () => {
     const address = getAddress(faker.finance.ethereumAddress());
 
     it('should clear the queue of every Space holding the Safe', async () => {
-      const repo = createRepository({ usersEnabled: true });
       const spaceIds = faker.helpers.multiple(
         () => faker.number.int({ min: 1 }),
         { count: { min: 1, max: 3 } },
       );
       mockSpaceSafesRepository.findSpaceIdsBySafe.mockResolvedValue(spaceIds);
 
-      await repo.clearSpaceTransactionQueues({ chainId, address });
+      await repository.clearSpaceTransactionQueues({ chainId, address });
 
       expect(
         mockSpaceSafesRepository.findSpaceIdsBySafe,
@@ -1983,17 +1973,6 @@ describe('SafeRepository', () => {
           mockSafeQueueService.clearSpaceTransactionQueue,
         ).toHaveBeenCalledWith({ spaceId });
       }
-    });
-
-    it('should not look up Spaces while the Space queue is not served', async () => {
-      await repository.clearSpaceTransactionQueues({ chainId, address });
-
-      expect(
-        mockSpaceSafesRepository.findSpaceIdsBySafe,
-      ).not.toHaveBeenCalled();
-      expect(
-        mockSafeQueueService.clearSpaceTransactionQueue,
-      ).not.toHaveBeenCalled();
     });
   });
 

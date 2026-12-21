@@ -71,11 +71,6 @@ describe('SpacesController GET /v1/spaces/:id access', () => {
             },
           },
         },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
-          users: true,
-        },
       }),
       overridePostgresV2: false,
       cacheKeyPrefix: testDatabaseName,

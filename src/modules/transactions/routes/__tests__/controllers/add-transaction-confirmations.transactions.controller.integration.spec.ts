@@ -112,16 +112,7 @@ describe('Add transaction confirmations - Transactions Controller', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        ethSign: true,
-      },
-    });
-
-    await initApp(testConfiguration);
+    await initApp(configuration);
   });
 
   afterEach(async () => {
@@ -144,7 +135,11 @@ describe('Add transaction confirmations - Transactions Controller', () => {
       });
   });
 
-  it.each(Object.values(SignatureType))(
+  it.each(
+    Object.values(SignatureType).filter(
+      (signatureType) => signatureType !== SignatureType.EthSign,
+    ),
+  )(
     'should confirm a transaction with a %s signature and return the updated transaction',
     async (signatureType) => {
       const chain = chainBuilder().build();
@@ -667,16 +662,7 @@ describe('Add transaction confirmations - Transactions Controller', () => {
       expect(loggingService.error).not.toHaveBeenCalled();
     });
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => ({
-        ...defaultConfiguration,
-        features: {
-          ...defaultConfiguration.features,
-          ethSign: false,
-        },
-      });
-      await initApp(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chain = chainBuilder().build();
       const privateKey = generatePrivateKey();
       const signer = privateKeyToAccount(privateKey);

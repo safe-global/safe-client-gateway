@@ -45,17 +45,8 @@ describe('Notifications Controller V2', () => {
   let notificationsRepository: MockedObject<INotificationsRepositoryV2>;
 
   beforeAll(async () => {
-    const defaultConfiguration = configuration();
-    const testConfiguration = (): typeof defaultConfiguration => ({
-      ...defaultConfiguration,
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-      },
-    });
-
     const moduleFixture = await createTestModule({
-      config: testConfiguration,
+      config: configuration,
       modules: [
         {
           originalModule: NotificationsRepositoryV2Module,

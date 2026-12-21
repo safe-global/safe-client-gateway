@@ -255,36 +255,14 @@ export default (): ReturnType<typeof configuration> => ({
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },
   features: {
-    email: false,
-    sesEmail: false,
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
     debugLogs: false,
     configHooksDebugLogs: false,
-    auth: false,
     authService: false,
-    oidc_auth: false,
     billingService: false,
-    users: false,
-    hookHttpPostEvent: false,
-    improvedAddressPoisoning: false,
     ownersMaliciousFilter: false,
-    signatureVerification: {
-      api: true,
-      proposal: true,
-    },
-    hashVerification: {
-      api: true,
-      proposal: true,
-    },
-    messageVerification: true,
-    ethSign: true,
-    trustedDelegateCall: false,
-    trustedForDelegateCallContractsList: false,
-    filterValueParsing: false,
-    vaultTransactionsMapping: false,
-    lifiTransactionsMapping: false,
     cacheInFlightRequests: false,
     spaceAuditLog: true,
     mfaStepUp: true,
@@ -589,6 +567,12 @@ export default (): ReturnType<typeof configuration> => ({
     maxInvites: faker.number.int({ min: 5, max: 10 }),
     invite: {
       ttlMs: faker.number.int({ min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
+      emails: {
+        maxPerWorkspace: faker.number.int({ min: 100, max: 200 }),
+        cooldownSeconds: faker.number.int({ min: 30, max: 120 }),
+        maxPerInvitee: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
     },
     rateLimit: {
       creation: {
@@ -604,6 +588,10 @@ export default (): ReturnType<typeof configuration> => ({
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
       transactionNotes: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+      invites: {
         max: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },

@@ -88,6 +88,46 @@ function validateFieldEncryptionConfig(
   }
 }
 
+// OidcAuthModule and SesEmailModule always load and read these when the app
+// starts, so they are required in every environment, deployed or not.
+function validateStartupConfig(
+  config: {
+    AUTH0_API_AUDIENCE?: string;
+    AUTH0_CLIENT_ID?: string;
+    AUTH0_CLIENT_SECRET?: string;
+    AUTH0_DOMAIN?: string;
+    AUTH0_REDIRECT_URI?: string;
+    AWS_SES_FROM_EMAIL?: string;
+    AWS_WEB_IDENTITY_TOKEN_FILE?: string;
+    SES_AWS_ACCESS_KEY_ID?: string;
+    SES_AWS_SECRET_ACCESS_KEY?: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  for (const field of [
+    'AUTH0_API_AUDIENCE',
+    'AUTH0_CLIENT_ID',
+    'AUTH0_CLIENT_SECRET',
+    'AUTH0_DOMAIN',
+    'AUTH0_REDIRECT_URI',
+    'AWS_SES_FROM_EMAIL',
+  ] as const) {
+    if (!config[field]) {
+      ctx.addIssue({ code: 'custom', message: 'is required', path: [field] });
+    }
+  }
+  const hasStaticSesCredentials =
+    !!config.SES_AWS_ACCESS_KEY_ID && !!config.SES_AWS_SECRET_ACCESS_KEY;
+  if (!(config.AWS_WEB_IDENTITY_TOKEN_FILE || hasStaticSesCredentials)) {
+    ctx.addIssue({
+      code: 'custom',
+      message:
+        'AWS credentials are required for SES email: set AWS_WEB_IDENTITY_TOKEN_FILE, or SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY',
+      path: ['AWS_WEB_IDENTITY_TOKEN_FILE'],
+    });
+  }
+}
+
 const DomainSchema = z.string().refine(
   (val) => {
     try {
@@ -166,7 +206,6 @@ export const RootConfigurationSchema = z
     KMS_AWS_WEB_IDENTITY_TOKEN_FILE: z.string().optional(),
     SES_AWS_ACCESS_KEY_ID: z.string().optional(),
     SES_AWS_SECRET_ACCESS_KEY: z.string().optional(),
-    FF_SES_EMAIL: z.string().optional(),
     FF_AUTH_SERVICE: z.string().optional(),
     FF_BILLING_SERVICE: z.string().optional(),
     FF_MFA_STEP_UP: z.string().optional(),
@@ -453,6 +492,32 @@ export const RootConfigurationSchema = z
     TARGETED_MESSAGING_FILE_STORAGE_TYPE: z.enum(['local', 'aws']).optional(),
     CSV_EXPORT_FILE_STORAGE_TYPE: z.enum(['local', 'aws']).optional(),
     SPACES_INVITE_TTL_MS: z.coerce.number().int().min(1).optional(),
+    SPACES_INVITE_EMAILS_MAX_PER_WORKSPACE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_INVITE_EMAILS_COOLDOWN_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_INVITE_EMAILS_MAX_PER_INVITEE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_INVITE_EMAILS_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    SPACES_INVITE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).optional(),
+    SPACES_INVITE_RATE_LIMIT_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     SPACES_TRANSACTION_QUEUE_MAX_PAGES: z.coerce
       .number()
       .int()
@@ -525,11 +590,11 @@ export const RootConfigurationSchema = z
     // Field encryption validation runs regardless of environment: enabling it
     // without its dependencies is always broken, deployed or not.
     validateFieldEncryptionConfig(config, ctx);
+    validateStartupConfig(config, ctx);
 
     if (!isDeployedEnv) {
       return;
     }
-    const isSesEnabled = config.FF_SES_EMAIL?.toLowerCase() === 'true';
     const isAuthServiceEnabled =
       config.FF_AUTH_SERVICE?.toLowerCase() === 'true';
     const isBillingServiceEnabled =
@@ -560,12 +625,7 @@ export const RootConfigurationSchema = z
           'is required in production and staging environments when the auth service is enabled',
       },
       // SES permissions are set via IRSA in deployed environments, not static AWS keys.
-      {
-        field: 'AWS_WEB_IDENTITY_TOKEN_FILE',
-        requiredWhen: isSesEnabled,
-        message:
-          'is required in production and staging environments when SES email is enabled',
-      },
+      { field: 'AWS_WEB_IDENTITY_TOKEN_FILE' },
       {
         field: 'SAFE_BILLING_SERVICE_API_TOKEN',
         requiredWhen: isBillingServiceEnabled,

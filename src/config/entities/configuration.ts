@@ -370,7 +370,7 @@ export default () => ({
     },
   },
   email: {
-    // AWS SES email configuration. Enabled via FF_SES_EMAIL feature flag.
+    // AWS SES email configuration.
     // SES region is resolved from AWS_REGION by the SDK default credential chain.
     // AWS_REGION
     ses: {
@@ -520,8 +520,6 @@ export default () => ({
     },
   },
   features: {
-    email: process.env.FF_EMAIL?.toLowerCase() === 'true',
-    sesEmail: process.env.FF_SES_EMAIL?.toLowerCase() === 'true',
     zerion: process.env.FF_ZERION_ENABLED?.toLowerCase() === 'true',
     // Zerion reports the real fiat price of testnet assets, which is zero. We
     // keep this off to serve testnets from the transaction service with
@@ -533,46 +531,13 @@ export default () => ({
     debugLogs: process.env.FF_DEBUG_LOGS?.toLowerCase() === 'true',
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
-    auth: process.env.FF_AUTH?.toLowerCase() === 'true',
     // Owner: Platform (PLA-2579). Gates the safe-auth-service integration
     // while users move to it. Remove the flag once provisioning is on in
     // every environment and its rollback margin has passed.
     authService: process.env.FF_AUTH_SERVICE?.toLowerCase() === 'true',
-    oidc_auth: process.env.FF_OIDC_AUTH?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
-    users: process.env.FF_USERS?.toLowerCase() === 'true',
-    hookHttpPostEvent:
-      process.env.FF_HOOK_HTTP_POST_EVENT?.toLowerCase() === 'true',
-    improvedAddressPoisoning:
-      process.env.FF_IMPROVED_ADDRESS_POISONING?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
-    hashVerification: {
-      api: process.env.FF_HASH_VERIFICATION_API?.toLowerCase() === 'true',
-      proposal:
-        process.env.FF_HASH_VERIFICATION_PROPOSAL?.toLowerCase() === 'true',
-    },
-    signatureVerification: {
-      api: process.env.FF_SIGNATURE_VERIFICATION_API?.toLowerCase() === 'true',
-      proposal:
-        process.env.FF_SIGNATURE_VERIFICATION_PROPOSAL?.toLowerCase() ===
-        'true',
-    },
-    messageVerification:
-      process.env.FF_MESSAGE_VERIFICATION?.toLowerCase() === 'true',
-    ethSign: process.env.FF_ETH_SIGN?.toLowerCase() === 'true',
-    trustedDelegateCall:
-      process.env.FF_TRUSTED_DELEGATE_CALL?.toLowerCase() === 'true',
-    // TODO: Remove this feature flag once the feature is established.
-    trustedForDelegateCallContractsList:
-      process.env.FF_TRUSTED_FOR_DELEGATE_CALL_CONTRACTS_LIST?.toLowerCase() ===
-      'true',
-    filterValueParsing:
-      process.env.FF_FILTER_VALUE_PARSING?.toLowerCase() === 'true',
-    vaultTransactionsMapping:
-      process.env.FF_VAULT_TRANSACTIONS_MAPPING?.toLowerCase() === 'true',
-    lifiTransactionsMapping:
-      process.env.FF_LIFITRANSACTIONS_MAPPING?.toLowerCase() === 'true',
     cacheInFlightRequests:
       process.env.HTTP_CLIENT_CACHE_IN_FLIGHT_REQUESTS?.toLowerCase() ===
       'true',
@@ -1137,6 +1102,27 @@ export default () => ({
         process.env.SPACES_INVITE_TTL_MS ?? `${7 * 24 * 60 * 60 * 1000}`,
         10,
       ),
+      emails: {
+        /** Invitation emails one Workspace may send per window. */
+        maxPerWorkspace: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_MAX_PER_WORKSPACE ?? `${100}`,
+          10,
+        ),
+        /** How long after an invitation email the same invitee is not emailed again. */
+        cooldownSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_COOLDOWN_SECONDS ?? `${60}`,
+          10,
+        ),
+        /** Invitation emails one invitee may receive from one Workspace per window. */
+        maxPerInvitee: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_MAX_PER_INVITEE ?? `${5}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_WINDOW_SECONDS ?? `${24 * 60 * 60}`,
+          10,
+        ),
+      },
     },
     rateLimit: {
       creation: {
@@ -1175,6 +1161,16 @@ export default () => ({
         windowSeconds: Number.parseInt(
           process.env.SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS ??
             `${600}`,
+          10,
+        ),
+      },
+      invites: {
+        max: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_MAX ?? `${20}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_WINDOW_SECONDS ?? `${600}`,
           10,
         ),
       },

@@ -55,8 +55,6 @@ describe('Workspace setup without billing', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: false,
       },
       entitlements: {

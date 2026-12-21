@@ -316,7 +316,8 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
         }
         if (
           url ===
-          `${dataDecoderUrl}/api/v1/contracts/${contractResponse.address}`
+            `${dataDecoderUrl}/api/v1/contracts/${contractResponse.address}` ||
+          url === `${dataDecoderUrl}/api/v1/contracts`
         ) {
           return Promise.resolve({
             data: rawify(contractPageResponse),
