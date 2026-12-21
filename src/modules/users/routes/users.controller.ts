@@ -34,7 +34,7 @@ import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { AccountAuthorizationService } from '#/modules/users/routes/account-authorization.service';
 import {
   AccountAuthorizationAction,
-  AccountAuthorizationChallenge,
+  AccountAuthorizationChallengeResponse,
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
   AccountAuthorizationRequestSchema,
@@ -160,7 +160,7 @@ export class UsersController {
       ],
     },
   })
-  @ApiCreatedResponse({ type: AccountAuthorizationChallenge })
+  @ApiCreatedResponse({ type: AccountAuthorizationChallengeResponse })
   @ApiForbiddenResponse({
     description: 'Untrusted origin or missing SIWE session',
   })
@@ -172,7 +172,7 @@ export class UsersController {
     @Req() request: HttpRequest,
     @Body(new ValidationPipe(AccountAuthorizationRequestSchema))
     action: AccountAuthorizationRequest,
-  ): Promise<AccountAuthorizationChallenge> {
+  ): Promise<AccountAuthorizationChallengeResponse> {
     return await this.accountAuthorization.issue(request, authPayload, action);
   }
 

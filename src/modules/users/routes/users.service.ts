@@ -47,7 +47,7 @@ export class UsersService {
       args.siweDto,
     );
 
-    const authorizationBinding = await this.accountAuthorization.assertFresh(
+    const authorization = await this.accountAuthorization.authorize(
       args.request,
       args.authPayload,
       {
@@ -59,7 +59,7 @@ export class UsersService {
     return await this.usersRepository.addWalletToUser({
       authPayload: args.authPayload,
       walletAddress: message.address,
-      authorizationBinding,
+      authorization,
     });
   }
 
@@ -67,14 +67,14 @@ export class UsersService {
     authPayload: AuthPayload,
     request: HttpRequest,
   ): Promise<void> {
-    const authorizationBinding = await this.accountAuthorization.assertFresh(
+    const authorization = await this.accountAuthorization.authorize(
       request,
       authPayload,
       {
         action: AccountAuthorizationAction.DeleteAccount,
       },
     );
-    return await this.usersRepository.delete(authPayload, authorizationBinding);
+    return await this.usersRepository.delete(authPayload, authorization);
   }
 
   public async deleteWalletFromUser(args: {
@@ -82,7 +82,7 @@ export class UsersService {
     walletAddress: Address;
     request: HttpRequest;
   }): Promise<void> {
-    const authorizationBinding = await this.accountAuthorization.assertFresh(
+    const authorization = await this.accountAuthorization.authorize(
       args.request,
       args.authPayload,
       {
@@ -93,7 +93,7 @@ export class UsersService {
     return await this.usersRepository.deleteWalletFromUser({
       authPayload: args.authPayload,
       walletAddress: args.walletAddress,
-      authorizationBinding,
+      authorization,
     });
   }
 }

@@ -10,10 +10,11 @@ import type {
   SiweAuthPayload,
 } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { ACCESS_TOKEN_COOKIE_NAME } from '#/modules/auth/utils/auth-cookie.utils';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import { AccountAuthorizationRequiredError } from '#/modules/users/domain/errors/account-authorization-required.error';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import {
-  type AccountAuthorizationChallenge,
+  type AccountAuthorizationChallengeResponse,
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
@@ -34,7 +35,9 @@ export class AccountAuthorizationService {
     @Inject(IUsersRepository)
     private readonly users: Pick<
       IUsersRepository,
-      'storeAccountAuthorization' | 'getAccountAuthorizationExpiration'
+      | 'deleteExpiredAccountAuthorizations'
+      | 'storeAccountAuthorization'
+      | 'getAccountAuthorizationExpiration'
     >,
   ) {
     this.ttlSeconds = configuration.getOrThrow<number>(
@@ -49,7 +52,7 @@ export class AccountAuthorizationService {
     request: AuthorizationContext,
     auth: AuthPayload,
     action: AccountAuthorizationRequest,
-  ): Promise<AccountAuthorizationChallenge> {
+  ): Promise<AccountAuthorizationChallengeResponse> {
     if (!auth.isSiwe()) {
       throw new HttpExceptionNoLog(
         'siwe_session_required',
@@ -60,6 +63,7 @@ export class AccountAuthorizationService {
     const challengeId = randomUUID();
     const binding = this.getBinding(request, challengeId, action);
     const expiresAt = new Date(Date.now() + this.ttlSeconds * 1_000);
+    await this.users.deleteExpiredAccountAuthorizations();
     await this.users.storeAccountAuthorization(binding, expiresAt);
     const expiration = expiresAt.toISOString();
     return {
@@ -69,20 +73,18 @@ export class AccountAuthorizationService {
     };
   }
 
-  // The repository consumes the verified SIWE binding in the write transaction.
-  async assertFresh(
+  /**
+   * Throws unless the session freshly authorized `action`. The repository must
+   * consume a returned SIWE binding in the write transaction.
+   */
+  async authorize(
     request: AuthorizationContext,
     auth: AuthPayload,
     action: AccountAuthorizationRequest,
-  ): Promise<string | undefined> {
+  ): Promise<AccountAuthorization> {
     if (auth.isOidc()) {
-      if (!auth.hasFreshMfa(this.elevationWindowSeconds)) {
-        throw new HttpExceptionNoLog(
-          ELEVATION_REQUIRED_ERROR,
-          HttpStatus.FORBIDDEN,
-        );
-      }
-      return;
+      this.assertFreshMfa(auth);
+      return { method: 'oidc' };
     }
 
     const id = ChallengeIdSchema.safeParse(
@@ -119,7 +121,16 @@ export class AccountAuthorizationService {
     if (!valid) {
       throw new AccountAuthorizationRequiredError();
     }
-    return binding;
+    return { method: 'siwe', binding };
+  }
+
+  private assertFreshMfa(auth: AuthPayload): void {
+    if (!auth.hasFreshMfa(this.elevationWindowSeconds)) {
+      throw new HttpExceptionNoLog(
+        ELEVATION_REQUIRED_ERROR,
+        HttpStatus.FORBIDDEN,
+      );
+    }
   }
 
   private getBinding(

@@ -26,14 +26,13 @@ describe('AccountAuthorizationService', () => {
   let request: Pick<HttpRequest, 'headers' | 'cookies'>;
   let action: AccountAuthorizationRequest;
 
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(faker.date.recent());
+  function createTarget(): void {
     const config = new FakeConfigurationService();
     config.set('auth.accountAuthorizationTtlSeconds', ttlSeconds);
     config.set('auth.elevationWindowSeconds', elevationWindowSeconds);
     const challenges = new Map<string, Date>();
     target = new AccountAuthorizationService(config, {
+      deleteExpiredAccountAuthorizations: () => Promise.resolve(),
       storeAccountAuthorization: (binding, expiresAt) => {
         challenges.set(binding, expiresAt);
         return Promise.resolve();
@@ -41,6 +40,12 @@ describe('AccountAuthorizationService', () => {
       getAccountAuthorizationExpiration: (binding) =>
         Promise.resolve(challenges.get(binding)),
     });
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(faker.date.recent());
+    createTarget();
     signer = privateKeyToAccount(generatePrivateKey());
     auth = new AuthPayload(
       siweAuthPayloadDtoBuilder()
@@ -77,7 +82,7 @@ describe('AccountAuthorizationService', () => {
     };
     await approve(otherSigner);
 
-    await expect(target.assertFresh(request, auth, action)).rejects.toThrow(
+    await expect(target.authorize(request, auth, action)).rejects.toThrow(
       'account_authorization_required',
     );
   });
@@ -89,11 +94,11 @@ describe('AccountAuthorizationService', () => {
       walletAddress: getAddress(faker.finance.ethereumAddress()),
     };
     const uses = [
-      target.assertFresh(request, auth, wrongWallet),
-      target.assertFresh(request, auth, {
+      target.authorize(request, auth, wrongWallet),
+      target.authorize(request, auth, {
         action: AccountAuthorizationAction.DeleteAccount,
       }),
-      target.assertFresh(
+      target.authorize(
         {
           ...request,
           headers: {
@@ -104,7 +109,7 @@ describe('AccountAuthorizationService', () => {
         auth,
         action,
       ),
-      target.assertFresh(
+      target.authorize(
         {
           ...request,
           cookies: {
@@ -123,16 +128,19 @@ describe('AccountAuthorizationService', () => {
         }),
       })),
     );
-    await expect(target.assertFresh(request, auth, action)).resolves.toMatch(
-      /^[a-f0-9]{64}$/,
-    );
+    await expect(
+      target.authorize(request, auth, action),
+    ).resolves.toStrictEqual({
+      method: 'siwe',
+      binding: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
   });
 
   it('rejects an expired approval even if it is still stored', async () => {
     await approve();
     vi.setSystemTime(Date.now() + ttlSeconds * 1_000);
 
-    await expect(target.assertFresh(request, auth, action)).rejects.toThrow(
+    await expect(target.authorize(request, auth, action)).rejects.toThrow(
       'account_authorization_required',
     );
   });
@@ -142,11 +150,11 @@ describe('AccountAuthorizationService', () => {
     const deletion = { action: AccountAuthorizationAction.DeleteAccount };
 
     await expect(
-      target.assertFresh(request, oidcAuth, deletion),
-    ).resolves.toBeUndefined();
+      target.authorize(request, oidcAuth, deletion),
+    ).resolves.toStrictEqual({ method: 'oidc' });
     vi.setSystemTime(Date.now() + (elevationWindowSeconds + 1) * 1_000);
-    await expect(
-      target.assertFresh(request, oidcAuth, deletion),
-    ).rejects.toThrow('elevation_required');
+    await expect(target.authorize(request, oidcAuth, deletion)).rejects.toThrow(
+      'elevation_required',
+    );
   });
 });

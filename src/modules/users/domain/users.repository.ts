@@ -19,6 +19,7 @@ import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit
 import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member as DbMember } from '#/modules/users/datasources/entities/member.entity.db';
 import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { AccountAuthorizationRequiredError } from '#/modules/users/domain/errors/account-authorization-required.error';
@@ -176,6 +177,15 @@ export class UsersRepository implements IUsersRepository {
     };
   }
 
+  async deleteExpiredAccountAuthorizations(): Promise<void> {
+    const challenges = await this.postgresDatabaseService.getRepository(
+      AccountAuthorizationChallenge,
+    );
+    await challenges.delete({
+      expiresAt: Raw((column) => `${column} <= statement_timestamp()`),
+    });
+  }
+
   async storeAccountAuthorization(
     binding: string,
     expiresAt: Date,
@@ -183,9 +193,6 @@ export class UsersRepository implements IUsersRepository {
     const challenges = await this.postgresDatabaseService.getRepository(
       AccountAuthorizationChallenge,
     );
-    await challenges.delete({
-      expiresAt: Raw((column) => `${column} <= statement_timestamp()`),
-    });
     await challenges.insert({ binding, expiresAt });
   }
 
@@ -199,15 +206,22 @@ export class UsersRepository implements IUsersRepository {
     return challenge?.expiresAt;
   }
 
-  private async consumeAccountAuthorization(
-    entityManager: EntityManager,
-    binding?: string,
-  ): Promise<void> {
-    if (binding === undefined) {
+  // Runs inside the write transaction, so a write that fails (e.g. last-admin
+  // 409) rolls back and leaves the approval usable for a retry of that action.
+  private async consumeAccountAuthorization(args: {
+    entityManager: EntityManager;
+    authPayload: AuthPayload;
+    authorization: AccountAuthorization;
+  }): Promise<void> {
+    const { entityManager, authPayload, authorization } = args;
+    if (authorization.method === 'oidc') {
+      if (!authPayload.isOidc()) {
+        throw new AccountAuthorizationRequiredError();
+      }
       return;
     }
     const result = await entityManager.delete(AccountAuthorizationChallenge, {
-      binding,
+      binding: authorization.binding,
       expiresAt: Raw((column) => `${column} > statement_timestamp()`),
     });
     if (result.affected !== 1) {
@@ -218,7 +232,7 @@ export class UsersRepository implements IUsersRepository {
   async addWalletToUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
-    authorizationBinding?: string;
+    authorization: AccountAuthorization;
   }): Promise<Pick<Wallet, 'id'>> {
     const { authPayload, walletAddress } = args;
     this.assertSignerAddress(authPayload);
@@ -227,10 +241,11 @@ export class UsersRepository implements IUsersRepository {
     const userId = getAuthenticatedUserIdOrFail(authPayload);
     return this.postgresDatabaseService.transaction(async (entityManager) => {
       await lockUserForAdminChange(entityManager, userId);
-      await this.consumeAccountAuthorization(
+      await this.consumeAccountAuthorization({
         entityManager,
-        args.authorizationBinding,
-      );
+        authPayload,
+        authorization: args.authorization,
+      });
       await this.assertWalletBelongsToAccount(
         entityManager,
         userId,
@@ -292,17 +307,18 @@ export class UsersRepository implements IUsersRepository {
 
   public async delete(
     authPayload: AuthPayload,
-    authorizationBinding?: string,
+    authorization: AccountAuthorization,
   ): Promise<void> {
     const userId = getAuthenticatedUserIdOrFail(authPayload);
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
       // Blocks concurrent space creation and promotion for this user.
       await lockUserForAdminChange(entityManager, userId);
-      await this.consumeAccountAuthorization(
+      await this.consumeAccountAuthorization({
         entityManager,
-        authorizationBinding,
-      );
+        authPayload,
+        authorization,
+      });
       if (authPayload.isSiwe()) {
         await this.assertWalletBelongsToAccount(
           entityManager,
@@ -343,7 +359,7 @@ export class UsersRepository implements IUsersRepository {
   public async deleteWalletFromUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
-    authorizationBinding?: string;
+    authorization: AccountAuthorization;
   }): Promise<void> {
     const { authPayload, walletAddress } = args;
     this.assertSignerAddress(authPayload);
@@ -352,10 +368,11 @@ export class UsersRepository implements IUsersRepository {
     const userId = getAuthenticatedUserIdOrFail(authPayload);
     await this.postgresDatabaseService.transaction(async (entityManager) => {
       await lockUserForAdminChange(entityManager, userId);
-      await this.consumeAccountAuthorization(
+      await this.consumeAccountAuthorization({
         entityManager,
-        args.authorizationBinding,
-      );
+        authPayload,
+        authorization: args.authorization,
+      });
       await this.assertWalletBelongsToAccount(
         entityManager,
         userId,

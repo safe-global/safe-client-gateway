@@ -8,6 +8,7 @@ import type {
 import type { Address } from 'viem';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import type { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import type {
   User,
   UserStatus,
@@ -45,6 +46,8 @@ export interface IUsersRepository {
     wallets: Array<Pick<Wallet, 'address' | 'id'>>;
   }>;
 
+  deleteExpiredAccountAuthorizations(): Promise<void>;
+
   storeAccountAuthorization(binding: string, expiresAt: Date): Promise<void>;
 
   getAccountAuthorizationExpiration(binding: string): Promise<Date | undefined>;
@@ -52,18 +55,18 @@ export interface IUsersRepository {
   addWalletToUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
-    authorizationBinding?: string;
+    authorization: AccountAuthorization;
   }): Promise<Pick<Wallet, 'id'>>;
 
   delete(
     authPayload: AuthPayload,
-    authorizationBinding?: string,
+    authorization: AccountAuthorization,
   ): Promise<void>;
 
   deleteWalletFromUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
-    authorizationBinding?: string;
+    authorization: AccountAuthorization;
   }): Promise<void>;
 
   findByWalletAddressOrFail(address: Address): Promise<User>;

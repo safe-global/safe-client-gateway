@@ -27,7 +27,7 @@ export type AccountAuthorizationRequest = z.infer<
   typeof AccountAuthorizationRequestSchema
 >;
 
-export class AccountAuthorizationChallenge {
+export class AccountAuthorizationChallengeResponse {
   @ApiProperty({ format: 'uuid' })
   challengeId!: string;
 

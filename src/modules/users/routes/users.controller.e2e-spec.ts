@@ -39,7 +39,7 @@ import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import {
   AccountAuthorizationAction,
-  type AccountAuthorizationChallenge,
+  type AccountAuthorizationChallengeResponse,
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
@@ -105,7 +105,7 @@ describe('UsersController', () => {
       .set('Cookie', [`access_token=${accessToken}`])
       .send(action)
       .expect(201);
-    const challenge: AccountAuthorizationChallenge = response.body;
+    const challenge: AccountAuthorizationChallengeResponse = response.body;
     return {
       [AccountAuthorizationHeader.Challenge]: challenge.challengeId,
       [AccountAuthorizationHeader.Signature]: await signer.signMessage({

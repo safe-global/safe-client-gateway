@@ -18,6 +18,7 @@ import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
@@ -53,7 +54,14 @@ describe('UsersRepository concurrency', () => {
       database: testDatabaseName,
     }),
     migrationsTableName: testConfiguration.db.orm.migrationsTableName,
-    entities: [Member, Space, SpaceSafe, User, Wallet],
+    entities: [
+      AccountAuthorizationChallenge,
+      Member,
+      Space,
+      SpaceSafe,
+      User,
+      Wallet,
+    ],
   });
 
   beforeAll(async () => {
@@ -170,6 +178,16 @@ describe('UsersRepository concurrency', () => {
     return new AuthPayload(payload);
   };
 
+  const approve = async (): Promise<{ method: 'siwe'; binding: string }> => {
+    const binding = faker.string.hexadecimal({
+      length: 64,
+      prefix: '',
+      casing: 'lower',
+    });
+    await usersRepository.storeAccountAuthorization(binding, faker.date.soon());
+    return { method: 'siwe', binding };
+  };
+
   const insertSpace = async (): Promise<Space['id']> => {
     const result = await dataSource
       .getRepository(Space)
@@ -239,6 +257,7 @@ describe('UsersRepository concurrency', () => {
       spaceId,
     });
     const authPayload = await createWalletSession(userId);
+    const authorization = await approve();
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -252,7 +271,7 @@ describe('UsersRepository concurrency', () => {
       });
       await queryRunner.manager.delete(Member, coAdminMemberId);
 
-      deletion = usersRepository.delete(authPayload);
+      deletion = usersRepository.delete(authPayload, authorization);
       await waitUntilBlockedBy(queryRunner, deletion, signal);
 
       await queryRunner.commitTransaction();
@@ -278,6 +297,7 @@ describe('UsersRepository concurrency', () => {
   }) => {
     const userId = await insertUser();
     const authPayload = await createWalletSession(userId);
+    const authorization = await approve();
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -296,7 +316,7 @@ describe('UsersRepository concurrency', () => {
         invitedBy: null,
       });
 
-      deletion = usersRepository.delete(authPayload);
+      deletion = usersRepository.delete(authPayload, authorization);
       await waitUntilBlockedBy(queryRunner, deletion, signal);
 
       await queryRunner.commitTransaction();

@@ -248,7 +248,7 @@ describe('UsersRepository', () => {
           .mockResolvedValueOnce({ id: userId })
           .mockResolvedValueOnce({ id: faker.number.int({ min: 1 }) })
           .mockResolvedValueOnce({ id: walletId }),
-        delete: vi.fn(),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
       };
       postgresDatabaseService.transaction.mockImplementation((work) =>
         work(entityManager as unknown as EntityManager),
@@ -257,7 +257,14 @@ describe('UsersRepository', () => {
         .mockReturnValueOnce(signerIndex)
         .mockReturnValueOnce(walletIndex);
 
-      await target.deleteWalletFromUser({ walletAddress, authPayload });
+      await target.deleteWalletFromUser({
+        walletAddress,
+        authPayload,
+        authorization: {
+          method: 'siwe',
+          binding: faker.string.hexadecimal({ length: 64, prefix: '' }),
+        },
+      });
 
       expect(entityManager.findOne).toHaveBeenCalledWith(Wallet, {
         where: { addressIndex: signerIndex, user: { id: userId } },
