@@ -26,10 +26,11 @@ describe('AccountAuthorizationService', () => {
   let request: Pick<HttpRequest, 'headers' | 'cookies'>;
   let action: AccountAuthorizationRequest;
 
-  function createTarget(): void {
+  function createTarget(args: { isMfaStepUpEnabled: boolean }): void {
     const config = new FakeConfigurationService();
     config.set('auth.accountAuthorizationTtlSeconds', ttlSeconds);
     config.set('auth.elevationWindowSeconds', elevationWindowSeconds);
+    config.set('features.mfaStepUp', args.isMfaStepUpEnabled);
     const challenges = new Map<string, Date>();
     target = new AccountAuthorizationService(config, {
       deleteExpiredAccountAuthorizations: () => Promise.resolve(),
@@ -45,7 +46,7 @@ describe('AccountAuthorizationService', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(faker.date.recent());
-    createTarget();
+    createTarget({ isMfaStepUpEnabled: true });
     signer = privateKeyToAccount(generatePrivateKey());
     auth = new AuthPayload(
       siweAuthPayloadDtoBuilder()
@@ -145,7 +146,7 @@ describe('AccountAuthorizationService', () => {
     );
   });
 
-  it('checks OIDC freshness without relying on the Workspace step-up feature flag', async () => {
+  it('requires fresh OIDC MFA when step-up is enabled', async () => {
     const oidcAuth = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
     const deletion = { action: AccountAuthorizationAction.DeleteAccount };
 
@@ -156,5 +157,17 @@ describe('AccountAuthorizationService', () => {
     await expect(target.authorize(request, oidcAuth, deletion)).rejects.toThrow(
       'elevation_required',
     );
+  });
+
+  it('accepts a lapsed OIDC MFA window when step-up is disabled', async () => {
+    createTarget({ isMfaStepUpEnabled: false });
+    const oidcAuth = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
+    vi.setSystemTime(Date.now() + (elevationWindowSeconds + 1) * 1_000);
+
+    await expect(
+      target.authorize(request, oidcAuth, {
+        action: AccountAuthorizationAction.DeleteAccount,
+      }),
+    ).resolves.toStrictEqual({ method: 'oidc' });
   });
 });

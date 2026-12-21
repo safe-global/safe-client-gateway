@@ -28,6 +28,7 @@ const ChallengeIdSchema = z.uuidv4();
 @Injectable()
 export class AccountAuthorizationService {
   private readonly ttlSeconds: number;
+  private readonly isMfaStepUpEnabled: boolean;
   private readonly elevationWindowSeconds: number;
 
   constructor(
@@ -43,6 +44,8 @@ export class AccountAuthorizationService {
     this.ttlSeconds = configuration.getOrThrow<number>(
       'auth.accountAuthorizationTtlSeconds',
     );
+    this.isMfaStepUpEnabled =
+      configuration.getOrThrow<boolean>('features.mfaStepUp');
     this.elevationWindowSeconds = configuration.getOrThrow<number>(
       'auth.elevationWindowSeconds',
     );
@@ -124,8 +127,12 @@ export class AccountAuthorizationService {
     return { method: 'siwe', binding };
   }
 
+  // Same rollout switch as ElevationGuard, for clients without step-up yet.
   private assertFreshMfa(auth: AuthPayload): void {
-    if (!auth.hasFreshMfa(this.elevationWindowSeconds)) {
+    if (
+      this.isMfaStepUpEnabled &&
+      !auth.hasFreshMfa(this.elevationWindowSeconds)
+    ) {
       throw new HttpExceptionNoLog(
         ELEVATION_REQUIRED_ERROR,
         HttpStatus.FORBIDDEN,
