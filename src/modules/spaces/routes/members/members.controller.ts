@@ -208,8 +208,11 @@ export class MembersController {
     summary: 'Renew space invitation',
     description:
       'Renews a pending invitation to a space, refreshing its expiry. ' +
-      'Only space admins can renew, and only pending invitations can be renewed.' +
-      'Note: renewal for email invites also resends the invitation email.',
+      'Only space admins can renew, and only pending invitations can be renewed. ' +
+      'Note: renewal for email invites also resends the invitation email, ' +
+      'unless the invitee was emailed within the resend cooldown or reached ' +
+      'their limit of invitation emails from this space. The invitation is ' +
+      'then still renewed, without an email.',
   })
   @ApiParam({
     name: 'spaceId',
