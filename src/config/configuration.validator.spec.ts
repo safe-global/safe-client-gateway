@@ -27,6 +27,7 @@ describe('Configuration validator', () => {
     AWS_KMS_ENCRYPTION_KEY_ID: faker.string.uuid(),
     AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
     AWS_REGION: faker.string.alphanumeric(),
+    AWS_SES_FROM_EMAIL: faker.internet.email(),
     AWS_WEB_IDENTITY_TOKEN_FILE: `/var/run/secrets/${faker.string.alphanumeric(8)}/token`,
     EXPIRATION_DEVIATE_PERCENT: faker.number.int({ min: 0, max: 100 }),
     FINGERPRINT_ENCRYPTION_KEY: faker.string.uuid(),
@@ -223,26 +224,25 @@ describe('Configuration validator', () => {
       { key: 'CSV_AWS_SECRET_ACCESS_KEY' },
       { key: 'BLOCKAID_CLIENT_API_KEY' },
       { key: 'AWS_WEB_IDENTITY_TOKEN_FILE' },
-      { key: 'AUTH0_API_AUDIENCE' },
-      { key: 'AUTH0_CLIENT_ID' },
-      { key: 'AUTH0_CLIENT_SECRET' },
-      { key: 'AUTH0_DOMAIN' },
-      { key: 'AUTH0_REDIRECT_URI' },
     ])(`should require $key configuration in ${env} environment`, ({ key }) => {
       process.env.NODE_ENV = 'production';
       const config = { ...omit(validConfiguration, key), CGW_ENV: env };
       expect(() =>
         configurationValidator(config, RootConfigurationSchema),
       ).toThrow(
-        `Configuration is invalid: ${key} is required in production and staging environments`,
+        new RegExp(
+          `${key} .*is required in production and staging environments`,
+        ),
       );
     });
   });
 
-  it('should not require AWS_WEB_IDENTITY_TOKEN_FILE outside staging and production', () => {
+  it('should accept static SES keys instead of AWS_WEB_IDENTITY_TOKEN_FILE outside staging and production', () => {
     process.env.NODE_ENV = 'production';
     const config = {
       ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
+      SES_AWS_ACCESS_KEY_ID: faker.string.uuid(),
+      SES_AWS_SECRET_ACCESS_KEY: faker.string.uuid(),
       CGW_ENV: 'development',
     };
 
@@ -250,6 +250,50 @@ describe('Configuration validator', () => {
       config,
     );
   });
+
+  describe.each(['development', 'staging', 'production'])(
+    'startup configuration in %s environment',
+    (cgwEnv) => {
+      beforeEach(() => {
+        process.env.NODE_ENV = 'production';
+      });
+
+      describe.each([
+        'AUTH0_API_AUDIENCE',
+        'AUTH0_CLIENT_ID',
+        'AUTH0_CLIENT_SECRET',
+        'AUTH0_DOMAIN',
+        'AUTH0_REDIRECT_URI',
+        'AWS_SES_FROM_EMAIL',
+      ])('%s', (key) => {
+        it('should be required', () => {
+          const config = { ...omit(validConfiguration, key), CGW_ENV: cgwEnv };
+          expect(() =>
+            configurationValidator(config, RootConfigurationSchema),
+          ).toThrow(new RegExp(`${key} .*is required`));
+        });
+
+        it('should reject an empty string', () => {
+          const config = { ...validConfiguration, [key]: '', CGW_ENV: cgwEnv };
+          expect(() =>
+            configurationValidator(config, RootConfigurationSchema),
+          ).toThrow(new RegExp(`${key} .*is required`));
+        });
+      });
+
+      it('should require SES credentials', () => {
+        const config = {
+          ...omit(validConfiguration, 'AWS_WEB_IDENTITY_TOKEN_FILE'),
+          CGW_ENV: cgwEnv,
+        };
+        expect(() =>
+          configurationValidator(config, RootConfigurationSchema),
+        ).toThrow(
+          'AWS_WEB_IDENTITY_TOKEN_FILE AWS credentials are required for SES email',
+        );
+      });
+    },
+  );
 
   describe('BILLING_WEBHOOK_JWT_PRIVATE_KEY', () => {
     it.each(['production', 'staging'])(
@@ -617,16 +661,6 @@ describe('Configuration validator', () => {
       const config = {
         ...validConfiguration,
         AUTH0_DOMAIN: faker.internet.domainName(),
-      };
-      expect(() =>
-        configurationValidator(config, RootConfigurationSchema),
-      ).not.toThrow();
-    });
-
-    it('should accept missing AUTH0_DOMAIN outside staging and production', () => {
-      const config = {
-        ...omit(validConfiguration, 'AUTH0_DOMAIN'),
-        CGW_ENV: 'development',
       };
       expect(() =>
         configurationValidator(config, RootConfigurationSchema),

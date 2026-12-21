@@ -11,12 +11,9 @@ import { SpacesModule } from '#/modules/spaces/spaces.module';
 import { UsersModule } from '#/modules/users/users.module';
 
 /**
- * Relaying at a workspace's expense, kept apart from `RelayModule` because its
- * dependencies are feature-flagged and that module is not: Nest registers a
- * loaded module's controllers whoever imported it, so importing `SpacesModule`
- * or `UsersModule` from there would serve their endpoints even with the flags
- * that gate them switched off. `AppModule` registers this one under the same
- * flags as `EntitlementsRoutesModule`.
+ * Relaying at a workspace's expense, kept apart from `RelayModule` so that
+ * `AppModule` registers it only when the billing service is enabled, like
+ * `EntitlementsRoutesModule`.
  *
  * `AuthGuard` resolves `IAuthRepository` here, `SpaceIdPipe`
  * `ISpacesRepository`, and `assertMember` `IMembersRepository`.
