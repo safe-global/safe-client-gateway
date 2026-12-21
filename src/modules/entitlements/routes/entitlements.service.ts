@@ -25,7 +25,6 @@ import {
   FeatureType,
   isFeatureKey,
   isInternalFeatureKey,
-  PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
 } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import { CachedGrantsSchema } from '#/modules/entitlements/domain/entities/feature-grant.entity';
@@ -171,13 +170,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
 
     return new Map(
       args.spaces.map(
-        ({
-          spaceId,
-          spaceCreatedAt,
-          activeSubscription,
-          purchased,
-          paidFeaturesOnTrial,
-        }) => {
+        ({ spaceId, spaceCreatedAt, activeSubscription, purchased }) => {
           const usedByFeatureId = usageBySpaceId.get(spaceId);
           const entitlements = features.map((feature) =>
             this.resolveFeature({
@@ -185,7 +178,6 @@ export class EntitlementsService implements IEntitlementEnforcement {
               spaceCreatedAt,
               activeSubscription,
               purchased: purchased.get(feature.id),
-              paidFeaturesOnTrial,
               used: usedByFeatureId?.get(feature.id) ?? 0,
               now,
             }),
@@ -521,21 +513,15 @@ export class EntitlementsService implements IEntitlementEnforcement {
   }
 
   private toSpacePlanContext(
-    args: Omit<SpacePlanContext, 'purchased' | 'paidFeaturesOnTrial'>,
+    args: Omit<SpacePlanContext, 'purchased'>,
   ): SpacePlanContext {
-    const entitlements = args.activeSubscription?.entitlements ?? [];
     return {
       ...args,
       purchased: new Map(
-        entitlements.map((entitlement) => [
+        (args.activeSubscription?.entitlements ?? []).map((entitlement) => [
           entitlement.feature.id,
           entitlement,
         ]),
-      ),
-      paidFeaturesOnTrial: entitlements.some(
-        (entitlement) =>
-          entitlement.feature.key === PAID_FEATURES_ON_TRIAL_FEATURE_KEY &&
-          entitlement.enabled,
       ),
     };
   }
@@ -557,9 +543,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
     const {
       now,
       features,
-      spaces: [
-        { spaceCreatedAt, activeSubscription, purchased, paidFeaturesOnTrial },
-      ],
+      spaces: [{ spaceCreatedAt, activeSubscription, purchased }],
     } = await this.loadPlanContext(spaceId);
 
     return Object.fromEntries(
@@ -567,8 +551,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
         const effective = effectiveEntitlement({
           feature,
           purchased: purchased.get(feature.id),
-          subscriptionStatus: activeSubscription?.status ?? null,
-          paidFeaturesOnTrial,
+          subscription: activeSubscription,
         });
         return [
           feature.key,
@@ -895,7 +878,6 @@ export class EntitlementsService implements IEntitlementEnforcement {
     spaceCreatedAt: Date;
     activeSubscription: SpaceSubscription | null;
     purchased: SubscriptionEntitlement | undefined;
-    paidFeaturesOnTrial: boolean;
     used: number;
     now: Date;
   }): ResolvedEntitlement {
@@ -903,8 +885,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
     const effective = effectiveEntitlement({
       feature,
       purchased: args.purchased,
-      subscriptionStatus: activeSubscription?.status ?? null,
-      paidFeaturesOnTrial: args.paidFeaturesOnTrial,
+      subscription: activeSubscription,
     });
 
     switch (feature.type) {

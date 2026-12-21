@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
+import type { SubscriptionStatus } from '#/datasources/billing-api/entities/subscription.entity';
 import { featureBuilder } from '#/modules/entitlements/domain/entities/__tests__/feature.builder';
+import { spaceSubscriptionBuilder } from '#/modules/entitlements/domain/entities/__tests__/space-subscription.builder';
+import { PAID_FEATURES_ON_TRIAL_FEATURE_KEY } from '#/modules/entitlements/domain/entities/feature.entity';
+import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/space-subscription.entity';
 import { DAY_IN_MS } from '#/modules/entitlements/domain/entitlements.constants';
 import type { FeatureDefaults } from '#/modules/entitlements/domain/entitlements.rules';
 import {
@@ -15,6 +19,32 @@ import {
 
 function feature(overrides?: Partial<FeatureDefaults>): FeatureDefaults {
   return { ...featureBuilder().build(), ...overrides };
+}
+
+/** A subscription in `status`, with a `paid_features_on_trial` row when given. */
+function subscription(
+  status: SubscriptionStatus,
+  paidFeaturesOnTrial?: { enabled: boolean },
+): SpaceSubscription {
+  const entitlements = paidFeaturesOnTrial
+    ? [
+        {
+          id: faker.number.int(),
+          createdAt: faker.date.recent(),
+          updatedAt: faker.date.recent(),
+          enabled: paidFeaturesOnTrial.enabled,
+          quota: null,
+          value: null,
+          feature: featureBuilder()
+            .with('key', PAID_FEATURES_ON_TRIAL_FEATURE_KEY)
+            .build(),
+        },
+      ]
+    : [];
+  return spaceSubscriptionBuilder()
+    .with('status', status)
+    .with('entitlements', entitlements)
+    .build();
 }
 
 describe('entitlements rules', () => {
@@ -80,8 +110,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: true, freeQuota: 2, freeValue: 'x' }),
           purchased: undefined,
-          subscriptionStatus: null,
-          paidFeaturesOnTrial: false,
+          subscription: null,
         }),
       ).toStrictEqual({ enabled: true, quota: 2, value: 'x' });
     });
@@ -91,8 +120,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeQuota: 2 }),
           purchased: { enabled: true, quota: null, value: null },
-          subscriptionStatus: 'active',
-          paidFeaturesOnTrial: false,
+          subscription: subscription('active'),
         }),
       ).toStrictEqual({ enabled: true, quota: null, value: null });
     });
@@ -102,8 +130,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: false, freeQuota: 0 }),
           purchased: { enabled: true, quota: 20, value: null },
-          subscriptionStatus: 'active',
-          paidFeaturesOnTrial: false,
+          subscription: subscription('active'),
         }),
       ).toStrictEqual({ enabled: true, quota: 20, value: null });
     });
@@ -113,8 +140,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ freeEnabled: true }),
           purchased: { enabled: false, quota: null, value: null },
-          subscriptionStatus: 'active',
-          paidFeaturesOnTrial: false,
+          subscription: subscription('active'),
         }),
       ).toStrictEqual({ enabled: false, quota: null, value: null });
     });
@@ -132,8 +158,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: notes,
             purchased: undefined,
-            subscriptionStatus: 'active',
-            paidFeaturesOnTrial: false,
+            subscription: subscription('active'),
           }),
         ).toStrictEqual({ enabled: true, quota: null, value: null });
       });
@@ -143,8 +168,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: notes,
             purchased: undefined,
-            subscriptionStatus: null,
-            paidFeaturesOnTrial: false,
+            subscription: null,
           }),
         ).toStrictEqual({ enabled: false, quota: null, value: null });
       });
@@ -154,8 +178,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: notes,
             purchased: { enabled: false, quota: null, value: null },
-            subscriptionStatus: 'active',
-            paidFeaturesOnTrial: false,
+            subscription: subscription('active'),
           }),
         ).toStrictEqual({ enabled: false, quota: null, value: null });
       });
@@ -171,8 +194,7 @@ describe('entitlements rules', () => {
             freeValue: null,
           }),
           purchased: undefined,
-          subscriptionStatus: 'active',
-          paidFeaturesOnTrial: false,
+          subscription: subscription('active'),
         }),
       ).toStrictEqual({ enabled: false, quota: null, value: null });
     });
@@ -195,8 +217,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased,
-            subscriptionStatus: 'trialing',
-            paidFeaturesOnTrial: false,
+            subscription: subscription('trialing'),
           }),
         ).toStrictEqual({ enabled: true, quota: 0, value: null });
       });
@@ -206,8 +227,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased: undefined,
-            subscriptionStatus: 'trialing',
-            paidFeaturesOnTrial: false,
+            subscription: subscription('trialing'),
           }),
         ).toStrictEqual({ enabled: false, quota: 0, value: null });
       });
@@ -217,8 +237,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased,
-            subscriptionStatus: 'active',
-            paidFeaturesOnTrial: false,
+            subscription: subscription('active'),
           }),
         ).toStrictEqual(purchased);
       });
@@ -228,10 +247,19 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased,
-            subscriptionStatus: 'trialing',
-            paidFeaturesOnTrial: true,
+            subscription: subscription('trialing', { enabled: true }),
           }),
         ).toStrictEqual(purchased);
+      });
+
+      it('withholds the package on a trial whose flag is switched off', () => {
+        expect(
+          effectiveEntitlement({
+            feature: sponsoredTransactions,
+            purchased,
+            subscription: subscription('trialing', { enabled: false }),
+          }),
+        ).toStrictEqual({ enabled: true, quota: 0, value: null });
       });
 
       it('grants the package once a flagged plan is paid', () => {
@@ -239,8 +267,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased,
-            subscriptionStatus: 'active',
-            paidFeaturesOnTrial: true,
+            subscription: subscription('active', { enabled: true }),
           }),
         ).toStrictEqual(purchased);
       });
@@ -250,8 +277,7 @@ describe('entitlements rules', () => {
           effectiveEntitlement({
             feature: sponsoredTransactions,
             purchased: undefined,
-            subscriptionStatus: 'trialing',
-            paidFeaturesOnTrial: true,
+            subscription: subscription('trialing', { enabled: true }),
           }),
         ).toStrictEqual({ enabled: false, quota: 0, value: null });
       });
@@ -268,8 +294,7 @@ describe('entitlements rules', () => {
         effectiveEntitlement({
           feature: feature({ key: 'safe_seats' }),
           purchased,
-          subscriptionStatus: 'trialing',
-          paidFeaturesOnTrial: false,
+          subscription: subscription('trialing'),
         }),
       ).toStrictEqual(purchased);
     });
