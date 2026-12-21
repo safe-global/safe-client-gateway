@@ -24,6 +24,8 @@ import type { FeatureKey } from '#/modules/entitlements/domain/entities/feature.
 import {
   FeatureType,
   isFeatureKey,
+  isInternalFeatureKey,
+  PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
 } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import { CachedGrantsSchema } from '#/modules/entitlements/domain/entities/feature-grant.entity';
@@ -169,7 +171,13 @@ export class EntitlementsService implements IEntitlementEnforcement {
 
     return new Map(
       args.spaces.map(
-        ({ spaceId, spaceCreatedAt, activeSubscription, purchased }) => {
+        ({
+          spaceId,
+          spaceCreatedAt,
+          activeSubscription,
+          purchased,
+          paidFeaturesOnTrial,
+        }) => {
           const usedByFeatureId = usageBySpaceId.get(spaceId);
           const entitlements = features.map((feature) =>
             this.resolveFeature({
@@ -177,6 +185,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
               spaceCreatedAt,
               activeSubscription,
               purchased: purchased.get(feature.id),
+              paidFeaturesOnTrial,
               used: usedByFeatureId?.get(feature.id) ?? 0,
               now,
             }),
@@ -512,15 +521,21 @@ export class EntitlementsService implements IEntitlementEnforcement {
   }
 
   private toSpacePlanContext(
-    args: Omit<SpacePlanContext, 'purchased'>,
+    args: Omit<SpacePlanContext, 'purchased' | 'paidFeaturesOnTrial'>,
   ): SpacePlanContext {
+    const entitlements = args.activeSubscription?.entitlements ?? [];
     return {
       ...args,
       purchased: new Map(
-        (args.activeSubscription?.entitlements ?? []).map((entitlement) => [
+        entitlements.map((entitlement) => [
           entitlement.feature.id,
           entitlement,
         ]),
+      ),
+      paidFeaturesOnTrial: entitlements.some(
+        (entitlement) =>
+          entitlement.feature.key === PAID_FEATURES_ON_TRIAL_FEATURE_KEY &&
+          entitlement.enabled,
       ),
     };
   }
@@ -542,7 +557,9 @@ export class EntitlementsService implements IEntitlementEnforcement {
     const {
       now,
       features,
-      spaces: [{ spaceCreatedAt, activeSubscription, purchased }],
+      spaces: [
+        { spaceCreatedAt, activeSubscription, purchased, paidFeaturesOnTrial },
+      ],
     } = await this.loadPlanContext(spaceId);
 
     return Object.fromEntries(
@@ -551,6 +568,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
           feature,
           purchased: purchased.get(feature.id),
           subscriptionStatus: activeSubscription?.status ?? null,
+          paidFeaturesOnTrial,
         });
         return [
           feature.key,
@@ -877,6 +895,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
     spaceCreatedAt: Date;
     activeSubscription: SpaceSubscription | null;
     purchased: SubscriptionEntitlement | undefined;
+    paidFeaturesOnTrial: boolean;
     used: number;
     now: Date;
   }): ResolvedEntitlement {
@@ -885,6 +904,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
       feature,
       purchased: args.purchased,
       subscriptionStatus: activeSubscription?.status ?? null,
+      paidFeaturesOnTrial: args.paidFeaturesOnTrial,
     });
 
     switch (feature.type) {
@@ -1041,13 +1061,14 @@ export class EntitlementsService implements IEntitlementEnforcement {
 
   /**
    * Logs the keys {@link toEntitlementsResponse} leaves out, once for however
-   * many workspaces were resolved: they all read the same catalog.
+   * many workspaces were resolved: they all read the same catalog. Internal
+   * keys are left out by design, so they are not reported.
    */
   private warnUnpublished(resolved: Iterable<ResolvedEntitlements>): void {
     const unpublished = new Set<string>();
     for (const { entitlements } of resolved) {
       for (const { feature } of entitlements) {
-        if (!isFeatureKey(feature)) {
+        if (!(isFeatureKey(feature) || isInternalFeatureKey(feature))) {
           unpublished.add(feature);
         }
       }

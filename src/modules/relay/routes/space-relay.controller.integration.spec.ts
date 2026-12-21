@@ -45,8 +45,16 @@ import { SpaceFeatureUsage } from '#/modules/entitlements/datasources/entities/s
 import { SpaceSubscription } from '#/modules/entitlements/datasources/entities/space-subscription.entity.db';
 import { SubscriptionEntitlement } from '#/modules/entitlements/datasources/entities/subscription-entitlement.entity.db';
 import { featureBuilder } from '#/modules/entitlements/domain/entities/__tests__/feature.builder';
-import { FeatureType } from '#/modules/entitlements/domain/entities/feature.entity';
+import {
+  materializedSubscriptionBuilder,
+  parsedEntitlementBuilder,
+} from '#/modules/entitlements/domain/entities/__tests__/materialized-subscription.builder';
+import {
+  FeatureType,
+  PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
+} from '#/modules/entitlements/domain/entities/feature.entity';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
+import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { execTransactionFromModuleEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
@@ -55,6 +63,7 @@ import { createSignerEncoder } from '#/modules/relay/domain/contracts/__tests__/
 import { GasPaymentOption } from '#/modules/relay/domain/entities/gas-payment-option.entity';
 import { SpaceRelayController } from '#/modules/relay/routes/space-relay.controller';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -76,6 +85,7 @@ describe('SpaceRelayController', () => {
   let safeConfigUrl: string;
   let relayUrl: string;
   let cacheService: FakeCacheService;
+  let entitlementsService: EntitlementsService;
 
   // Not faker: a fixed FAKER_SEED would hand every spec file the same name.
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
@@ -148,6 +158,7 @@ describe('SpaceRelayController', () => {
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
     networkService = moduleFixture.get(NetworkService);
     cacheService = moduleFixture.get(CacheService);
+    entitlementsService = moduleFixture.get(EntitlementsService);
 
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
@@ -179,6 +190,11 @@ describe('SpaceRelayController', () => {
         .with('freeEnabled', true)
         .with('freeQuota', FREE_SPONSORED_TRANSACTIONS)
         .with('freePeriod', 30)
+        .build(),
+      featureBuilder()
+        .with('key', PAID_FEATURES_ON_TRIAL_FEATURE_KEY)
+        .with('type', FeatureType.Binary)
+        .with('freeEnabled', false)
         .build(),
     ]);
   });
@@ -346,6 +362,42 @@ describe('SpaceRelayController', () => {
     return args.accessToken
       ? call.set('Cookie', [`access_token=${args.accessToken}`])
       : call;
+  }
+
+  /** Puts the workspace on a trial whose package grants sponsored transactions. */
+  async function startTrial(args: {
+    spaceId: string;
+    paidFeaturesOnTrial: boolean;
+  }): Promise<void> {
+    const spacesRepository = await postgresDatabaseService.getRepository(Space);
+    const space = await spacesRepository.findOneByOrFail({
+      uuid: args.spaceId as Space['uuid'],
+    });
+    await entitlementsService.materializeFromEvent({
+      spaceId: space.id,
+      subscription: materializedSubscriptionBuilder()
+        .with('status', 'trialing')
+        .with('entitlements', [
+          parsedEntitlementBuilder()
+            .with('featureKey', 'sponsored_transactions')
+            .with(
+              'quota',
+              faker.number.int({ min: FREE_SPONSORED_TRANSACTIONS, max: 100 }),
+            )
+            .build(),
+          ...(args.paidFeaturesOnTrial
+            ? [
+                parsedEntitlementBuilder()
+                  .with('featureKey', PAID_FEATURES_ON_TRIAL_FEATURE_KEY)
+                  .with('enabled', true)
+                  .with('quota', null)
+                  .build(),
+              ]
+            : []),
+        ])
+        .build(),
+      eventAt: new Date(),
+    });
   }
 
   async function usedOf(args: {
@@ -606,5 +658,34 @@ describe('SpaceRelayController', () => {
     await expect(usedOf({ spaceId, accessToken })).resolves.toBe(
       FREE_SPONSORED_TRANSACTIONS,
     );
+  });
+
+  it('should relay on a trial flagged to keep paid features', async () => {
+    const { accessToken, spaceId } = await createSpaceForSigner();
+    await startTrial({ spaceId, paidFeaturesOnTrial: true });
+    const safe = getAddress(faker.finance.ethereumAddress());
+    await addSafe({ spaceId, accessToken, address: safe });
+
+    await relay({ spaceId, accessToken, ...recoveryOf(safe) }).expect(201);
+  });
+
+  it('should answer 402 on a trial not flagged to keep paid features', async () => {
+    const { accessToken, spaceId } = await createSpaceForSigner();
+    await startTrial({ spaceId, paidFeaturesOnTrial: false });
+    const safe = getAddress(faker.finance.ethereumAddress());
+    await addSafe({ spaceId, accessToken, address: safe });
+
+    const response = await relay({
+      spaceId,
+      accessToken,
+      ...recoveryOf(safe),
+    }).expect(HttpStatus.PAYMENT_REQUIRED);
+
+    expect(response.body).toMatchObject({
+      code: QUOTA_EXCEEDED_ERROR_CODE,
+      feature: 'sponsored_transactions',
+      quota: 0,
+      used: 0,
+    });
   });
 });

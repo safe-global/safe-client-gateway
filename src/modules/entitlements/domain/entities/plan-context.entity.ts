@@ -10,6 +10,8 @@ export type SpacePlanContext = {
   spaceCreatedAt: Date;
   activeSubscription: SpaceSubscription | null;
   purchased: Map<number, SubscriptionEntitlement>;
+  /** Whether the active subscription keeps paid-plan-only features on trial. */
+  paidFeaturesOnTrial: boolean;
 };
 
 /**

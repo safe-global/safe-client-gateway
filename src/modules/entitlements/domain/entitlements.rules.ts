@@ -95,19 +95,25 @@ export function fitsWithinQuota(args: {
  *
  * A trial keeps a paid-plan-only feature its package grants, with a quota of 0:
  * clients still show the feature and say that it starts once the plan is paid.
+ * A trial flagged with `paid_features_on_trial` keeps the purchased quota.
  *
  * @param args.subscriptionStatus - the status of the subscription that holds
  *   the workspace's active slot, or null on the Free plan.
+ * @param args.paidFeaturesOnTrial - whether that subscription's package
+ *   enables `paid_features_on_trial`, lifting the trial withholding.
  */
 export function effectiveEntitlement(args: {
   feature: FeatureDefaults;
   purchased: PurchasedEntitlement | undefined;
   subscriptionStatus: SubscriptionStatus | null;
+  paidFeaturesOnTrial: boolean;
 }): EffectiveEntitlement {
-  const { feature, purchased, subscriptionStatus } = args;
+  const { feature, purchased, subscriptionStatus, paidFeaturesOnTrial } = args;
   if (purchased) {
     const isWithheldUntilPaid =
-      subscriptionStatus === 'trialing' && isPaidPlanOnlyFeature(feature.key);
+      subscriptionStatus === 'trialing' &&
+      !paidFeaturesOnTrial &&
+      isPaidPlanOnlyFeature(feature.key);
     return {
       enabled: purchased.enabled,
       quota: isWithheldUntilPaid ? 0 : purchased.quota,

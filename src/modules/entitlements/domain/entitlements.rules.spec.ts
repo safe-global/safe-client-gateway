@@ -81,6 +81,7 @@ describe('entitlements rules', () => {
           feature: feature({ freeEnabled: true, freeQuota: 2, freeValue: 'x' }),
           purchased: undefined,
           subscriptionStatus: null,
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual({ enabled: true, quota: 2, value: 'x' });
     });
@@ -91,6 +92,7 @@ describe('entitlements rules', () => {
           feature: feature({ freeQuota: 2 }),
           purchased: { enabled: true, quota: null, value: null },
           subscriptionStatus: 'active',
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual({ enabled: true, quota: null, value: null });
     });
@@ -101,6 +103,7 @@ describe('entitlements rules', () => {
           feature: feature({ freeEnabled: false, freeQuota: 0 }),
           purchased: { enabled: true, quota: 20, value: null },
           subscriptionStatus: 'active',
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual({ enabled: true, quota: 20, value: null });
     });
@@ -111,6 +114,7 @@ describe('entitlements rules', () => {
           feature: feature({ freeEnabled: true }),
           purchased: { enabled: false, quota: null, value: null },
           subscriptionStatus: 'active',
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual({ enabled: false, quota: null, value: null });
     });
@@ -129,6 +133,7 @@ describe('entitlements rules', () => {
             feature: notes,
             purchased: undefined,
             subscriptionStatus: 'active',
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual({ enabled: true, quota: null, value: null });
       });
@@ -139,6 +144,7 @@ describe('entitlements rules', () => {
             feature: notes,
             purchased: undefined,
             subscriptionStatus: null,
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual({ enabled: false, quota: null, value: null });
       });
@@ -149,6 +155,7 @@ describe('entitlements rules', () => {
             feature: notes,
             purchased: { enabled: false, quota: null, value: null },
             subscriptionStatus: 'active',
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual({ enabled: false, quota: null, value: null });
       });
@@ -165,6 +172,7 @@ describe('entitlements rules', () => {
           }),
           purchased: undefined,
           subscriptionStatus: 'active',
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual({ enabled: false, quota: null, value: null });
     });
@@ -188,6 +196,7 @@ describe('entitlements rules', () => {
             feature: sponsoredTransactions,
             purchased,
             subscriptionStatus: 'trialing',
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual({ enabled: true, quota: 0, value: null });
       });
@@ -198,6 +207,7 @@ describe('entitlements rules', () => {
             feature: sponsoredTransactions,
             purchased: undefined,
             subscriptionStatus: 'trialing',
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual({ enabled: false, quota: 0, value: null });
       });
@@ -208,8 +218,45 @@ describe('entitlements rules', () => {
             feature: sponsoredTransactions,
             purchased,
             subscriptionStatus: 'active',
+            paidFeaturesOnTrial: false,
           }),
         ).toStrictEqual(purchased);
+      });
+
+      it('keeps the package on a trial flagged to keep paid features', () => {
+        expect(
+          effectiveEntitlement({
+            feature: sponsoredTransactions,
+            purchased,
+            subscriptionStatus: 'trialing',
+            paidFeaturesOnTrial: true,
+          }),
+        ).toStrictEqual(purchased);
+      });
+
+      it.each([true, false])(
+        'grants the package once the plan is paid, flagged %s',
+        (paidFeaturesOnTrial) => {
+          expect(
+            effectiveEntitlement({
+              feature: sponsoredTransactions,
+              purchased,
+              subscriptionStatus: 'active',
+              paidFeaturesOnTrial,
+            }),
+          ).toStrictEqual(purchased);
+        },
+      );
+
+      it('keeps the catalog default on a flagged trial whose package does not grant it', () => {
+        expect(
+          effectiveEntitlement({
+            feature: sponsoredTransactions,
+            purchased: undefined,
+            subscriptionStatus: 'trialing',
+            paidFeaturesOnTrial: true,
+          }),
+        ).toStrictEqual({ enabled: false, quota: 0, value: null });
       });
     });
 
@@ -225,6 +272,7 @@ describe('entitlements rules', () => {
           feature: feature({ key: 'safe_seats' }),
           purchased,
           subscriptionStatus: 'trialing',
+          paidFeaturesOnTrial: false,
         }),
       ).toStrictEqual(purchased);
     });

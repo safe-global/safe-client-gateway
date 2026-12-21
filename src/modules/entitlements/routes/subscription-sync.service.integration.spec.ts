@@ -36,6 +36,7 @@ import { Feature } from '#/modules/entitlements/datasources/entities/feature.ent
 import { SpaceSubscription } from '#/modules/entitlements/datasources/entities/space-subscription.entity.db';
 import { featureBuilder } from '#/modules/entitlements/domain/entities/__tests__/feature.builder';
 import { FeatureType } from '#/modules/entitlements/domain/entities/feature.entity';
+import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
@@ -58,6 +59,7 @@ describe('Billing webhook → entitlements materialization', () => {
   let networkService: MockedObject<INetworkService>;
   let postgresDatabaseService: PostgresDatabaseService;
   let billingBaseUri: string;
+  let entitlementsService: EntitlementsService;
   const seededSpaceIds: Array<number> = [];
 
   // Its own database, like the repo's repository specs, because `features` is a
@@ -120,6 +122,7 @@ describe('Billing webhook → entitlements materialization', () => {
 
     networkService = moduleFixture.get(NetworkService);
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
+    entitlementsService = moduleFixture.get(EntitlementsService);
     billingBaseUri = moduleFixture
       .get<IConfigurationService>(IConfigurationService)
       .getOrThrow('billing.baseUri');
@@ -336,6 +339,62 @@ describe('Billing webhook → entitlements materialization', () => {
         { key: 'security_hub', enabled: true, quota: null, value: null },
       ]),
     );
+  });
+
+  // Both rows are the shipped ones: the migrations seeded them on boot.
+  it('lifts the trial withholding while the metadata flags it, and restores it once the key is gone', async () => {
+    const { spaceId, spaceUuid } = await seedSpace();
+    const subscriptionId = faker.string.uuid();
+    const quota = faker.number.int({ min: 1, max: 1_000 });
+    const sponsoredQuota = async (): Promise<unknown> =>
+      (
+        await entitlementsService.resolveEntitlements(spaceId)
+      ).entitlements.find(
+        (entitlement) => entitlement.feature === 'sponsored_transactions',
+      );
+
+    await request(app.getHttpServer())
+      .post(WEBHOOK_PATH)
+      .send(
+        webhookEventFor(spaceUuid, {
+          type: 'customer.subscription.created',
+          subscriptionId,
+          created: UPDATED_AT,
+          data: {
+            status: 'trialing',
+            planId: faker.string.alphanumeric(24),
+            currentPeriodStart: PERIOD_START,
+            currentPeriodEnd: PERIOD_END,
+            metadata: {
+              FEATURE_SPONSORED_TRANSACTIONS: quota.toString(),
+              FEATURE_PAID_FEATURES_ON_TRIAL: 'true',
+            },
+          },
+        }),
+      )
+      .expect(202);
+
+    await expect(sponsoredQuota()).resolves.toMatchObject({ quota });
+
+    await request(app.getHttpServer())
+      .post(WEBHOOK_PATH)
+      .send(
+        webhookEventFor(spaceUuid, {
+          type: 'customer.subscription.updated',
+          subscriptionId,
+          created: UPDATED_AT + 10,
+          data: {
+            status: 'trialing',
+            planId: faker.string.alphanumeric(24),
+            currentPeriodStart: PERIOD_START,
+            currentPeriodEnd: PERIOD_END,
+            metadata: { FEATURE_SPONSORED_TRANSACTIONS: quota.toString() },
+          },
+        }),
+      )
+      .expect(202);
+
+    await expect(sponsoredQuota()).resolves.toMatchObject({ quota: 0 });
   });
 
   // A plan change keeps the subscription id: upstream swaps the price and the
