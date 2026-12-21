@@ -97,7 +97,7 @@ if (!isNonceConsumed) {
 const isValidSignature = await verifyMessage({ /* ... */ }).catch(() => false);
 ```
 
-The message's own `issuedAt`/`expirationTime` window is additionally checked against `auth.clockSkewSeconds`, read in the same repository's constructor and passed into `buildSiweMessageSchema`. The timestamp variant: `src/modules/notifications/routes/v1/notifications.controller.ts`'s `validateTimestamp` rejects a device registration whose `timestamp` differs from the current time by more than the fixed `REGISTRATION_TIMESTAMP_EXPIRY`.
+The message's own `issuedAt`/`expirationTime` window is additionally checked against `auth.clockSkewSeconds`, read in the same repository's constructor and passed into `buildSiweMessageSchema`. An approval that authorizes one database write may instead be consumed inside that write's transaction, so a write that rolls back keeps it for a retry of the same action: see `consumeAccountAuthorization` in `src/modules/users/domain/users.repository.ts`, whose binding ties the approval to one session, origin, action and target. The timestamp variant: `src/modules/notifications/routes/v1/notifications.controller.ts`'s `validateTimestamp` rejects a device registration whose `timestamp` differs from the current time by more than the fixed `REGISTRATION_TIMESTAMP_EXPIRY`.
 
 The same single-use nonce lifecycle is described in `docs/agents/ARCHITECTURE.md`'s AuthN/AuthZ section; this rule is its normative form for any new client-signed payload.
 
