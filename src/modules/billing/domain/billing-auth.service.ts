@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
-import { derToJose } from 'ecdsa-sig-formatter';
 import { z } from 'zod';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { type DerSigner, signJws } from '#/datasources/jwt/jws-signer.utils';
 import { JWT_ES_ALGORITHM } from '#/datasources/jwt/jwt.constants';
 import { jwtClientFactory } from '#/datasources/jwt/jwt.module';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
@@ -150,7 +150,7 @@ export class BillingAuthService {
   /**
    * Mints an ES256 service token whose signing is delegated to AWS KMS: the
    * private key stays in KMS and `sign` calls KMS `Sign`. Because KMS can't
-   * produce a JWS itself, the token is assembled here by hand.
+   * produce a JWS itself, the token is assembled by `signJws`.
    *
    * @param args - Token claim inputs (issuer, subject, expiry).
    * @param sign - Given the JWS signing input (`base64url(header).base64url(payload)`),
@@ -159,24 +159,18 @@ export class BillingAuthService {
    */
   static async mintViaSigner(
     args: BillingTokenClaims,
-    sign: (signingInput: Buffer) => Promise<Buffer>,
+    sign: DerSigner,
   ): Promise<string> {
     const claims = BillingAuthService.buildClaims(args);
-    const header = { alg: JWT_ES_ALGORITHM, typ: 'JWT' };
     // Second-based NumericDate claims, matching the local sign path.
     const payload = {
       ...claims,
       iat: toSecondsTimestamp(claims.iat),
       exp: toSecondsTimestamp(claims.exp),
     };
+    const token = await signJws({ payload, sign });
 
-    const signingInput = `${BillingAuthService.encodeSegment(header)}.${BillingAuthService.encodeSegment(payload)}`;
-    const der = await sign(Buffer.from(signingInput));
-    // KMS returns a DER ECDSA signature; JWS/ES256 needs raw R||S (base64url).
-    const signature = derToJose(der, JWT_ES_ALGORITHM);
-    const token = `${signingInput}.${signature}`;
-
-    // This path hand-assembles the JWS (manual base64url + DER→JOSE), so decode
+    // The JWS is assembled by hand (manual base64url + DER→JOSE), so decode
     // it back and parse the claims — this catches assembly mistakes and
     // guarantees the token satisfies the guard's authorization schema before
     // it's provisioned.
@@ -185,9 +179,5 @@ export class BillingAuthService {
     );
 
     return token;
-  }
-
-  private static encodeSegment(segment: object): string {
-    return Buffer.from(JSON.stringify(segment)).toString('base64url');
   }
 }

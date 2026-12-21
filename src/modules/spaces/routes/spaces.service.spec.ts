@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { MoreThan } from 'typeorm';
+import { In, MoreThan } from 'typeorm';
 import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
@@ -748,6 +748,11 @@ describe('SpacesService', () => {
   });
 
   describe('getActiveOrInvitedSpace', () => {
+    const notAMember = new HttpExceptionNoLog(
+      'User is not a member of this workspace',
+      HttpStatus.FORBIDDEN,
+    );
+
     it.each([
       ['SIWE', siweAuthPayloadDtoBuilder],
       ['OIDC', oidcAuthPayloadDtoBuilder],
@@ -760,7 +765,7 @@ describe('SpacesService', () => {
         .with('space', space)
         .build();
 
-      membersRepositoryMock.find.mockResolvedValue([member]);
+      membersRepositoryMock.findOne.mockResolvedValue(member);
       spacesRepositoryMock.find.mockResolvedValue([space]);
 
       const result = await service.getActiveOrInvitedSpace(
@@ -769,101 +774,99 @@ describe('SpacesService', () => {
       );
 
       expect(result.uuid).toBe(space.uuid);
+      expect(spacesRepositoryMock.find).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: In([space.id]) } }),
+      );
+    });
+
+    it('should check the membership of the user in the requested space only', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+      const userId = Number(authPayload.sub);
+      const spaceId = faker.number.int({ min: 1 });
+
+      membersRepositoryMock.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.getActiveOrInvitedSpace(spaceId, authPayload),
+      ).rejects.toThrow(notAMember);
+
+      expect(membersRepositoryMock.findOne).toHaveBeenCalledWith([
+        { user: { id: userId }, space: { id: spaceId }, status: 'ACTIVE' },
+        {
+          user: { id: userId },
+          space: { id: spaceId },
+          status: 'INVITED',
+          inviteExpiresAt: MoreThan(expect.any(Date)),
+        },
+      ]);
     });
 
     it.each([
       ['SIWE', siweAuthPayloadDtoBuilder],
       ['OIDC', oidcAuthPayloadDtoBuilder],
     ])(
-      'should throw NotFoundException when space ID not found for %s user',
+      'should throw a 403 without reading the space when the %s user has no live membership',
       async (_label, builder) => {
         const authPayload = new AuthPayload(builder().build());
 
-        membersRepositoryMock.find.mockResolvedValue([]);
+        membersRepositoryMock.findOne.mockResolvedValue(null);
 
         await expect(
           service.getActiveOrInvitedSpace(
             faker.number.int({ min: 1 }),
             authPayload,
           ),
-        ).rejects.toThrow(new NotFoundException('Workspace not found.'));
-      },
-    );
-
-    it.each([
-      ['SIWE', siweAuthPayloadDtoBuilder],
-      ['OIDC', oidcAuthPayloadDtoBuilder],
-    ])(
-      'should throw NotFoundException when %s user has no spaces',
-      async (_label, builder) => {
-        const authPayload = new AuthPayload(builder().build());
-
-        membersRepositoryMock.find.mockResolvedValue([]);
-
-        await expect(
-          service.getActiveOrInvitedSpace(
-            faker.number.int({ min: 1 }),
-            authPayload,
-          ),
-        ).rejects.toThrow(new NotFoundException('Workspace not found.'));
-      },
-    );
-
-    it.each([
-      ['SIWE', siweAuthPayloadDtoBuilder],
-      ['OIDC', oidcAuthPayloadDtoBuilder],
-    ])(
-      'should throw NotFoundException when %s user is not a member of the space',
-      async (_label, builder) => {
-        const authPayload = new AuthPayload(builder().build());
-        const spaceId = faker.number.int({ min: 1 });
-
-        // The space exists and has members, but none belong to this user, so
-        // the user-scoped query returns no rows.
-        membersRepositoryMock.find.mockResolvedValue([]);
-
-        await expect(
-          service.getActiveOrInvitedSpace(spaceId, authPayload),
-        ).rejects.toThrow(new NotFoundException('Workspace not found.'));
+        ).rejects.toThrow(notAMember);
         expect(spacesRepositoryMock.find).not.toHaveBeenCalled();
       },
     );
 
-    it.each([
-      ['SIWE', siweAuthPayloadDtoBuilder],
-      ['OIDC', oidcAuthPayloadDtoBuilder],
-    ])(
-      'should scope every membership clause to the user and the requested space for %s user',
-      async (_label, builder) => {
-        const authPayload = new AuthPayload(builder().build());
-        const userId = Number(authPayload.sub);
-        const spaceId = faker.number.int({ min: 1 });
+    it('should hide the member roster from an invitee', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+      const callerUserId = Number(authPayload.sub);
+      const space = spaceBuilder().build();
+      const callerMember = memberBuilder()
+        .with('user', userBuilder().with('id', callerUserId).build())
+        .with('space', space)
+        .with('status', 'INVITED')
+        .build();
+      const otherMember = memberBuilder()
+        .with('user', userBuilder().build())
+        .with('space', space)
+        .with('status', 'ACTIVE')
+        .build();
 
-        membersRepositoryMock.find.mockResolvedValue([]);
+      membersRepositoryMock.findOne.mockResolvedValue(callerMember);
+      spacesRepositoryMock.find.mockResolvedValue([
+        spaceBuilder()
+          .with('id', space.id)
+          .with('members', [callerMember, otherMember])
+          .build(),
+      ]);
 
-        await expect(
-          service.getActiveOrInvitedSpace(spaceId, authPayload),
-        ).rejects.toThrow(new NotFoundException('Workspace not found.'));
+      const result = await service.getActiveOrInvitedSpace(
+        space.id,
+        authPayload,
+      );
 
-        expect(membersRepositoryMock.find).toHaveBeenCalledWith(
-          expect.objectContaining({
-            where: [
-              {
-                user: { id: userId },
-                status: 'ACTIVE',
-                space: { id: spaceId },
-              },
-              {
-                user: { id: userId },
-                status: 'INVITED',
-                inviteExpiresAt: MoreThan(expect.any(Date)),
-                space: { id: spaceId },
-              },
-            ],
-          }),
-        );
-      },
-    );
+      expect(result.members).toHaveLength(1);
+      expect(result.members[0].user.id).toBe(callerUserId);
+      expect(result.memberCount).toBe(1);
+    });
+
+    it('should throw a 403 when the space is deleted after the membership check', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+
+      membersRepositoryMock.findOne.mockResolvedValue(memberBuilder().build());
+      spacesRepositoryMock.find.mockResolvedValue([]);
+
+      await expect(
+        service.getActiveOrInvitedSpace(
+          faker.number.int({ min: 1 }),
+          authPayload,
+        ),
+      ).rejects.toThrow(notAMember);
+    });
   });
 
   describe('create', () => {

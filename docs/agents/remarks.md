@@ -492,7 +492,7 @@ await Promise.allSettled([
 
 ### R-031: A private copy of the Workspace admin or member check
 
-**Pattern:** a `private async assertActiveAdmin(...)` in a service, an inline `membersRepository.findOne({ role: 'ADMIN', status: 'ACTIVE', ... })`, or a repository query that filters the space by the caller's membership — where `assertMember` / `assertAdmin` from `src/modules/spaces/domain/space-assert.utils.ts` would do.
+**Pattern:** a `private async assertActiveAdmin(...)` in a service, an inline `membersRepository.findOne({ role: 'ADMIN', status: 'ACTIVE', ... })`, or a repository query that filters the space by the caller's membership — where `assertMember` / `assertAdmin` / `assertMemberOrInvitee` from `src/modules/spaces/domain/space-assert.utils.ts` would do.
 
 **Why it's bad:** every copy is another place a fix has to land, and they drift — the repo reached five implementations of one predicate, three 403 messages, and one endpoint answering 404. The helpers return the membership row, so a copy returning `void` also costs a second query when the caller needs the role.
 

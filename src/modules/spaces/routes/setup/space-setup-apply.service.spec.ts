@@ -6,6 +6,7 @@ import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-er
 import type { ILoggingService } from '#/logging/logging.interface';
 import { QuotaExceededError } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import type { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import {
   contactFor,
@@ -269,6 +270,31 @@ describe('SpaceSetupApplyService', () => {
     spaceSafesService.addSafes.mockRejectedValue(failure);
 
     await expect(target.apply(spaceId)).rejects.toBe(failure);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
+  it('leaves the setup claimed when a contact for the Safe was saved at the same time', async () => {
+    const safe = spaceSetupSafeBuilder().build();
+    const spaceId = claimed({
+      safes: [safe],
+      addressBookItems: [contactFor(safe)],
+    });
+    const conflict = new AddressBookItemConflictError();
+    spaceSafesService.addSafes.mockRejectedValue(conflict);
+
+    await expect(target.apply(spaceId)).rejects.toBe(conflict);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
+  it('leaves the setup claimed when another contact was saved at the same time', async () => {
+    const spaceId = claimed({
+      safes: [],
+      addressBookItems: [contactFor(spaceSetupSafeBuilder().build())],
+    });
+    const conflict = new AddressBookItemConflictError();
+    addressBookItemsRepository.upsertMany.mockRejectedValue(conflict);
+
+    await expect(target.apply(spaceId)).rejects.toBe(conflict);
     expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
   });
 

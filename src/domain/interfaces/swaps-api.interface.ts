@@ -10,4 +10,10 @@ export interface ISwapsApi {
   getOrders(txHash: string): Promise<Raw<Array<Order>>>;
 
   getFullAppData(appDataHash: Hex): Promise<Raw<FullAppData>>;
+
+  clearOrder(uid: string): Promise<void>;
+
+  clearOrders(txHash: string): Promise<void>;
+
+  clearFullAppData(appDataHash: Hex): Promise<void>;
 }

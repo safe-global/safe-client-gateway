@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { BadRequestException } from '@nestjs/common';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
   buildAuth0LogoutBaseUrl,
   getRedirectConfig,
@@ -134,7 +134,23 @@ describe('Auth-redirect helper functions', () => {
         const evilUrl = faker.internet.url({ appendSlash: false });
 
         expect(() => resolveAndValidateRedirectUrl(config, evilUrl)).toThrow(
-          BadRequestException,
+          HttpExceptionNoLog,
+        );
+      });
+
+      it('should answer a rejected URL with a 400 and the Bad Request body', () => {
+        const evilUrl = faker.internet.url({ appendSlash: false });
+
+        expect(() => resolveAndValidateRedirectUrl(config, evilUrl)).toThrow(
+          expect.objectContaining({
+            status: 400,
+            response: {
+              statusCode: 400,
+              error: 'Bad Request',
+              message:
+                'Invalid redirect URL: must be properly formed and on an allowed domain',
+            },
+          }),
         );
       });
 
@@ -144,7 +160,138 @@ describe('Auth-redirect helper functions', () => {
 
         expect(() =>
           resolveAndValidateRedirectUrl(config, subdomainUrl),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
+      });
+    });
+
+    describe.each([
+      {
+        mode: 'production',
+        buildConfig: (domain: string): RedirectConfig => ({
+          postLoginRedirectUri: `https://app.${domain}`,
+          allowedRedirectDomain: domain,
+          isProduction: true,
+        }),
+      },
+      {
+        mode: 'non-production without allowedRedirectDomain',
+        buildConfig: (domain: string): RedirectConfig => ({
+          postLoginRedirectUri: `https://app.${domain}`,
+          isProduction: false,
+        }),
+      },
+      {
+        mode: 'non-production with allowedRedirectDomain',
+        buildConfig: (domain: string): RedirectConfig => ({
+          postLoginRedirectUri: `https://app.${domain}`,
+          allowedRedirectDomain: domain,
+          isProduction: false,
+        }),
+      },
+    ])('in $mode', ({ buildConfig }) => {
+      let host: string;
+      let config: RedirectConfig;
+
+      beforeEach(() => {
+        const domain = faker.internet.domainName();
+        host = `app.${domain}`;
+        config = buildConfig(domain);
+      });
+
+      it('should accept an absolute URL on the post-login origin', () => {
+        const url = `https://${host}/${faker.word.noun()}`;
+
+        expect(resolveAndValidateRedirectUrl(config, url)).toBe(url);
+      });
+
+      it('should accept the default port written explicitly', () => {
+        const path = `/${faker.word.noun()}`;
+
+        expect(
+          resolveAndValidateRedirectUrl(config, `https://${host}:443${path}`),
+        ).toBe(`https://${host}${path}`);
+      });
+
+      it.each([
+        {
+          reason: 'username and password',
+          url: (allowedHost: string): string =>
+            `https://${faker.internet.username()}:${faker.internet.password()}@${allowedHost}/`,
+        },
+        {
+          reason: 'username only',
+          url: (allowedHost: string): string =>
+            `https://${faker.internet.domainName()}@${allowedHost}/`,
+        },
+        {
+          reason: 'password only',
+          url: (allowedHost: string): string =>
+            `https://:${faker.internet.password()}@${allowedHost}/`,
+        },
+        {
+          reason: 'backslash in the path',
+          url: (allowedHost: string): string =>
+            `https://${allowedHost}\\${faker.internet.domainName()}`,
+        },
+        {
+          reason: 'backslashes instead of slashes',
+          url: (allowedHost: string): string => `https:\\\\${allowedHost}/`,
+        },
+        {
+          reason: 'relative path starting with a backslash',
+          url: (): string => `/\\${faker.internet.domainName()}`,
+        },
+        {
+          reason: 'leading whitespace',
+          url: (allowedHost: string): string => ` https://${allowedHost}/`,
+        },
+        {
+          reason: 'leading control character',
+          url: (allowedHost: string): string => `\u0001https://${allowedHost}/`,
+        },
+        {
+          reason: 'control character inside the path',
+          url: (allowedHost: string): string =>
+            `https://${allowedHost}/${faker.word.noun()}\u007f`,
+        },
+        {
+          reason: 'tab after the host',
+          url: (allowedHost: string): string => `https://${allowedHost}\t/`,
+        },
+        {
+          reason: 'newline inside the path',
+          url: (allowedHost: string): string =>
+            `https://${allowedHost}/${faker.word.noun()}\n${faker.word.noun()}`,
+        },
+        {
+          reason: 'non-HTTP(S) scheme',
+          url: (allowedHost: string): string => `ftp://${allowedHost}/`,
+        },
+        {
+          reason: 'opaque scheme',
+          url: (): string => `data:text/plain,${faker.word.noun()}`,
+        },
+        {
+          reason: 'protocol-relative URL to another host',
+          url: (): string => `//${faker.internet.domainName()}/`,
+        },
+        {
+          reason: 'plain HTTP on the post-login host',
+          url: (allowedHost: string): string => `http://${allowedHost}/`,
+        },
+        {
+          reason: 'non-default port on the post-login host',
+          url: (allowedHost: string): string =>
+            `https://${allowedHost}:${faker.number.int({ min: 1024, max: 65535 })}/`,
+        },
+        {
+          reason: 'malformed URL',
+          url: (): string => `https://${faker.word.noun()}:port/`,
+        },
+      ])('should reject $reason', ({ url }) => {
+        expect(() => resolveAndValidateRedirectUrl(config, url(host))).toThrow(
+          HttpExceptionNoLog,
+        );
       });
     });
 
@@ -193,14 +340,14 @@ describe('Auth-redirect helper functions', () => {
         },
       ])('should reject $reason', ({ url }) => {
         expect(() => resolveAndValidateRedirectUrl(config, url())).toThrow(
-          BadRequestException,
+          HttpExceptionNoLog,
         );
       });
 
       it('should reject different domain', () => {
         expect(() =>
           resolveAndValidateRedirectUrl(config, faker.internet.url()),
-        ).toThrow(BadRequestException);
+        ).toThrow(HttpExceptionNoLog);
       });
 
       describe('loopback exception', () => {
@@ -247,7 +394,7 @@ describe('Auth-redirect helper functions', () => {
           },
         ])('should reject $reason', ({ url }) => {
           expect(() => resolveAndValidateRedirectUrl(config, url())).toThrow(
-            BadRequestException,
+            HttpExceptionNoLog,
           );
         });
 
@@ -263,7 +410,7 @@ describe('Auth-redirect helper functions', () => {
               prodConfig,
               `http://localhost:${faker.internet.port()}`,
             ),
-          ).toThrow(BadRequestException);
+          ).toThrow(HttpExceptionNoLog);
         });
       });
     });

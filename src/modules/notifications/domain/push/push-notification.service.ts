@@ -11,6 +11,7 @@ import {
 } from '#/logging/logging.interface';
 import { asError } from '#/logging/utils';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
+import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { Event } from '#/modules/hooks/routes/entities/event.entity';
 import { TransactionEventType } from '#/modules/hooks/routes/entities/event-type.entity';
@@ -311,8 +312,8 @@ export class PushNotificationService implements IPushNotificationService {
     });
 
     const results = delegates?.results ?? [];
-    const isDelegate = results.some((delegate: { delegator: Address }) =>
-      safe.owners.includes(delegate.delegator),
+    const isDelegate = results.some((delegate) =>
+      isDelegatedByOwner(delegate, safe.owners),
     );
 
     return isDelegate ? results : null;

@@ -68,6 +68,7 @@ export class CacheFirstDataSource {
    * @param args.networkRequest - the HTTP request to be used if there is a cache miss
    * @param args.expireTimeSeconds - the time to live in seconds for the payload behind {@link CacheDir}
    * @param args.notFoundExpireTimeSeconds - the time to live in seconds for the error when the item is not found
+   * @param args.shouldCache - optional check on the network payload; when it returns false, the payload is returned but not cached
    */
   async get<T>(args: {
     cacheDir: CacheDir;
@@ -75,6 +76,7 @@ export class CacheFirstDataSource {
     notFoundExpireTimeSeconds: number;
     networkRequest?: NetworkRequest;
     expireTimeSeconds?: number;
+    shouldCache?: (data: Raw<T>) => boolean;
   }): Promise<Raw<T>> {
     return await this.tryCache({
       ...args,
@@ -192,6 +194,7 @@ export class CacheFirstDataSource {
           startTimeMs: number;
           method: 'get';
           data?: never;
+          shouldCache?: (data: Raw<T>) => boolean;
         }
       | {
           cacheDir: CacheDir;
@@ -201,6 +204,7 @@ export class CacheFirstDataSource {
           startTimeMs: number;
           method: 'post';
           data: object;
+          shouldCache?: never;
         },
   ): Promise<Raw<T>> {
     const { key, field } = args.cacheDir;
@@ -217,6 +221,7 @@ export class CacheFirstDataSource {
     const written =
       args.expireTimeSeconds !== undefined &&
       args.expireTimeSeconds > 0 &&
+      (args.shouldCache?.(data) ?? true) &&
       (await this.cacheService.hSetIfFresh(
         args.cacheDir,
         JSON.stringify(data),

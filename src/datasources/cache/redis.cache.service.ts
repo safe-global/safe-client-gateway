@@ -5,8 +5,14 @@ import { IConfigurationService } from '#/config/configuration.service.interface'
 import type { RedisClientType } from '#/datasources/cache/cache.module';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
 import { CacheKeyPrefix, MAX_TTL } from '#/datasources/cache/constants';
+import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { DECREMENT_IF_EXISTS_SCRIPT } from '#/datasources/cache/scripts/decrement-if-exists.script';
+import { DECREMENT_IF_POSITIVE_SCRIPT } from '#/datasources/cache/scripts/decrement-if-positive.script';
+import {
+  INCREMENT_IF_BELOW_SCRIPT,
+  IncrementIfBelowReplySchema,
+} from '#/datasources/cache/scripts/increment-if-below.script';
 import { SET_CACHE_IF_FRESH_SCRIPT } from '#/datasources/cache/scripts/set-cache-if-fresh.script';
 import { SET_INVALIDATION_TIME_SCRIPT } from '#/datasources/cache/scripts/set-invalidation-time.script';
 import { LogType } from '#/domain/common/entities/log-type.entity';
@@ -140,6 +146,57 @@ export class RedisCacheService
   async hGet(cacheDir: CacheDir): Promise<string | null> {
     const key = this._prefixKey(cacheDir.key);
     return await this.client.hGet(key, cacheDir.field);
+  }
+
+  async hIncrementIfBelow(
+    cacheDir: CacheDir,
+    limit: number,
+    expireTimeSeconds: number,
+  ): Promise<BoundedIncrement> {
+    const key = this._prefixKey(cacheDir.key);
+    // EXPIRE rejects 0 and a negative TTL would delete the counter at once.
+    const expirationTime = this.enforceMaxRedisTTL(
+      Math.max(expireTimeSeconds, 1),
+    );
+    try {
+      this.failFastWhenOffline();
+      const [incremented, count] = IncrementIfBelowReplySchema.parse(
+        await this.client.eval(INCREMENT_IF_BELOW_SCRIPT, {
+          keys: [key],
+          arguments: [
+            cacheDir.field,
+            limit.toString(),
+            expirationTime.toString(),
+          ],
+        }),
+      );
+      return { incremented: incremented === 1, count };
+    } catch (error) {
+      this.loggingService.error({
+        type: LogType.CacheError,
+        source: 'RedisCacheService',
+        event: `Error incrementing ${key}:${cacheDir.field}`,
+      });
+      throw error;
+    }
+  }
+
+  async hDecrementIfPositive(cacheDir: CacheDir): Promise<void> {
+    const key = this._prefixKey(cacheDir.key);
+    try {
+      this.failFastWhenOffline();
+      await this.client.eval(DECREMENT_IF_POSITIVE_SCRIPT, {
+        keys: [key],
+        arguments: [cacheDir.field],
+      });
+    } catch (error) {
+      this.loggingService.error({
+        type: LogType.CacheError,
+        source: 'RedisCacheService',
+        event: `Error decrementing ${key}:${cacheDir.field}`,
+      });
+      throw error;
+    }
   }
 
   async deleteByKey(key: string): Promise<number> {
