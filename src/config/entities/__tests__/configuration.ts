@@ -263,7 +263,6 @@ export default (): ReturnType<typeof configuration> => ({
     oidc_auth: false,
     billingService: false,
     users: false,
-    hookHttpPostEvent: false,
     ownersMaliciousFilter: false,
     ethSign: true,
     cacheInFlightRequests: false,

@@ -534,8 +534,6 @@ export default () => ({
     oidc_auth: process.env.FF_OIDC_AUTH?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
     users: process.env.FF_USERS?.toLowerCase() === 'true',
-    hookHttpPostEvent:
-      process.env.FF_HOOK_HTTP_POST_EVENT?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
     ethSign: process.env.FF_ETH_SIGN?.toLowerCase() === 'true',

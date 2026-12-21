@@ -49,7 +49,6 @@ services:
       - FF_DEBUG_LOGS
       - FF_EMAIL
       - FF_ETH_SIGN
-      - FF_HOOK_HTTP_POST_EVENT
       - FF_USERS
       - FF_ZERION_ENABLED
       - FF_ZERION_POSITIONS_DISABLED

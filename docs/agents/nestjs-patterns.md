@@ -106,7 +106,7 @@ async getSafe(
 
 **Why:** `ZodErrorFilter`'s asymmetry is the load-bearing detail. A `ZodErrorWithCode` came from `ValidationPipe`, so it is the caller's input and safe to describe in detail; a plain `ZodError` came from a `Schema.parse()` on an upstream or database payload, whose issue text can contain internal data — so it is answered with 502 and no detail. A filter that flattens the two, or a new one that echoes the issues of a domain-level `ZodError`, leaks internal shape to clients.
 
-**Canonical example:** `src/modules/hooks/routes/filters/event-protocol-changed.filter.ts` is the per-controller case — `@Catch(EventProtocolChangedError)` mapping to `410 Gone`, applied at `hooks.controller.ts:48` via `@UseFilters(EventProtocolChangedFilter)`, because "unsupported protocol for this kind of event" is a webhook-route concept only. `relay.controller.ts` does the same for its relayer-availability errors. Which error type a given layer throws in the first place is `api-dtos-and-validation.md`'s "One error funnel per layer" rule.
+**Canonical example:** `src/modules/relay/domain/exception-filters/relayer-not-available.exception-filter.ts` is the per-controller case — `@Catch(NoRelayerDefinedError, RelayerTypeNotImplementedError)` mapping to `403`/`501`, applied in `relay.controller.ts` via `@UseFilters(RelayerNotAvailableExceptionFilter)`, because relayer availability is a relay-route concept only. Which error type a given layer throws in the first place is `api-dtos-and-validation.md`'s "One error funnel per layer" rule.
 
 ## DTOs, entities, and domain types
 
