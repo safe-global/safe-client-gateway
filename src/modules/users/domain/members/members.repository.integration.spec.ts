@@ -986,7 +986,6 @@ describe('MembersRepository', () => {
         ownerId: number;
         spaceId: Space['id'];
         address: Address;
-        name?: string;
         onExistingInvite?: ExistingInvitePolicy;
       }): ReturnType<MembersRepository['inviteUsers']> {
         return membersRepository.inviteUsers({
@@ -997,7 +996,7 @@ describe('MembersRepository', () => {
               type: InviteType.Wallet,
               address: args.address,
               role: 'ADMIN',
-              name: args.name ?? nameBuilder(),
+              name: nameBuilder(),
             },
           ],
           inviteExpiresAt: faker.date.future(),
