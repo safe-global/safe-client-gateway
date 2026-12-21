@@ -207,7 +207,7 @@ export class SpaceSetupApplyService implements ISpaceSetupApplier {
   }): Promise<void> {
     for (const invite of args.invites) {
       try {
-        // Refused, not renewed: a pending invite is one an earlier apply sent.
+        // Refused: a pending invite is one an earlier apply sent, and a declined invitee stays declined.
         await this.membersService.inviteAs({
           spaceId: args.spaceId,
           actorUserId: args.creatorId,
