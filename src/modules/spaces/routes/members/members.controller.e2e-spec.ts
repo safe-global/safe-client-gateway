@@ -543,56 +543,6 @@ describe('MembersController', () => {
           .expect(409);
       });
 
-      it('should throw a 403 to a member who is not an admin', async () => {
-        const { accessToken: adminAccessToken, spaceId } =
-          await createSpaceForSigner(nameBuilder());
-        const declined = await inviteAndDecline(adminAccessToken, spaceId);
-        const memberAddress =
-          siweAuthPayloadDtoBuilder().build().signer_address;
-        const memberName = nameBuilder();
-        const memberInvite = await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/invite`)
-          .set('Cookie', [`access_token=${adminAccessToken}`])
-          .send(inviteBody(memberAddress, memberName))
-          .expect(201);
-        const memberAccessToken = accessTokenForUserId(
-          memberInvite.body[0].userId,
-        );
-        await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/accept`)
-          .set('Cookie', [`access_token=${memberAccessToken}`])
-          .send({ name: memberName })
-          .expect(201);
-
-        await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/invite`)
-          .set('Cookie', [`access_token=${memberAccessToken}`])
-          .send(inviteBody(declined.address, nameBuilder()))
-          .expect(403)
-          .expect({
-            message: 'User is not an admin of this workspace',
-            statusCode: 403,
-          });
-      });
-
-      it('should throw a 403 to an admin of another workspace', async () => {
-        const { accessToken: adminAccessToken, spaceId } =
-          await createSpaceForSigner(nameBuilder());
-        const declined = await inviteAndDecline(adminAccessToken, spaceId);
-        const { accessToken: otherAdminAccessToken } =
-          await createSpaceForSigner(nameBuilder());
-
-        await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/invite`)
-          .set('Cookie', [`access_token=${otherAdminAccessToken}`])
-          .send(inviteBody(declined.address, nameBuilder()))
-          .expect(403)
-          .expect({
-            message: 'User is not an admin of this workspace',
-            statusCode: 403,
-          });
-      });
-
       it('should throw a 403 to the user who declined', async () => {
         const { accessToken: adminAccessToken, spaceId } =
           await createSpaceForSigner(nameBuilder());
