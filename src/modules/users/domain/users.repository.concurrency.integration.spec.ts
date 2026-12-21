@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker';
 import { ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource, type QueryRunner } from 'typeorm';
+import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import configuration from '#/config/entities/__tests__/configuration';
@@ -22,6 +23,7 @@ import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entit
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
@@ -186,6 +188,12 @@ describe('UsersRepository concurrency', () => {
     });
     await usersRepository.storeAccountAuthorization(binding, faker.date.soon());
     return { method: 'siwe', binding };
+  };
+
+  type WalletChangeArgs = {
+    authPayload: AuthPayload;
+    authorization: AccountAuthorization;
+    walletAddress: Address;
   };
 
   const insertSpace = async (): Promise<Space['id']> => {
@@ -381,6 +389,60 @@ describe('UsersRepository concurrency', () => {
 
     await promotion;
   });
+
+  it.for([
+    {
+      name: 'adding a wallet',
+      act: (args: WalletChangeArgs): Promise<unknown> =>
+        usersRepository.addWalletToUser({
+          ...args,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+    },
+    {
+      name: 'removing a wallet',
+      act: (args: WalletChangeArgs): Promise<unknown> =>
+        usersRepository.deleteWalletFromUser(args),
+    },
+  ])(
+    'makes $name wait for an in-flight change to the user',
+    async ({ act }, { signal }) => {
+      const userId = await insertUser();
+      const authPayload = await createWalletSession(userId);
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await dataSource.getRepository(Wallet).insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+      const authorization = await approve();
+
+      const queryRunner = dataSource.createQueryRunner();
+      let change: Promise<unknown> | undefined;
+      try {
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        // Weaker than the repository's lock, so a wallet insert's foreign-key
+        // check does not wait on it: only the explicit user lock does.
+        await queryRunner.manager.findOne(User, {
+          where: { id: userId },
+          select: { id: true },
+          lock: { mode: 'for_no_key_update' },
+        });
+
+        change = act({ authPayload, authorization, walletAddress });
+        await waitUntilBlockedBy(queryRunner, change, signal);
+
+        await queryRunner.commitTransaction();
+      } finally {
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.rollbackTransaction();
+        }
+        await queryRunner.release();
+      }
+
+      await change;
+    },
+  );
 
   it.for([
     {

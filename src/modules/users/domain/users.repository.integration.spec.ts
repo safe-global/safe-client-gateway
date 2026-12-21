@@ -922,6 +922,20 @@ describe('UsersRepository', () => {
       await expect(dbUserRepository.find()).resolves.toHaveLength(1);
     });
 
+    it('should not delete the account for a signer that is no longer linked', async () => {
+      const dbUserRepository = dataSource.getRepository(User);
+      const userId = await insertUser();
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.delete(unlinkedSigner, await approve()),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
+
+      await expect(dbUserRepository.find()).resolves.toHaveLength(1);
+    });
+
     it('should reject an OIDC authorization for a SIWE session', async () => {
       const dbUserRepository = dataSource.getRepository(User);
       const userId = await insertUser();
@@ -1158,6 +1172,27 @@ describe('UsersRepository', () => {
           walletAddress: second,
         }),
       ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+    it('should not remove a wallet for a signer that is no longer linked', async () => {
+      const { userId, walletRepository } = await insertSiweUser();
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await walletRepository.insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization: await approve(),
+          authPayload: unlinkedSigner,
+          walletAddress,
+        }),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
 
       await expect(walletRepository.find()).resolves.toHaveLength(2);
     });
