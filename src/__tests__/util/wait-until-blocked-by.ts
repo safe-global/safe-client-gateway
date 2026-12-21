@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { DataSource, QueryRunner } from 'typeorm';
+import { waitMilliseconds } from '#/__tests__/util/retry';
 
 const LOCK_POLL_INTERVAL_MS = 10;
 
@@ -36,7 +37,7 @@ export async function waitUntilBlockedBy(args: {
     if (rows[0].count > 0) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_INTERVAL_MS));
+    await waitMilliseconds(LOCK_POLL_INTERVAL_MS);
   }
   throw new Error('The call finished without waiting on the lock.');
 }
