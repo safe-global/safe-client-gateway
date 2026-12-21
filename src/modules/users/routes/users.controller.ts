@@ -4,7 +4,6 @@ import {
   Controller,
   Delete,
   Get,
-  Header,
   Param,
   Post,
   Req,
@@ -167,7 +166,6 @@ export class UsersController {
     description: 'Untrusted origin or missing SIWE session',
   })
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
-  @Header('Cache-Control', 'no-store')
   @Post('/authorization-challenges')
   @UseGuards(AuthGuard, AccountOriginGuard, AccountAuthorizationRateLimitGuard)
   public async issueAuthorizationChallenge(
