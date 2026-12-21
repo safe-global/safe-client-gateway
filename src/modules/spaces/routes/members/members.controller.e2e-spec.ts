@@ -457,6 +457,77 @@ describe('MembersController', () => {
         });
     });
 
+    describe('re-inviting a user who declined', () => {
+      const inviteBody = (address: Address, name: string): object => ({
+        users: [{ role: 'MEMBER', address, name }],
+      });
+
+      const inviteAndDecline = async (
+        adminAccessToken: string,
+        spaceId: string,
+      ): Promise<{ address: Address; userId: number; accessToken: string }> => {
+        const { signer_address: address } = siweAuthPayloadDtoBuilder().build();
+        const inviteResponse = await request(app.getHttpServer())
+          .post(`/v1/spaces/${spaceId}/members/invite`)
+          .set('Cookie', [`access_token=${adminAccessToken}`])
+          .send(inviteBody(address, nameBuilder()))
+          .expect(201);
+        const userId: number = inviteResponse.body[0].userId;
+        const accessToken = accessTokenForUserId(userId);
+        await request(app.getHttpServer())
+          .post(`/v1/spaces/${spaceId}/members/decline`)
+          .set('Cookie', [`access_token=${accessToken}`])
+          .expect(201);
+        return { address, userId, accessToken };
+      };
+
+      it('should invite the user again, who can then accept', async () => {
+        const {
+          accessToken: adminAccessToken,
+          spaceId,
+          spaceUuid,
+          userId: adminUserId,
+        } = await createSpaceForSigner(nameBuilder());
+        const declined = await inviteAndDecline(adminAccessToken, spaceId);
+        const name = nameBuilder();
+
+        await request(app.getHttpServer())
+          .post(`/v1/spaces/${spaceId}/members/invite`)
+          .set('Cookie', [`access_token=${adminAccessToken}`])
+          .send(inviteBody(declined.address, name))
+          .expect(201)
+          .expect([
+            {
+              userId: declined.userId,
+              spaceUuid,
+              name,
+              role: 'MEMBER',
+              status: 'INVITED',
+              invitedBy: adminUserId,
+            },
+          ]);
+
+        await request(app.getHttpServer())
+          .post(`/v1/spaces/${spaceId}/members/accept`)
+          .set('Cookie', [`access_token=${declined.accessToken}`])
+          .send({ name })
+          .expect(201);
+
+        await request(app.getHttpServer())
+          .get(`/v1/spaces/${spaceId}/members`)
+          .set('Cookie', [`access_token=${adminAccessToken}`])
+          .expect(200)
+          .expect(({ body }) =>
+            expect(
+              body.members.filter(
+                (member: { user: { id: number } }) =>
+                  member.user.id === declined.userId,
+              ),
+            ).toEqual([expect.objectContaining({ status: 'ACTIVE' })]),
+          );
+      });
+    });
+
     it('should throw a 409 if the user is already an active member of the space', async () => {
       const memberAuthPayloadDto = siweAuthPayloadDtoBuilder().build();
       const memberAddress = memberAuthPayloadDto.signer_address;

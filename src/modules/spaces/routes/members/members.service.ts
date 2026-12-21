@@ -30,8 +30,8 @@ import {
 } from '#/modules/users/domain/members/invite-limit.rules';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import {
+  type ExistingInvitePolicy,
   IMembersRepository,
-  type PendingInvitePolicy,
 } from '#/modules/users/domain/members/members.repository.interface';
 
 export class MembersService {
@@ -105,7 +105,7 @@ export class MembersService {
     actorUserId: User['id'];
     spaceId: Space['id'];
     users: Array<InviteUserInput>;
-    onPendingInvite?: PendingInvitePolicy;
+    onExistingInvite?: ExistingInvitePolicy;
   }): Promise<Array<DomainInvitation>> {
     assertWithinInviteLimit({
       inviteCount: args.users.length,
@@ -121,7 +121,7 @@ export class MembersService {
       spaceId: args.spaceId,
       users,
       inviteExpiresAt: new Date(Date.now() + this.inviteTtlMs),
-      onPendingInvite: args.onPendingInvite,
+      onExistingInvite: args.onExistingInvite,
     });
 
     // Only queue emails after invite creation succeeds.

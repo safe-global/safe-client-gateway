@@ -70,7 +70,7 @@ export class MembersController {
   @ApiOperation({
     summary: 'Invite users to space',
     description:
-      'Invites one or more users to join a space. Only space admins can send invitations.',
+      'Invites one or more users to join a space. Only space admins can send invitations. A pending invite is renewed, and a user who declined is invited again.',
   })
   @ApiParam({
     name: 'spaceId',
@@ -88,7 +88,7 @@ export class MembersController {
     isArray: true,
   })
   @ApiConflictResponse({
-    description: 'Too many invites or some users already invited',
+    description: 'Too many invites or some users already active members',
   })
   @ApiForbiddenResponse({
     description: 'User not authorized - must be a space admin to invite users',
