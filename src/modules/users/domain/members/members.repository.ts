@@ -357,6 +357,12 @@ export class MembersRepository implements IMembersRepository {
       space.id,
       name,
     );
+    const inviteData = {
+      name: encryptedName,
+      role,
+      invitedBy,
+      inviteExpiresAt,
+    };
 
     const duplicateInviteError = (): UniqueConstraintError =>
       new UniqueConstraintError(
@@ -377,11 +383,8 @@ export class MembersRepository implements IMembersRepository {
         await entityManager.insert(DbMember, {
           user: { id: userId },
           space,
-          name: encryptedName,
-          role,
+          ...inviteData,
           status: 'INVITED',
-          invitedBy,
-          inviteExpiresAt,
         });
       } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -397,12 +400,7 @@ export class MembersRepository implements IMembersRepository {
     }
 
     if (existingMember.status === 'INVITED') {
-      await entityManager.update(DbMember, existingMember.id, {
-        name: encryptedName,
-        role,
-        invitedBy,
-        inviteExpiresAt,
-      });
+      await entityManager.update(DbMember, existingMember.id, inviteData);
       return { reinvite: true };
     }
 
@@ -411,13 +409,7 @@ export class MembersRepository implements IMembersRepository {
       const { affected } = await entityManager.update(
         DbMember,
         { id: existingMember.id, status: 'DECLINED' },
-        {
-          name: encryptedName,
-          role,
-          status: 'INVITED',
-          invitedBy,
-          inviteExpiresAt,
-        },
+        { ...inviteData, status: 'INVITED' },
       );
       if (affected) {
         return { reinvite: true };
