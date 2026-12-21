@@ -13,6 +13,7 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import configuration, {
   accountMutationOrigin,
 } from '#/config/entities/__tests__/configuration';
@@ -113,18 +114,7 @@ describe('Safe address encryption', () => {
     accessToken: string;
     spaceUuid: string;
   }> {
-    const walletResponse = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Origin', accountMutationOrigin)
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    const accessToken = jwtService.sign(
-      siweAuthPayloadDtoBuilder()
-        .with('sub', String(walletResponse.body.id))
-        .build(),
-    );
+    const accessToken = await createWalletUserSession(app, jwtService);
     const spaceResponse = await request(app.getHttpServer())
       .post('/v1/spaces')
       .set('Cookie', [`access_token=${accessToken}`])
