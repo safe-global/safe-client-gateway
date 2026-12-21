@@ -23,7 +23,7 @@ import {
   AlertsConfigurationModule,
 } from '#/modules/alerts/alerts.module';
 import alertsApiConfiguration from '#/modules/alerts/datasources/configuration/__tests__/alerts-api.configuration';
-import { transactionAddedEventBuilder } from '#/modules/alerts/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
+import { transactionAddedEventBuilder } from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import alertsConfiguration from '#/modules/alerts/routes/configuration/__tests__/alerts.configuration';
 import {
   alertBuilder,

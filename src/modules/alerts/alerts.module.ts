@@ -9,7 +9,7 @@ import alertsApiConfiguration from '#/modules/alerts/datasources/configuration/a
 import { TenderlyApi } from '#/modules/alerts/datasources/tenderly-api.service';
 import { AlertsRepository } from '#/modules/alerts/domain/alerts.repository';
 import { IAlertsRepository } from '#/modules/alerts/domain/alerts.repository.interface';
-import { DelayModifierDecoder } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
+import { DelayModifierDecoder } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import { AlertsController } from '#/modules/alerts/routes/alerts.controller';
 import { AlertsService } from '#/modules/alerts/routes/alerts.service';
 import alertsConfiguration from '#/modules/alerts/routes/configuration/alerts.configuration';

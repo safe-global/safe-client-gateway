@@ -7,7 +7,7 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import type { IAlertsRepository } from '#/modules/alerts/domain/alerts.repository.interface';
-import { DelayModifierDecoder } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
+import { DelayModifierDecoder } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import type { AlertsDeletion } from '#/modules/alerts/domain/entities/alerts-deletion.entity';
 import type { AlertsRegistration } from '#/modules/alerts/domain/entities/alerts-registration.entity';
 import type { AlertLog } from '#/modules/alerts/routes/entities/alert.dto.entity';

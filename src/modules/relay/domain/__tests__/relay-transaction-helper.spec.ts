@@ -18,11 +18,6 @@ import {
 } from '#/domain/common/utils/deployments';
 import type { ILoggingService } from '#/logging/logging.interface';
 import {
-  execTransactionFromModuleEncoder,
-  executeNextTxEncoder,
-} from '#/modules/alerts/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
-import { DelayModifierDecoder } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
-import {
   multiSendEncoder,
   multiSendTransactionsEncoder,
 } from '#/modules/contracts/domain/__tests__/encoders/multi-send-encoder.builder';
@@ -39,10 +34,15 @@ import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.he
 import { setModuleGuardEncoder } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import {
+  execTransactionFromModuleEncoder,
+  executeNextTxEncoder,
+} from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
+import {
   erc20TransferEncoder,
   erc20TransferFromEncoder,
 } from '#/modules/relay/domain/contracts/__tests__/encoders/erc20-encoder.builder';
 import { createProxyWithNonceEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/proxy-factory-encoder.builder';
+import { DelayModifierDecoder } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import { Erc20Decoder } from '#/modules/relay/domain/contracts/decoders/erc-20-decoder.helper';
 import { ProxyFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/proxy-factory-decoder.helper';
 import { SignerFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/signer-factory-decoder.helper';
