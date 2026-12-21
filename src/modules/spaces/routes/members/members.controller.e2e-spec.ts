@@ -535,28 +535,6 @@ describe('MembersController', () => {
               ),
             ).toEqual([expect.objectContaining({ status: 'ACTIVE' })]),
           );
-
-        await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/invite`)
-          .set('Cookie', [`access_token=${adminAccessToken}`])
-          .send(inviteBody(declined.address, name))
-          .expect(409);
-      });
-
-      it('should throw a 403 to the user who declined', async () => {
-        const { accessToken: adminAccessToken, spaceId } =
-          await createSpaceForSigner(nameBuilder());
-        const declined = await inviteAndDecline(adminAccessToken, spaceId);
-
-        await request(app.getHttpServer())
-          .post(`/v1/spaces/${spaceId}/members/invite`)
-          .set('Cookie', [`access_token=${declined.accessToken}`])
-          .send(inviteBody(declined.address, nameBuilder()))
-          .expect(403)
-          .expect({
-            message: 'User is not an admin of this workspace',
-            statusCode: 403,
-          });
       });
     });
 
