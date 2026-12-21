@@ -1124,6 +1124,9 @@ describe('MembersRepository', () => {
 
           await expect(loser).rejects.toBeInstanceOf(UniqueConstraintError);
         } finally {
+          if (queryRunner.isTransactionActive) {
+            await queryRunner.rollbackTransaction();
+          }
           await queryRunner.release();
         }
         await expect(
