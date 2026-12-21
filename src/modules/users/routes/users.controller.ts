@@ -169,7 +169,7 @@ export class UsersController {
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
   @Header('Cache-Control', 'no-store')
   @Post('/authorization-challenges')
-  @UseGuards(AccountAuthorizationRateLimitGuard, AuthGuard, AccountOriginGuard)
+  @UseGuards(AuthGuard, AccountOriginGuard, AccountAuthorizationRateLimitGuard)
   public async issueAuthorizationChallenge(
     @Auth() authPayload: AuthPayload,
     @Req() request: HttpRequest,
