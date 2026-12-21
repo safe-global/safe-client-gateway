@@ -12,7 +12,7 @@ import {
 } from 'viem';
 import { Builder } from '#/__tests__/builder';
 import type { IEncoder } from '#/__tests__/encoder-builder';
-import { DelayModifierAbi } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
+import { DelayModifierAbi } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 
 // TransactionAdded
 

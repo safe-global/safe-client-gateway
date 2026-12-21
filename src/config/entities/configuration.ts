@@ -513,7 +513,6 @@ export default () => ({
     },
   },
   features: {
-    email: process.env.FF_EMAIL?.toLowerCase() === 'true',
     zerion: process.env.FF_ZERION_ENABLED?.toLowerCase() === 'true',
     // Zerion reports the real fiat price of testnet assets, which is zero. We
     // keep this off to serve testnets from the transaction service with

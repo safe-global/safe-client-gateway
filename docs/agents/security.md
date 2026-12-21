@@ -31,7 +31,7 @@ This applies whether the datasource is module-owned (`src/modules/*/datasources/
 
 ### Guards are mandatory, not optional
 
-**Rule:** A route that mutates state or returns data scoped to the authenticated caller's own account (session, profile, memberships, notification preferences) declares `@UseGuards(AuthGuard)` together with `@Auth() authPayload` (or `@UseGuards(OptionalAuthGuard)`, only with a justification recorded in the PR description); an internal or service-to-service route instead declares `@UseGuards(BasicAuthGuard)` or a signature guard (e.g. `TenderlySignatureGuard`). Data merely keyed by a public on-chain address — most CGW read endpoints — is public by design and carries no auth guard.
+**Rule:** A route that mutates state or returns data scoped to the authenticated caller's own account (session, profile, memberships, notification preferences) declares `@UseGuards(AuthGuard)` together with `@Auth() authPayload` (or `@UseGuards(OptionalAuthGuard)`, only with a justification recorded in the PR description); an internal or service-to-service route instead declares `@UseGuards(BasicAuthGuard)` or a webhook guard (e.g. `BillingWebhookAuthGuard`). Data merely keyed by a public on-chain address — most CGW read endpoints — is public by design and carries no auth guard.
 
 **Why:** PR #290 — cache-hook endpoints shipped with no auth guard at all, so anything that could reach their path could trigger them.
 
@@ -121,13 +121,11 @@ The same single-use nonce lifecycle is described in `docs/agents/ARCHITECTURE.md
 
 ### Constant-time secret comparison
 
-**Rule:** Compare a token, HMAC, or digest only with `crypto.timingSafeEqual`; never compare a secret with `===`/`==`. `timingSafeEqual` requires equal-length buffers, so handle a length mismatch one of two ways: treat it as comparison failure (the canonical guard below wraps the call in try/catch for exactly this), or hash both sides to a fixed length first when inputs can legitimately vary in length.
+**Rule:** Compare a token, HMAC, or digest only with `crypto.timingSafeEqual`; never compare a secret with `===`/`==`. `timingSafeEqual` requires equal-length buffers, so handle a length mismatch one of two ways: treat it as comparison failure (the canonical example below checks the lengths first for exactly this), or hash both sides to a fixed length first when inputs can legitimately vary in length.
 
 **Why:** a variable-time comparison leaks how many leading bytes matched through response timing, letting a remote attacker recover a secret byte-by-byte instead of needing to guess it whole.
 
-**Canonical example:** `src/modules/alerts/routes/guards/tenderly-signature.guard.ts`'s `isValidSignature` wraps `crypto.timingSafeEqual(signatureBuffer, digestBuffer)` in a try/catch, since the function throws on unequal-length buffers rather than returning false.
-
-The signing key itself (`alerts-route.signingKey`) is read once at construction via `IConfigurationService`, never inlined — see the env-var rule below for that half of the pattern.
+**Canonical example:** `src/modules/auth/oidc/routes/oidc-auth.controller.ts`'s `isSameState` returns false on a length mismatch before calling `timingSafeEqual(expected, actual)`, since the function throws on unequal-length buffers rather than returning false.
 
 ### Every env var through the schema
 
