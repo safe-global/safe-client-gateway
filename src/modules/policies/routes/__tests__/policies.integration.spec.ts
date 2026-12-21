@@ -44,6 +44,7 @@ import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entit
 import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   applyConfigurationEncoder,
   configureImmediatelyEncoder,
@@ -105,8 +106,9 @@ const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(SEPOLIA_CHAIN_ID),
 );
 // The ERC20TransferPolicy of the policy-engine deployment CGW recognises.
-const ERC20_TRANSFER_POLICY = getAddress(
-  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Erc20Transfer,
 );
 
 function randomSepoliaMultiSendAddress(): Address {
