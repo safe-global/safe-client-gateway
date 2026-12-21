@@ -97,7 +97,7 @@
     "@faker-js/faker": "10.6.0",
     "@nestjs/testing": "12.6.0",
     "@smithy/util-stream": "4.8.2",
-    "@swc/core": "1.16.22",
+    "@swc/core": "1.16.30",
     "@types/amqplib": "0",
     "@types/jsonwebtoken": "9",
     "@types/lodash": "4.17.27",
