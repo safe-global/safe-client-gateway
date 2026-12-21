@@ -14,7 +14,6 @@ describe('ReportsModule wiring', () => {
         ...defaultConfiguration,
         features: {
           ...defaultConfiguration.features,
-          users: true,
           workspaceReports,
         },
       }),

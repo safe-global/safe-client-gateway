@@ -68,12 +68,6 @@ describe('MembersController invitation limits', () => {
             },
           },
         },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
-          users: true,
-          sesEmail: true,
-        },
         spaces: {
           ...defaultConfiguration.spaces,
           invite: {

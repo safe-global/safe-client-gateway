@@ -54,18 +54,6 @@ describe('SpaceInviteEmailService', () => {
     return count === null ? null : Number(count);
   };
 
-  const buildService = (
-    queue?: SesEmailQueueService,
-  ): SpaceInviteEmailService =>
-    new SpaceInviteEmailService(
-      fakeConfigurationService,
-      spacesRepositoryMock,
-      loggingServiceMock,
-      spaceEncryptionServiceMock,
-      fakeCacheService,
-      queue,
-    );
-
   beforeEach(() => {
     vi.resetAllMocks();
     // Recreated after the reset so the passthrough implementation survives.
@@ -98,7 +86,14 @@ describe('SpaceInviteEmailService', () => {
       spaceBuilder().with('name', workspaceName).build(),
     );
     sesEmailQueueServiceMock.enqueue.mockResolvedValue(undefined);
-    service = buildService(sesEmailQueueServiceMock);
+    service = new SpaceInviteEmailService(
+      fakeConfigurationService,
+      spacesRepositoryMock,
+      loggingServiceMock,
+      spaceEncryptionServiceMock,
+      fakeCacheService,
+      sesEmailQueueServiceMock,
+    );
   });
 
   describe('enqueueInviteEmails', () => {
@@ -356,24 +351,6 @@ describe('SpaceInviteEmailService', () => {
 
       expect(spacesRepositoryMock.findOneOrFail).not.toHaveBeenCalled();
       expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
-    });
-
-    it('should be a no-op when the SES email queue is not available', async () => {
-      const noQueueService = buildService(undefined);
-      const spaceId = faker.number.int({ min: 1 });
-
-      await expect(
-        noQueueService.enqueueInviteEmails({
-          recipients: [inviteEmailRecipientBuilder().build()],
-          spaceId,
-        }),
-      ).resolves.toBeUndefined();
-
-      expect(spacesRepositoryMock.findOneOrFail).not.toHaveBeenCalled();
-      expect(sesEmailQueueServiceMock.enqueue).not.toHaveBeenCalled();
-      await expect(
-        getCount(CacheRouter.getSpaceInviteEmailsCacheDir(spaceId)),
-      ).resolves.toBeNull();
     });
 
     it('should give back every slot of a recipient whose email fails to enqueue', async () => {

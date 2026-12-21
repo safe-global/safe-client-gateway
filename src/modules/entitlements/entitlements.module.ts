@@ -10,7 +10,7 @@ import { UsersModule } from '#/modules/users/users.module';
 /**
  * Service layer of the entitlements feature: `EntitlementsService`, reached
  * from other modules through `IEntitlementEnforcement`. The endpoint lives in
- * `EntitlementsRoutesModule`, which is what `FF_USERS` gates; the
+ * `EntitlementsRoutesModule`, which is what `FF_BILLING_SERVICE` gates; the
  * webhook-facing sync, which needs the billing service's API client, in
  * `SubscriptionSyncModule`.
  *

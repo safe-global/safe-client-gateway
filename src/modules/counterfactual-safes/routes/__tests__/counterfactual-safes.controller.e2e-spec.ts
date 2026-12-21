@@ -46,18 +46,8 @@ describe('CounterfactualSafesController', () => {
   beforeAll(async () => {
     vi.resetAllMocks();
 
-    const defaultConfiguration = configuration();
-    const testConfiguration = (): typeof defaultConfiguration => ({
-      ...defaultConfiguration,
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
-    });
-
     const moduleFixture = await createTestModule({
-      config: testConfiguration,
+      config: configuration,
       overridePostgresV2: false,
       modules: [
         {

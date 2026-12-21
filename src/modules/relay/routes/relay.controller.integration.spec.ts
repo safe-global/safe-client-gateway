@@ -34,10 +34,6 @@ import {
   getSignerFactoryDeployments,
 } from '#/domain/common/utils/deployments';
 import { ITransactionApiManager } from '#/domain/interfaces/transaction-api.manager.interface';
-import {
-  execTransactionFromModuleEncoder,
-  executeNextTxEncoder,
-} from '#/modules/alerts/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import { BalancesService } from '#/modules/balances/routes/balances.service';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import { relayerBuilder } from '#/modules/chains/domain/entities/__tests__/relayer.builder';
@@ -59,6 +55,10 @@ import {
   setupEncoder,
   swapOwnerEncoder,
 } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
+import {
+  execTransactionFromModuleEncoder,
+  executeNextTxEncoder,
+} from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import {
   erc20ApproveEncoder,
   erc20TransferEncoder,

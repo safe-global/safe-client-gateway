@@ -28,6 +28,7 @@ import { MIN_TOKEN_LIFETIME_SECONDS } from '#/modules/auth/utils/token-expiratio
 import { siweMessageBuilder } from '#/modules/siwe/domain/entities/__tests__/siwe-message.builder';
 import { TestUsersModule } from '#/modules/users/__tests__/test.users.module';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
+import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
 import { UsersModule } from '#/modules/users/users.module';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
 
@@ -65,6 +66,10 @@ describe('AuthController', () => {
           originalModule: UsersModule,
           testModule: TestUsersModule,
         },
+        {
+          originalModule: UsersRepositoryModule,
+          testModule: TestUsersModule,
+        },
       ],
     });
 
@@ -99,10 +104,6 @@ describe('AuthController', () => {
       auth: {
         ...defaultConfiguration.auth,
         maxValidityPeriodSeconds: getMaxValidityPeriodSeconds(),
-      },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
       },
     });
 
@@ -192,10 +193,6 @@ describe('AuthController', () => {
         auth: {
           ...defaultConfiguration.auth,
           maxValidityPeriodSeconds: getMaxValidityPeriodSeconds(),
-        },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
         },
       });
 
@@ -641,10 +638,6 @@ describe('AuthController', () => {
             min: 60,
             max: 60 * 1_000,
           }),
-        },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
         },
       });
       await initApp(testConfiguration);

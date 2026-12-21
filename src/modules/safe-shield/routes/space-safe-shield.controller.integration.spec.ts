@@ -61,8 +61,6 @@ describe('SpaceSafeShieldController', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: false,
       },
       entitlements: {

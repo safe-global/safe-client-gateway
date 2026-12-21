@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import {
@@ -50,8 +50,8 @@ export class SpaceInviteEmailService {
     private readonly spaceEncryptionService: SpaceEncryptionService,
     @Inject(CacheService)
     private readonly cacheService: ICacheService,
-    @Optional()
-    private readonly sesEmailQueueService?: SesEmailQueueService,
+    @Inject(SesEmailQueueService)
+    private readonly sesEmailQueueService: SesEmailQueueService,
   ) {
     const baseUri =
       this.configurationService.getOrThrow<string>('safeWebApp.baseUri');
@@ -106,10 +106,9 @@ export class SpaceInviteEmailService {
     recipients: Array<InviteEmailRecipient>;
     spaceId: Space['id'];
   }): Promise<void> {
-    if (!(this.sesEmailQueueService && args.recipients.length)) {
+    if (!args.recipients.length) {
       return;
     }
-    const queue = this.sesEmailQueueService;
 
     let workspaceName: string;
     try {
@@ -125,7 +124,7 @@ export class SpaceInviteEmailService {
           recipient,
           limits,
           enqueue: () =>
-            queue.enqueue(
+            this.sesEmailQueueService.enqueue(
               this.buildInviteEmail({
                 recipient,
                 workspaceName,

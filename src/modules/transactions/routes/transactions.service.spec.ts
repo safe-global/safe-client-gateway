@@ -38,9 +38,11 @@ import type { TransferMapper } from '#/modules/transactions/routes/mappers/trans
 import type { TransferDetailsMapper } from '#/modules/transactions/routes/mappers/transfers/transfer-details.mapper';
 import { TransactionsService } from '#/modules/transactions/routes/transactions.service';
 import type { AddressInfoHelper } from '#/routes/common/address-info/address-info.helper';
+import { PaginationData } from '#/routes/common/pagination/pagination.data';
 
 const mockSafeRepository = {
   getSafe: vi.fn(),
+  getMultisigTransactions: vi.fn(),
   getTransactionQueueForSafes: vi.fn(),
   proposeTransaction: vi.fn(),
 } as unknown as MockedObject<SafeRepository>;
@@ -52,6 +54,14 @@ const mockFeatureFlagService = {
 const mockQueuedItemsMapper = {
   getQueuedItems: vi.fn(),
 } as unknown as MockedObject<QueuedItemsMapper>;
+
+const mockTokenRepository = {
+  getToken: vi.fn(),
+} as unknown as MockedObject<ITokenRepository>;
+
+const mockAddressInfoHelper = {
+  createLookups: vi.fn(),
+} as unknown as MockedObject<AddressInfoHelper>;
 
 const mockLoggingService = {
   info: vi.fn(),
@@ -68,7 +78,6 @@ describe('TransactionsService', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     const configurationService = new FakeConfigurationService();
-    configurationService.set('features.filterValueParsing', false);
     configurationService.set('spaces.transactionQueue.maxPages', maxPages);
     target = new TransactionsService(
       mockSafeRepository,
@@ -83,9 +92,9 @@ describe('TransactionsService', () => {
       {} as MultisigTransactionDetailsMapper,
       {} as TransferDetailsMapper,
       mockLoggingService,
-      {} as ITokenRepository,
+      mockTokenRepository,
       configurationService,
-      {} as AddressInfoHelper,
+      mockAddressInfoHelper,
       mockFeatureFlagService,
     );
     mockQueuedItemsMapper.getQueuedItems.mockResolvedValue([]);
@@ -566,6 +575,54 @@ describe('TransactionsService', () => {
       ]);
       expect(mockSafeRepository.getSafe).toHaveBeenCalledTimes(
         SAFE_QUEUE_SERVICE_MAX_SAFES + 1,
+      );
+    });
+  });
+
+  describe('getMultisigTransactions', () => {
+    const chainId = faker.string.numeric();
+    const safe = safeBuilder().build();
+    const routeUrl = new URL(faker.internet.url());
+
+    beforeEach(() => {
+      mockSafeRepository.getMultisigTransactions.mockResolvedValue({
+        count: 0,
+        next: null,
+        previous: null,
+        results: [],
+      });
+      mockSafeRepository.getSafe.mockResolvedValue(safe);
+    });
+
+    it('requests the value in wei, parsed as ether', async () => {
+      const value = faker.number.int({ min: 1, max: 100 });
+
+      await target.getMultisigTransactions({
+        chainId,
+        routeUrl,
+        paginationData: PaginationData.fromCursor(routeUrl),
+        safeAddress: safe.address,
+        value: `${value}.5`,
+      });
+
+      expect(mockSafeRepository.getMultisigTransactions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          value: (BigInt(value) * 10n ** 18n + 5n * 10n ** 17n).toString(),
+        }),
+      );
+      expect(mockTokenRepository.getToken).not.toHaveBeenCalled();
+    });
+
+    it('requests no value when none is given', async () => {
+      await target.getMultisigTransactions({
+        chainId,
+        routeUrl,
+        paginationData: PaginationData.fromCursor(routeUrl),
+        safeAddress: safe.address,
+      });
+
+      expect(mockSafeRepository.getMultisigTransactions).toHaveBeenCalledWith(
+        expect.not.objectContaining({ value: expect.anything() }),
       );
     });
   });

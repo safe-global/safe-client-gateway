@@ -31,13 +31,11 @@ describe('ContractsRepository', () => {
   let target: ContractsRepository;
   const maxSequentialPages = 3;
 
-  function initTarget(args: { trustedList: boolean }): void {
+  beforeEach(() => {
+    vi.resetAllMocks();
     mockConfigurationService.getOrThrow.mockImplementation((key) => {
       if (key === 'contracts.trustedForDelegateCall.maxSequentialPages') {
         return maxSequentialPages;
-      }
-      if (key === 'features.trustedForDelegateCallContractsList') {
-        return args.trustedList;
       }
     });
 
@@ -46,68 +44,10 @@ describe('ContractsRepository', () => {
       mockConfigurationService,
       mockLoggingService,
     );
-  }
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-    initTarget({ trustedList: false });
   });
 
-  describe('trustedForDelegateCallContractsList disabled', () => {
-    it('should return false if the contract is not trusted for delegate call', async () => {
-      const chain = chainBuilder().build();
-      const contract = contractBuilder()
-        .with('trustedForDelegateCall', false)
-        .build();
-      const contractPage = pageBuilder().with('results', [contract]).build();
-
-      mockDataDecoderApi.getContracts.mockResolvedValue(rawify(contractPage));
-
-      const actual = await target.isTrustedForDelegateCall({
-        chainId: chain.chainId,
-        contractAddress: contract.address,
-      });
-
-      expect(actual).toBe(false);
-      expect(mockDataDecoderApi.getContracts).toHaveBeenCalledTimes(1);
-      expect(mockDataDecoderApi.getContracts).toHaveBeenCalledWith({
-        address: contract.address,
-        chainId: chain.chainId,
-      });
-      expect(
-        mockDataDecoderApi.getTrustedForDelegateCallContracts,
-      ).not.toHaveBeenCalled();
-    });
-
-    it('should return true if the contract is trusted for delegate call', async () => {
-      const chain = chainBuilder().build();
-      const contract = contractBuilder()
-        .with('trustedForDelegateCall', true)
-        .build();
-      const contractPage = pageBuilder().with('results', [contract]).build();
-
-      mockDataDecoderApi.getContracts.mockResolvedValue(rawify(contractPage));
-
-      const actual = await target.isTrustedForDelegateCall({
-        chainId: chain.chainId,
-        contractAddress: contract.address,
-      });
-
-      expect(actual).toBe(true);
-      expect(mockDataDecoderApi.getContracts).toHaveBeenCalledTimes(1);
-      expect(mockDataDecoderApi.getContracts).toHaveBeenCalledWith({
-        address: contract.address,
-        chainId: chain.chainId,
-      });
-      expect(
-        mockDataDecoderApi.getTrustedForDelegateCallContracts,
-      ).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('trustedForDelegateCallContractsList enabled', () => {
+  describe('isTrustedForDelegateCall', () => {
     it('should return false if the contract is not in the list of trusted for delegate call contracts', async () => {
-      initTarget({ trustedList: true });
       const chain = chainBuilder().build();
       const contracts = faker.helpers.multiple(
         () => contractBuilder().with('trustedForDelegateCall', true).build(),
@@ -129,7 +69,6 @@ describe('ContractsRepository', () => {
     });
 
     it('should return true if the contract is in the list of trusted for delegate call contracts', async () => {
-      initTarget({ trustedList: true });
       const chain = chainBuilder().build();
       const contracts = faker.helpers.multiple(
         () => contractBuilder().with('trustedForDelegateCall', true).build(),
@@ -151,7 +90,6 @@ describe('ContractsRepository', () => {
     });
 
     it('should iterate over the complete list of trusted for delegate call contracts', async () => {
-      initTarget({ trustedList: true });
       const chain = chainBuilder().build();
       const contracts = faker.helpers.multiple(
         () => contractBuilder().with('trustedForDelegateCall', true).build(),
@@ -200,7 +138,6 @@ describe('ContractsRepository', () => {
     });
 
     it('should iterate over the complete list of trusted for delegate call contracts until maxSequentialPages', async () => {
-      initTarget({ trustedList: true });
       const chain = chainBuilder().build();
       const contracts = faker.helpers.multiple(
         () => contractBuilder().with('trustedForDelegateCall', true).build(),

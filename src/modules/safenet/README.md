@@ -6,7 +6,7 @@
 
 ## Payer
 
-`FF_SAFENET` enables the Safenet payer, its queue, and the sponsored check route, and defaults to false. The payer is built only with the route, which also needs `FF_USERS` and `FF_BILLING_SERVICE`.
+`FF_SAFENET` enables the Safenet payer, its queue, and the sponsored check route, and defaults to false. The payer is built only with the route, which also needs `FF_BILLING_SERVICE`.
 Set the Consensus, Oracle, and payer Safe variables listed in `.env.sample.json`, and `SAFENET_PAYER_KMS_KEY_ID`, the AWS KMS key that signs for the payer Safe.
 The KMS key must have key spec `ECC_SECG_P256K1` and key usage `SIGN_VERIFY`. The AWS SDK environment sets its region and credentials; `AWS_WEB_IDENTITY_TOKEN_FILE` selects IRSA credentials.
 The signer loads its public key on first use. CGW starts when KMS is down, and the first proposal fails.
@@ -29,7 +29,7 @@ Check the payer Safe nonce and events on chain before any new proposal. The paye
 
 `POST /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/safenet/checks` with `{ "safeTxHash": "0x…" }` queues one payer proposal. It answers 202 with no body, whether the check was queued or already queued.
 The workspace in the path (`spaceId`, a UUID) is the one that pays; CGW never picks a workspace itself.
-The route needs `FF_SAFENET`, `FF_USERS`, `FF_BILLING_SERVICE`, and a signed-in user. CGW accepts a request when all of these hold, in this order:
+The route needs `FF_SAFENET`, `FF_BILLING_SERVICE`, and a signed-in user. CGW accepts a request when all of these hold, in this order:
 
 - The user is an active member of the workspace.
 - The chain lists the `SAFENET_CHECKS` feature. Otherwise the route answers 501: the chain does not offer checks, so this is no permission failure.

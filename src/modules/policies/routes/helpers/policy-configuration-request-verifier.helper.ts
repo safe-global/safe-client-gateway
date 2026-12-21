@@ -52,7 +52,6 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
-  private readonly isEthSignEnabled: boolean;
   private readonly indexerLagSeconds: number;
 
   public constructor(
@@ -67,8 +66,6 @@ export class PolicyConfigurationRequestVerifier {
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
   ) {
-    this.isEthSignEnabled =
-      this.configurationService.getOrThrow('features.ethSign');
     this.indexerLagSeconds = this.configurationService.getOrThrow<number>(
       'policies.indexerLagSeconds',
     );
@@ -365,9 +362,7 @@ export class PolicyConfigurationRequestVerifier {
         case SignatureType.ApprovedHash:
           return true;
         case SignatureType.EthSign:
-          return (
-            this.isEthSignEnabled && isAddressEqual(signature.owner, args.owner)
-          );
+          return false;
         case SignatureType.Eoa:
           return isAddressEqual(signature.owner, args.owner);
       }

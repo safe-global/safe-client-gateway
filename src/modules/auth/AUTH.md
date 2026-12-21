@@ -4,23 +4,12 @@
 
 # Authentication Module
 
-This module implements two authentication strategies that can be enabled independently via feature flags:
+This module implements two authentication strategies:
 
 - **SiWe** (Sign-In with Ethereum) — wallet-based auth
 - **OIDC/Auth0** — OAuth 2.0 authorization code flow via Auth0
 
 Both strategies produce a signed internal JWT stored in an HTTP-only cookie. The rest of the application verifies that cookie uniformly via `AuthGuard`, regardless of how the user authenticated.
-
----
-
-## Feature Flags
-
-| Flag        | Env var             | Effect                       |
-| ----------- | ------------------- | ---------------------------- |
-| `auth`      | `FF_AUTH=true`      | Enables SiWe endpoints       |
-| `oidc_auth` | `FF_OIDC_AUTH=true` | Enables OIDC/Auth0 endpoints |
-
-Both can be enabled simultaneously.
 
 ---
 
