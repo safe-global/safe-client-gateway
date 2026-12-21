@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+
 import { faker } from '@faker-js/faker';
 import { getAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import type { Mock } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import {
   oidcAuthPayloadDtoBuilder,
@@ -25,6 +27,7 @@ describe('AccountAuthorizationService', () => {
   let auth: AuthPayload;
   let request: Pick<HttpRequest, 'headers' | 'cookies'>;
   let action: AccountAuthorizationRequest;
+  let deleteExpiredAccountAuthorizations: Mock<() => Promise<void>>;
 
   function createTarget(args: { isMfaStepUpEnabled: boolean }): void {
     const config = new FakeConfigurationService();
@@ -32,8 +35,9 @@ describe('AccountAuthorizationService', () => {
     config.set('auth.elevationWindowSeconds', elevationWindowSeconds);
     config.set('features.mfaStepUp', args.isMfaStepUpEnabled);
     const challenges = new Map<string, Date>();
+    deleteExpiredAccountAuthorizations = vi.fn(() => Promise.resolve());
     target = new AccountAuthorizationService(config, {
-      deleteExpiredAccountAuthorizations: () => Promise.resolve(),
+      deleteExpiredAccountAuthorizations,
       storeAccountAuthorization: (binding, expiresAt) => {
         challenges.set(binding, expiresAt);
         return Promise.resolve();
@@ -74,6 +78,12 @@ describe('AccountAuthorizationService', () => {
     request.headers[AccountAuthorizationHeader.Signature.toLowerCase()] =
       await approver.signMessage({ message: challenge.message });
   }
+
+  it('deletes expired challenges when issuing one', async () => {
+    await target.issue(request, auth, action);
+
+    expect(deleteExpiredAccountAuthorizations).toHaveBeenCalledOnce();
+  });
 
   it('rejects approval signed by the wallet being added', async () => {
     const otherSigner = privateKeyToAccount(generatePrivateKey());

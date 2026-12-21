@@ -69,10 +69,36 @@ describe('AccountOriginGuard', () => {
     ).toThrow('untrusted_origin');
   });
 
-  it.each([undefined, 'null'])('rejects origin %s', (origin) => {
-    const target = createGuard({ postLoginRedirectUri: faker.internet.url() });
+  it.each([
+    ['missing', (): string | undefined => undefined],
+    ['null', (): string => 'null'],
+    [
+      'with a path',
+      (allowed: string): string => `${allowed}/${faker.word.noun()}`,
+    ],
+    ['with a suffix', (allowed: string): string => `${allowed}.example`],
+    ['with another port', (allowed: string): string => `${allowed}:8443`],
+    ['comma-joined', (allowed: string): string => `${allowed}, ${allowed}`],
+  ])('rejects an origin that is %s', (_, toOrigin) => {
+    const allowed = faker.internet.url({ appendSlash: false });
+    const target = createGuard({
+      accountMutationOrigins: [allowed],
+      postLoginRedirectUri: faker.internet.url(),
+    });
 
-    expect(() => target.canActivate(buildContext(origin))).toThrow(
+    expect(() => target.canActivate(buildContext(toOrigin(allowed)))).toThrow(
+      'untrusted_origin',
+    );
+  });
+
+  it('ignores the redirect URI origin when origins are configured', () => {
+    const redirectOrigin = faker.internet.url({ appendSlash: false });
+    const target = createGuard({
+      accountMutationOrigins: [faker.internet.url({ appendSlash: false })],
+      postLoginRedirectUri: `${redirectOrigin}/${faker.word.noun()}`,
+    });
+
+    expect(() => target.canActivate(buildContext(redirectOrigin))).toThrow(
       'untrusted_origin',
     );
   });
