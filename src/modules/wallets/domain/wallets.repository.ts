@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
-  DeleteResult,
   EntityManager,
   FindOptionsRelations,
   FindOptionsSelect,
@@ -148,15 +147,5 @@ export class WalletsRepository implements IWalletsRepository {
       address,
       ...(addressIndex && { addressIndex }),
     });
-  }
-
-  public async deleteByAddress(address: Address): Promise<DeleteResult> {
-    const walletRepository =
-      await this.postgresDatabaseService.getRepository(Wallet);
-
-    const addressIndex = this.walletEncryptionService.addressIndex(address);
-    return await walletRepository.delete(
-      addressIndex ? { addressIndex } : { address },
-    );
   }
 }

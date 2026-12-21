@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type {
-  DeleteResult,
   EntityManager,
   FindOptionsRelations,
   FindOptionsSelect,
@@ -59,6 +58,4 @@ export interface IWalletsRepository {
     },
     entityManager: EntityManager | Repository<Wallet>,
   ): Promise<InsertResult>;
-
-  deleteByAddress(address: Address): Promise<DeleteResult>;
 }

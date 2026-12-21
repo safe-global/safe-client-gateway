@@ -31,7 +31,6 @@ describe('UsersRepository', () => {
   const walletsRepository = {
     findOneByAddress: vi.fn(),
     findOneOrFail: vi.fn(),
-    deleteByAddress: vi.fn(),
   } as MockedObject<IWalletsRepository>;
   // Passthrough crypto (disabled-like): blind index null, values unchanged, so
   // existing plaintext assertions hold. Encryption + blind-index lookups are
