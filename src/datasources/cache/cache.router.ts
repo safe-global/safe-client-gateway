@@ -113,6 +113,7 @@ export class CacheRouter {
   private static readonly GTF_FEE_PREVIEW_KEY = 'gtf_fee_preview';
   private static readonly SAFENET_PAYER_NONCE_KEY = 'safenet_payer_nonce';
   private static readonly SAFENET_CHECKS_KEY = 'safenet_checks';
+  private static readonly SPACE_INVITE_EMAILS_KEY = 'space_invite_email_slots';
 
   static getSafenetPayerNonceCacheKey(args: {
     chainId: string;
@@ -128,6 +129,39 @@ export class CacheRouter {
   }): string {
     return CacheRouter.getRateLimitCacheKey(
       `${CacheRouter.SAFENET_CHECKS_KEY}_${args.spaceId}_${args.day}`,
+    );
+  }
+
+  static getSpaceInviteEmailsCacheDir(spaceId: number): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_${spaceId}`,
+      ),
+      '',
+    );
+  }
+
+  static getSpaceInviteeInviteEmailsCacheDir(args: {
+    spaceId: number;
+    userId: number;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_invitee_${args.spaceId}_${args.userId}`,
+      ),
+      '',
+    );
+  }
+
+  static getSpaceInviteEmailCooldownCacheDir(args: {
+    spaceId: number;
+    userId: number;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_cooldown_${args.spaceId}_${args.userId}`,
+      ),
+      '',
     );
   }
 
