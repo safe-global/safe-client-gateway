@@ -30,7 +30,6 @@ import {
 import { RequestScopedLoggingModule } from '#/logging/logging.module';
 import { NotFoundLoggerMiddleware } from '#/middleware/not-found-logger.middleware';
 import { AboutModule } from '#/modules/about/about.module';
-import { AlertsModule } from '#/modules/alerts/alerts.module';
 import { AuthModule } from '#/modules/auth/auth.module';
 import { OidcAuthModule } from '#/modules/auth/oidc/oidc-auth.module';
 import { BalancesModule } from '#/modules/balances/balances.module';
@@ -58,7 +57,6 @@ import { OwnersModule } from '#/modules/owners/owners.module';
 import { PoliciesModule } from '#/modules/policies/policies.module';
 import { PortfolioModule } from '#/modules/portfolio/portfolio.module';
 import { PositionsModule } from '#/modules/positions/positions.module';
-import { RecoveryModule } from '#/modules/recovery/recovery.module';
 import { RelayModule } from '#/modules/relay/relay.module';
 import { SpaceRelayModule } from '#/modules/relay/space-relay.module';
 import { ReportsModule } from '#/modules/reports/reports.module';
@@ -86,7 +84,6 @@ import { RouteLoggerInterceptor } from '#/routes/common/interceptors/route-logge
 export class AppModule implements NestModule {
   static register(configFactory = configuration): DynamicModule {
     const {
-      email: isEmailFeatureEnabled,
       zerionPositions: isZerionPositionsFeatureEnabled,
       billingService: isBillingServiceFeatureEnabled,
       safenet: isSafenetFeatureEnabled,
@@ -117,8 +114,6 @@ export class AppModule implements NestModule {
         CsvExportModule,
         DataDecoderModule,
         DelegateModule,
-        // Note: this feature will not work as expected until we reintegrate the email service
-        ...(isEmailFeatureEnabled ? [AlertsModule, RecoveryModule] : []),
         EstimationsModule,
         FeesModule,
         HealthModule,

@@ -251,7 +251,6 @@ export default (): ReturnType<typeof configuration> => ({
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },
   features: {
-    email: false,
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
