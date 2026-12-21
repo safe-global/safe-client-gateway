@@ -50,6 +50,7 @@ export class CacheRouter {
   private static readonly RATE_LIMIT_KEY = 'rate_limit';
   private static readonly POLICY_INDEXER_STATE_KEY = 'policy_indexer_state';
   private static readonly RELAY_KEY = 'relay';
+  private static readonly SPONSORED_RELAYS_KEY = 'sponsored_relays';
   private static readonly RPC_REQUESTS_KEY = 'rpc_requests';
   private static readonly SAFE_APPS_KEY = 'safe_apps';
   private static readonly SAFE_BALANCES_KEY = 'safe_balances';
@@ -77,6 +78,10 @@ export class CacheRouter {
   private static readonly STAKING_STAKES_KEY = 'staking_stakes';
   private static readonly STAKING_TRANSACTION_STATUS_KEY =
     'staking_transaction_status';
+  private static readonly SWAPS_FULL_APP_DATA_KEY = 'swaps_full_app_data';
+  private static readonly SWAPS_ORDER_KEY = 'swaps_order';
+  private static readonly SWAPS_TRANSACTION_ORDERS_KEY =
+    'swaps_transaction_orders';
   private static readonly TARGETED_MESSAGING_OUTREACHES =
     'targeted_messaging_outreaches';
   private static readonly TARGETED_MESSAGING_OUTREACH_FILE_PROCESSOR_LOCK =
@@ -108,6 +113,7 @@ export class CacheRouter {
   private static readonly GTF_FEE_PREVIEW_KEY = 'gtf_fee_preview';
   private static readonly SAFENET_PAYER_NONCE_KEY = 'safenet_payer_nonce';
   private static readonly SAFENET_CHECKS_KEY = 'safenet_checks';
+  private static readonly SPACE_INVITE_EMAILS_KEY = 'space_invite_email_slots';
 
   static getSafenetPayerNonceCacheKey(args: {
     chainId: string;
@@ -123,6 +129,39 @@ export class CacheRouter {
   }): string {
     return CacheRouter.getRateLimitCacheKey(
       `${CacheRouter.SAFENET_CHECKS_KEY}_${args.spaceId}_${args.day}`,
+    );
+  }
+
+  static getSpaceInviteEmailsCacheDir(spaceId: number): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_${spaceId}`,
+      ),
+      '',
+    );
+  }
+
+  static getSpaceInviteeInviteEmailsCacheDir(args: {
+    spaceId: number;
+    userId: number;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_invitee_${args.spaceId}_${args.userId}`,
+      ),
+      '',
+    );
+  }
+
+  static getSpaceInviteEmailCooldownCacheDir(args: {
+    spaceId: number;
+    userId: number;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getRateLimitCacheKey(
+        `${CacheRouter.SPACE_INVITE_EMAILS_KEY}_cooldown_${args.spaceId}_${args.userId}`,
+      ),
+      '',
     );
   }
 
@@ -770,6 +809,10 @@ export class CacheRouter {
     return new CacheDir(CacheRouter.getRelayKey(args), '');
   }
 
+  static getSponsoredRelaysCacheDir(chainId: string): CacheDir {
+    return new CacheDir(`${chainId}_${CacheRouter.SPONSORED_RELAYS_KEY}`, '');
+  }
+
   static getSafeAppsKey(chainId: string): string {
     return `${chainId}_${CacheRouter.SAFE_APPS_KEY}`;
   }
@@ -998,6 +1041,51 @@ export class CacheRouter {
     return new CacheDir(
       `${args.chainId}_${CacheRouter.STAKING_TRANSACTION_STATUS_KEY}_${args.txHash}`,
       args.cacheType,
+    );
+  }
+
+  static getSwapsFullAppDataCacheKey(args: {
+    chainId: string;
+    appDataHash: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_FULL_APP_DATA_KEY}_${args.appDataHash.toLowerCase()}`;
+  }
+
+  static getSwapsFullAppDataCacheDir(args: {
+    chainId: string;
+    appDataHash: string;
+  }): CacheDir {
+    return new CacheDir(CacheRouter.getSwapsFullAppDataCacheKey(args), '');
+  }
+
+  static getSwapsOrderCacheKey(args: {
+    chainId: string;
+    orderUid: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_ORDER_KEY}_${args.orderUid.toLowerCase()}`;
+  }
+
+  static getSwapsOrderCacheDir(args: {
+    chainId: string;
+    orderUid: string;
+  }): CacheDir {
+    return new CacheDir(CacheRouter.getSwapsOrderCacheKey(args), '');
+  }
+
+  static getSwapsTransactionOrdersCacheKey(args: {
+    chainId: string;
+    txHash: string;
+  }): string {
+    return `${args.chainId}_${CacheRouter.SWAPS_TRANSACTION_ORDERS_KEY}_${args.txHash.toLowerCase()}`;
+  }
+
+  static getSwapsTransactionOrdersCacheDir(args: {
+    chainId: string;
+    txHash: string;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getSwapsTransactionOrdersCacheKey(args),
+      '',
     );
   }
 

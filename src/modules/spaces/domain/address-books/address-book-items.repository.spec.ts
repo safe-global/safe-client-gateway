@@ -2,7 +2,7 @@
 
 import { faker } from '@faker-js/faker';
 import { NotFoundException } from '@nestjs/common';
-import { type EntityManager, In, IsNull } from 'typeorm';
+import { type EntityManager, In, IsNull, QueryFailedError } from 'typeorm';
 import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
@@ -12,6 +12,7 @@ import { Space as DbSpace } from '#/modules/spaces/datasources/spaces/entities/s
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
 import { AddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository';
 import { addressBookItemBuilder } from '#/modules/spaces/domain/address-books/entities/__tests__/address-book-item.db.builder';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import type { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
@@ -259,6 +260,45 @@ describe('AddressBookItemsRepository', () => {
         }),
       ).rejects.toThrow(new NotFoundException('Workspace not found.'));
       expect(itemRepository.insert).not.toHaveBeenCalled();
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('throws AddressBookItemConflictError when the insert hits the unique address index', async () => {
+      const { address, name, chainIds } = addressBookItemBuilder().build();
+      itemRepository.insert.mockRejectedValue(
+        new QueryFailedError(
+          'INSERT',
+          [],
+          Object.assign(new Error(), { code: '23505' }),
+        ),
+      );
+
+      await expect(
+        target.upsertMany({
+          userId,
+          spaceId,
+          addressBookItems: [{ address, name, chainIds }],
+        }),
+      ).rejects.toThrow(new AddressBookItemConflictError());
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('rethrows any other insert failure unchanged', async () => {
+      const { address, name, chainIds } = addressBookItemBuilder().build();
+      const error = new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error(), { code: '23503' }),
+      );
+      itemRepository.insert.mockRejectedValue(error);
+
+      await expect(
+        target.upsertMany({
+          userId,
+          spaceId,
+          addressBookItems: [{ address, name, chainIds }],
+        }),
+      ).rejects.toBe(error);
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
   });

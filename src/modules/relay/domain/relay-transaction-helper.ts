@@ -25,6 +25,7 @@ import { ILoggingService, LoggingService } from '#/logging/logging.interface';
 import { DelayModifierDecoder } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { Erc20Decoder } from '#/modules/relay/domain/contracts/decoders/erc-20-decoder.helper';
 import { ProxyFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/proxy-factory-decoder.helper';
 import { SignerFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/signer-factory-decoder.helper';
@@ -46,6 +47,7 @@ export class RelayTransactionHelper {
     private readonly proxyFactoryDecoder: ProxyFactoryDecoder,
     private readonly delayModifierDecoder: DelayModifierDecoder,
     private readonly signerFactoryDecoder: SignerFactoryDecoder,
+    private readonly safeGuardManagerDecoder: SafeGuardManagerDecoder,
   ) {}
 
   isValidExecTransactionCall(args: { to: Address; data: Hex }): boolean {
@@ -89,7 +91,25 @@ export class RelayTransactionHelper {
 
     // Cancellations and Safe calls (e.g. owner management) are valid
     const isCancellation = decoded.data === '0x';
-    return isCancellation || this.safeDecoder.isCall(decoded.data);
+    return (
+      isCancellation ||
+      this.safeDecoder.isCall(decoded.data) ||
+      this.isSetModuleGuardCall(decoded.data)
+    );
+  }
+
+  /** `setModuleGuard` exists from Safe 1.5.0 on, so `SafeDecoder` does not decode it. */
+  private isSetModuleGuardCall(data: Hex): boolean {
+    if (!this.safeGuardManagerDecoder.helpers.isSetModuleGuard(data)) {
+      return false;
+    }
+    try {
+      this.safeGuardManagerDecoder.decodeFunctionData({ data });
+      return true;
+    } catch (error) {
+      this.logDecodeFailure('setModuleGuard call does not decode', error);
+      return false;
+    }
   }
 
   decodeExecTransaction(data: Hex): SafeTransaction | null {

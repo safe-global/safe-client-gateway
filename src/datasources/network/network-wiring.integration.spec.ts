@@ -98,6 +98,7 @@ describe('NetworkService wiring', () => {
     // lands here: only add it if it calls a Safe service.
     expect(new Set(moduleScopedConsumers)).toEqual(
       new Set([
+        'AuthServiceApi',
         'BalancesApiManager',
         'BillingApi',
         'ConfigApi',

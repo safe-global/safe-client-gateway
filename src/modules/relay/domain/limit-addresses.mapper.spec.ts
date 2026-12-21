@@ -44,6 +44,7 @@ import {
 } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import {
   erc20ApproveEncoder,
   erc20TransferEncoder,
@@ -109,6 +110,7 @@ describe('LimitAddressesMapper', () => {
       new ProxyFactoryDecoder(),
       new DelayModifierDecoder(),
       new SignerFactoryDecoder(),
+      new SafeGuardManagerDecoder(),
     );
 
     target = new LimitAddressesMapper(relayTransactionHelper);
@@ -1817,6 +1819,29 @@ describe('LimitAddressesMapper', () => {
             ),
           )
           .with('initializer', '0x00000000')
+          .encode();
+
+        await expect(
+          target.resolveTarget({
+            version,
+            chainId,
+            data,
+            to: faker.helpers.arrayElement(
+              getProxyFactoryDeployments({ version, chainId }),
+            ),
+          }),
+        ).rejects.toThrow(InvalidTransferError);
+      });
+
+      it('should reject a Safe creation with no owners as an invalid transfer', async () => {
+        const data = createProxyWithNonceEncoder()
+          .with(
+            'singleton',
+            faker.helpers.arrayElement(
+              getSafeSingletonDeployments({ version, chainId }),
+            ),
+          )
+          .with('initializer', setupEncoder().with('owners', []).encode())
           .encode();
 
         await expect(

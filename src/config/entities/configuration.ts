@@ -481,6 +481,12 @@ export default () => ({
       process.env.EXPIRATION_TIME_DECODED_DATA_SECONDS ?? `${3600}`,
       10,
     ),
+    // Only CoW data that can no longer change is cached: app data and orders
+    // in a final state. Open orders are always fetched live.
+    swaps: Number.parseInt(
+      process.env.EXPIRATION_TIME_SWAPS_SECONDS ?? `${24 * 60 * 60}`,
+      10,
+    ),
     notFound: {
       default: Number.parseInt(
         process.env.DEFAULT_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${30}`,
@@ -496,6 +502,12 @@ export default () => ({
       ),
       token: Number.parseInt(
         process.env.TOKEN_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${60}`,
+        10,
+      ),
+      // A missing CoW order can be created later (e.g. the next TWAP part),
+      // so a 404 is not cached by default
+      swaps: Number.parseInt(
+        process.env.SWAPS_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${0}`,
         10,
       ),
     },
@@ -515,6 +527,10 @@ export default () => ({
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
     auth: process.env.FF_AUTH?.toLowerCase() === 'true',
+    // Owner: Platform (PLA-2579). Gates the safe-auth-service integration
+    // while users move to it. Remove the flag once provisioning is on in
+    // every environment and its rollback margin has passed.
+    authService: process.env.FF_AUTH_SERVICE?.toLowerCase() === 'true',
     oidc_auth: process.env.FF_OIDC_AUTH?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',
     users: process.env.FF_USERS?.toLowerCase() === 'true',
@@ -668,6 +684,34 @@ export default () => ({
     gracePeriodClaimEndsAt: parseGracePeriodClaimEndsAt(
       process.env.ENTITLEMENTS_GRACE_PERIOD_CLAIM_ENDS_AT,
     ),
+  },
+  authService: {
+    // A safe-auth-service run locally: the provision endpoint is not served
+    // outside the cluster, so no shared environment can be the default.
+    baseUri: process.env.SAFE_AUTH_SERVICE_BASE_URI || 'http://localhost:8000',
+    provision: {
+      kms: {
+        keyId: process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_KEY_ID,
+        webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE,
+        connectionTimeoutMs: Number.parseInt(
+          process.env
+            .SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_CONNECTION_TIMEOUT_MS ??
+            `${2_000}`,
+          10,
+        ),
+        requestTimeoutMs: Number.parseInt(
+          process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_KMS_REQUEST_TIMEOUT_MS ??
+            `${5_000}`,
+          10,
+        ),
+      },
+      // Local development only, where there is no KMS.
+      privateKey:
+        process.env.SAFE_AUTH_SERVICE_PROVISION_JWT_PRIVATE_KEY?.replace(
+          /\\n/g,
+          '\n',
+        ),
+    },
   },
   billing: {
     baseUri:
@@ -884,6 +928,26 @@ export default () => ({
           ) ?? [],
       },
     },
+    // Relays the gateway pays for: the daily limit and the no-fee campaign.
+    sponsorship: {
+      // Stays on unless explicitly set to `false`; turning it off leaves relays
+      // the Safe pays for untouched.
+      enabled: process.env.RELAY_SPONSORSHIP_ENABLED !== 'false',
+      // Sponsored relays per chain per window, across every address.
+      chainCap: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP ?? `${1_000}`,
+        10,
+      ),
+      chainCapWindowSeconds: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP_WINDOW_SECONDS ??
+          `${60 * 60 * 24}`,
+        10,
+      ),
+      chainCapWarningPercent: Number.parseInt(
+        process.env.RELAY_SPONSORSHIP_CHAIN_CAP_WARNING_PERCENT ?? `${80}`,
+        10,
+      ),
+    },
     fee: {
       baseUri: process.env.FEE_SERVICE_BASE_URI,
       feePreviewTtlSeconds: Number.parseInt(
@@ -922,11 +986,6 @@ export default () => ({
     maxConfigurationRequestsPerSpaceSafe: Number.parseInt(
       process.env.POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE ??
         `${100}`,
-      10,
-    ),
-    /** How long a stored configuration request is kept before it is pruned. */
-    configurationRequestRetentionDays: Number.parseInt(
-      process.env.POLICIES_CONFIGURATION_REQUEST_RETENTION_DAYS ?? `${60}`,
       10,
     ),
     /** How long after an execution the policy indexer may still lag behind it. */
@@ -1070,6 +1129,27 @@ export default () => ({
         process.env.SPACES_INVITE_TTL_MS ?? `${7 * 24 * 60 * 60 * 1000}`,
         10,
       ),
+      emails: {
+        /** Invitation emails one Workspace may send per window. */
+        maxPerWorkspace: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_MAX_PER_WORKSPACE ?? `${100}`,
+          10,
+        ),
+        /** How long after an invitation email the same invitee is not emailed again. */
+        cooldownSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_COOLDOWN_SECONDS ?? `${60}`,
+          10,
+        ),
+        /** Invitation emails one invitee may receive from one Workspace per window. */
+        maxPerInvitee: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_MAX_PER_INVITEE ?? `${5}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_EMAILS_WINDOW_SECONDS ?? `${24 * 60 * 60}`,
+          10,
+        ),
+      },
     },
     rateLimit: {
       creation: {
@@ -1108,6 +1188,16 @@ export default () => ({
         windowSeconds: Number.parseInt(
           process.env.SPACES_TRANSACTION_NOTES_RATE_LIMIT_WINDOW_SECONDS ??
             `${600}`,
+          10,
+        ),
+      },
+      invites: {
+        max: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_MAX ?? `${20}`,
+          10,
+        ),
+        windowSeconds: Number.parseInt(
+          process.env.SPACES_INVITE_RATE_LIMIT_WINDOW_SECONDS ?? `${600}`,
           10,
         ),
       },
@@ -1175,6 +1265,12 @@ export default () => ({
     // Note: 11 is the average number of parts, confirmed by CoW
     maxNumberOfParts: Number.parseInt(
       process.env.SWAPS_MAX_NUMBER_OF_PARTS ?? `${11}`,
+      10,
+    ),
+    // A cancelled or expired CoW order can still become fulfilled while a
+    // settlement is in flight, so it is cached only this long after validTo
+    orderSettledAfterSeconds: Number.parseInt(
+      process.env.SWAPS_ORDER_SETTLED_AFTER_SECONDS ?? `${10 * 60}`,
       10,
     ),
   },

@@ -44,6 +44,7 @@ import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entit
 import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   applyConfigurationEncoder,
   configureImmediatelyEncoder,
@@ -105,8 +106,9 @@ const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(SEPOLIA_CHAIN_ID),
 );
 // The ERC20TransferPolicy of the policy-engine deployment CGW recognises.
-const ERC20_TRANSFER_POLICY = getAddress(
-  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Erc20Transfer,
 );
 
 function randomSepoliaMultiSendAddress(): Address {
@@ -296,6 +298,7 @@ describe('Space Policies Controller', () => {
                   safeQueueDelegateFrom(delegate, chainId).build(),
                 ),
               )
+              .with('next', null)
               .build(),
           ),
           status: 200,
@@ -738,7 +741,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should report the proposers of a safe', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(rawPolicyIndexerResponse({}));
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -1108,7 +1114,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should narrow the read to the requested policy types', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       const allowance = anAllowance().build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(
@@ -1135,7 +1144,10 @@ describe('Space Policies Controller', () => {
     });
 
     it('should report both types when both are requested', async () => {
-      const proposer = delegateBuilder().with('safe', safeAddress).build();
+      const proposer = delegateBuilder()
+        .with('safe', safeAddress)
+        .with('delegator', owner.address)
+        .build();
       const allowance = anAllowance().build();
       mockUpstream({ delegates: [proposer] });
       mockIndexer(
@@ -2214,6 +2226,192 @@ describe('Space Policies Controller', () => {
           }),
         },
       ]);
+    });
+  });
+
+  describe('GET /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root', () => {
+    function requestUrl(spaceId: string, root: string): string {
+      return `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`;
+    }
+
+    /** Stores a request for `safeAddress` in the space. */
+    async function storeRequest(args: {
+      accessToken: string;
+      spaceId: string;
+      safe: Safe;
+    }): Promise<Awaited<ReturnType<typeof payload>>> {
+      const stored = await payload({ safe: args.safe });
+      await request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${args.spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
+        )
+        .set('Cookie', [`access_token=${args.accessToken}`])
+        .send(stored.body)
+        .expect(201);
+      return stored;
+    }
+
+    function anUnstoredRoot(): Hex {
+      return configurationRoot(unverifiedBody().configurations);
+    }
+
+    it('should return the configurations stored behind a root, in any casing of it', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await storeRequest({ accessToken, spaceId, safe });
+      const expected = { root, configurations: body.configurations };
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(expected);
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, `0x${root.slice(2).toUpperCase()}`))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect(expected);
+    });
+
+    it('should serve the read from the store alone, changing nothing', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root } = await storeRequest({ accessToken, spaceId, safe });
+      const repository =
+        app.get<ISafePolicyGuardConfigurationRequestsRepository>(
+          ISafePolicyGuardConfigurationRequestsRepository,
+        );
+      const create = vi.spyOn(repository, 'create');
+      const remove = vi.spyOn(repository, 'delete');
+      networkService.get.mockClear();
+      networkService.post.mockClear();
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      // Still stored: a second read answers the same.
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
+      expect(create).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(networkService.get).not.toHaveBeenCalled();
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
+    it('should still serve a request stored under the plan once the plan no longer grants policies', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId, id } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root, body } = await storeRequest({ accessToken, spaceId, safe });
+      await dropPlan(id);
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect({ root, configurations: body.configurations });
+    });
+
+    it('should return 404 for a root that is not stored', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(404)
+        .expect({
+          statusCode: 404,
+          message: 'No configuration request is stored for this root',
+        });
+    });
+
+    it('should not serve a root another space stores for the same Safe', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const owning = await createSpaceWithSafe({ withSafe: true });
+      const other = await createSpaceWithSafe({ withSafe: true });
+      const { root } = await storeRequest({ ...owning, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(other.spaceId, root))
+        .set('Cookie', [`access_token=${other.accessToken}`])
+        .expect(404);
+    });
+
+    it('should return 403 for a caller who is not a member of the space', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const owning = await createSpaceWithSafe({ withSafe: true });
+      const outsider = await createSpaceWithSafe({ withSafe: true });
+      const { root } = await storeRequest({ ...owning, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(owning.spaceId, root))
+        .set('Cookie', [`access_token=${outsider.accessToken}`])
+        .expect(403)
+        .expect({
+          statusCode: 403,
+          message: 'User is not a member of this workspace',
+        });
+    });
+
+    it('should return 403 for a safe that is not in the space', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: false,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(403)
+        .expect({
+          statusCode: 403,
+          message: 'Safe is not in this workspace',
+        });
+    });
+
+    it('should return 403 without authentication', async () => {
+      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const { root } = await storeRequest({ accessToken, spaceId, safe });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, root))
+        .expect(403);
+    });
+
+    it('should return 422 for a root that is not 32 bytes', async () => {
+      mockUpstream();
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+
+      await request(app.getHttpServer())
+        .get(requestUrl(spaceId, '0x1234'))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(422);
+    });
+
+    it('should return 400 for an invalid space identifier', async () => {
+      mockUpstream();
+      const { accessToken } = await createSpaceWithSafe({ withSafe: true });
+
+      await request(app.getHttpServer())
+        .get(requestUrl('not-a-uuid', anUnstoredRoot()))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(400);
     });
   });
 

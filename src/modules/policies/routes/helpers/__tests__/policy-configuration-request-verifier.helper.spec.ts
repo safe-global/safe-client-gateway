@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import { getAddress, type Hex, keccak256, toHex, zeroAddress } from 'viem';
+import {
+  type Address,
+  getAddress,
+  type Hex,
+  keccak256,
+  toHex,
+  zeroAddress,
+} from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -394,6 +401,17 @@ describe('PolicyConfigurationRequestVerifier', () => {
         safeAddress: safe.address,
         delegate: proposer.address,
       });
+    });
+
+    it('should accept one proposed by a proposer of an owner regardless of address case', async () => {
+      const safe = aSafe();
+      const transaction = proposedByProposer(await aQueuedRequest(safe));
+      mockUpstream(safe, transaction);
+      // Lowercase is not the checksummed form, cast as the schema would not emit it.
+      const lowercaseOwner = owner.address.toLowerCase() as Address;
+      mockDelegates([aProposerOf(lowercaseOwner)]);
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
     });
 
     it('should reject one proposed by a proposer whose delegator is no longer an owner', async () => {

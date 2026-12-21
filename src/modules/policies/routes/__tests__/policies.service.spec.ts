@@ -22,6 +22,7 @@ import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.he
 import { delegateBuilder } from '#/modules/delegate/domain/entities/__tests__/delegate.builder';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
 import type { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   pendingDelayedGuardPoliciesBuilder,
   pendingImmediateGuardPoliciesBuilder,
@@ -165,6 +166,7 @@ describe('PoliciesService', () => {
   const spaceId = faker.number.int({ min: 1, max: 100 });
   const safeAddress = getAddress(faker.finance.ethereumAddress());
   const allowanceModule = getAddress(faker.finance.ethereumAddress());
+  const owner = getAddress(faker.finance.ethereumAddress());
   const userId = faker.number.int({ min: 1, max: 100 });
   const batchSize = faker.number.int({ min: 1, max: 5 });
   const authPayload = new AuthPayload(
@@ -187,7 +189,10 @@ describe('PoliciesService', () => {
       { chainId: SEPOLIA, address: safeAddress },
     ]);
     mockSafeRepository.getSafe.mockResolvedValue(
-      safeBuilder().with('modules', [allowanceModule]).build(),
+      safeBuilder()
+        .with('owners', [owner])
+        .with('modules', [allowanceModule])
+        .build(),
     );
     mockPolicyIndexerRepository.getState.mockResolvedValue(
       policyIndexerResponseBuilder().build(),
@@ -241,10 +246,21 @@ describe('PoliciesService', () => {
     );
   }
 
+  /** A registration on {@link safe}, granted by its owner unless told otherwise. */
+  function registrationOn(safe: Address, delegator: Address = owner): Delegate {
+    return delegateBuilder()
+      .with('safe', safe)
+      .with('delegator', delegator)
+      .build();
+  }
+
   /** Reports {@link delegates} as the registrations the delegates API holds. */
   function withDelegates(delegates: Array<Delegate>): void {
     mockDelegatesV3Repository.getDelegates.mockResolvedValue(
-      pageBuilder<Delegate>().with('results', delegates).build(),
+      pageBuilder<Delegate>()
+        .with('results', delegates)
+        .with('next', null)
+        .build(),
     );
   }
 
@@ -302,7 +318,7 @@ describe('PoliciesService', () => {
   /** Reports `modules` as the ones the Safe has enabled. */
   function withEnabledModules(modules: Array<Address>): void {
     mockSafeRepository.getSafe.mockResolvedValue(
-      safeBuilder().with('modules', modules).build(),
+      safeBuilder().with('owners', [owner]).with('modules', modules).build(),
     );
   }
 
@@ -801,15 +817,14 @@ describe('PoliciesService', () => {
     });
 
     it('should report the proposers except the one whose delegates cannot be retrieved', async () => {
-      const registeredOnOther = delegateBuilder()
-        .with('safe', otherSafe)
-        .build();
+      const registeredOnOther = registrationOn(otherSafe);
       mockDelegatesV3Repository.getDelegates.mockImplementation((args) =>
         args.safeAddress === safeAddress
           ? Promise.reject(new Error('Service unavailable'))
           : Promise.resolve(
               pageBuilder<Delegate>()
                 .with('results', [registeredOnOther])
+                .with('next', null)
                 .build(),
             ),
       );
@@ -839,7 +854,72 @@ describe('PoliciesService', () => {
         chainId: SEPOLIA,
         safeAddress,
         limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+        offset: 0,
       });
+    });
+
+    it('should report a registration held on a later page', async () => {
+      const firstPage = Array.from(
+        { length: SAFE_QUEUE_SERVICE_MAX_LIMIT },
+        () =>
+          registrationOn(
+            safeAddress,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+      );
+      const onSecondPage = registrationOn(safeAddress);
+      mockDelegatesV3Repository.getDelegates
+        .mockResolvedValueOnce(
+          pageBuilder<Delegate>()
+            .with('results', firstPage)
+            .with('next', faker.internet.url())
+            .build(),
+        )
+        .mockResolvedValueOnce(
+          pageBuilder<Delegate>()
+            .with('results', [onSecondPage])
+            .with('next', null)
+            .build(),
+        );
+
+      const policies = await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(mockDelegatesV3Repository.getDelegates).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ offset: SAFE_QUEUE_SERVICE_MAX_LIMIT }),
+      );
+      expect(policies).toMatchObject([
+        { data: { proposers: [{ proposer: onSecondPage.delegate }] } },
+      ]);
+    });
+
+    it('should stop reading the delegates at the page cap and log it', async () => {
+      mockDelegatesV3Repository.getDelegates.mockResolvedValue(
+        pageBuilder<Delegate>()
+          .with('results', [])
+          .with('next', faker.internet.url())
+          .build(),
+      );
+
+      await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(mockDelegatesV3Repository.getDelegates).toHaveBeenCalledTimes(
+        PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN,
+      );
+      expect(mockLoggingService.debug).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Truncated the delegates of a Safe at the page cap',
+          chainId: SEPOLIA,
+          safeAddress,
+          pages: PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN,
+        }),
+      );
     });
 
     it('should report no proposer policy when no registration is held', async () => {
@@ -849,7 +929,7 @@ describe('PoliciesService', () => {
     });
 
     it('should report one policy holding the registrations of the safe', async () => {
-      const registered = delegateBuilder().with('safe', safeAddress).build();
+      const registered = registrationOn(safeAddress);
       withDelegates([registered]);
 
       const policies = await target.getSpaceActivePolicies(policyRequest);
@@ -864,7 +944,7 @@ describe('PoliciesService', () => {
     });
 
     it('should report proposers alongside the spending limits of the same safe', async () => {
-      withDelegates([delegateBuilder().with('safe', safeAddress).build()]);
+      withDelegates([registrationOn(safeAddress)]);
 
       const policies = await activePolicies([allowanceOf(safeAddress)]);
 
@@ -872,6 +952,94 @@ describe('PoliciesService', () => {
         PolicyType.SpendingLimit,
         PolicyType.Proposer,
       ]);
+    });
+
+    it('should read the owners of the safe through the safe repository', async () => {
+      await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(mockSafeRepository.getSafe).toHaveBeenCalledWith({
+        chainId: SEPOLIA,
+        address: safeAddress,
+      });
+    });
+
+    it('should not report a registration whose delegator is not an owner of the safe', async () => {
+      const granted = registrationOn(safeAddress);
+      const notGranted = registrationOn(
+        safeAddress,
+        getAddress(faker.finance.ethereumAddress()),
+      );
+      withDelegates([notGranted, granted]);
+
+      const policies = await target.getSpaceActivePolicies(policyRequest);
+
+      expect(policies).toMatchObject([
+        {
+          type: PolicyType.Proposer,
+          data: {
+            proposers: [
+              {
+                proposer: granted.delegate,
+                delegatedBy: [{ delegator: granted.delegator }],
+              },
+            ],
+          },
+        },
+      ]);
+    });
+
+    it('should report no proposer policy when no registration was granted by an owner', async () => {
+      withDelegates([
+        registrationOn(
+          safeAddress,
+          getAddress(faker.finance.ethereumAddress()),
+        ),
+      ]);
+
+      const policies = await target.getSpaceActivePolicies(policyRequest);
+
+      expect(policies).toStrictEqual([]);
+    });
+
+    it('should report a registration whose delegator differs from the owner only by address case', async () => {
+      // Lowercase is not the checksummed form, cast as the schema would not emit it.
+      const lowercaseOwner = owner.toLowerCase() as Address;
+      const registered = registrationOn(safeAddress, lowercaseOwner);
+      withDelegates([registered]);
+
+      const policies = await target.getSpaceActivePolicies(policyRequest);
+
+      expect(policies).toMatchObject([
+        {
+          type: PolicyType.Proposer,
+          data: { proposers: [{ proposer: registered.delegate }] },
+        },
+      ]);
+    });
+
+    it('should skip the proposer policy when the owners cannot be read, and log it', async () => {
+      withDelegates([registrationOn(safeAddress)]);
+      mockSafeRepository.getSafe.mockRejectedValue(
+        new Error('Service unavailable'),
+      );
+
+      const policies = await target.getSpaceActivePolicies({
+        ...policyRequest,
+        types: [PolicyType.Proposer],
+      });
+
+      expect(policies).toStrictEqual([]);
+      expect(mockDelegatesV3Repository.getDelegates).not.toHaveBeenCalled();
+      expect(mockLoggingService.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Could not read a Safe',
+          chainId: SEPOLIA,
+          safeAddress,
+        }),
+      );
     });
 
     it('should skip the proposer policy when the delegates cannot be read, and log it', async () => {
@@ -884,6 +1052,7 @@ describe('PoliciesService', () => {
       expect(policies).toStrictEqual([]);
       expect(mockLoggingService.warn).toHaveBeenCalledWith(
         expect.objectContaining({
+          message: 'Could not read delegates of a Safe',
           chainId: SEPOLIA,
           safeAddress,
         }),
@@ -914,9 +1083,7 @@ describe('PoliciesService', () => {
       // The batches are assembled back into one answer, so a safe read in the
       // second batch must not be reported the first batch's proposers.
       const safes = addresses(5);
-      const registered = safes.map((safe) =>
-        delegateBuilder().with('safe', safe).build(),
-      );
+      const registered = safes.map((safe) => registrationOn(safe));
       withSpaceSafes(safes);
       mockDelegatesV3Repository.getDelegates.mockImplementation((args) =>
         Promise.resolve(
@@ -927,6 +1094,7 @@ describe('PoliciesService', () => {
                 (delegate) => delegate.safe === args.safeAddress,
               ),
             )
+            .with('next', null)
             .build(),
         ),
       );
@@ -955,7 +1123,10 @@ describe('PoliciesService', () => {
         mostInFlight = Math.max(mostInFlight, inFlight);
         await Promise.resolve();
         inFlight -= 1;
-        return pageBuilder<Delegate>().with('results', []).build();
+        return pageBuilder<Delegate>()
+          .with('results', [])
+          .with('next', null)
+          .build();
       });
       target = policiesService(3);
 
@@ -970,7 +1141,7 @@ describe('PoliciesService', () => {
 
   describe('narrowing by policy type', () => {
     it('should report every type when every type is requested', async () => {
-      withDelegates([delegateBuilder().with('safe', safeAddress).build()]);
+      withDelegates([registrationOn(safeAddress)]);
 
       const policies = await activePolicies([allowanceOf(safeAddress)]);
 
@@ -981,7 +1152,7 @@ describe('PoliciesService', () => {
     });
 
     it('should report only the spending limits when only they are asked for', async () => {
-      withDelegates([delegateBuilder().with('safe', safeAddress).build()]);
+      withDelegates([registrationOn(safeAddress)]);
       mockPolicyIndexerRepository.getState.mockResolvedValue(
         policyIndexerResponseBuilder()
           .with('allowances', [allowanceOf(safeAddress)])
@@ -1009,18 +1180,17 @@ describe('PoliciesService', () => {
       expect(mockDelegatesV3Repository.getDelegates).not.toHaveBeenCalled();
     });
 
-    it('should not read the indexer or the safe when spending limits are not asked for', async () => {
+    it('should not read the indexer when spending limits are not asked for', async () => {
       await target.getSpaceActivePolicies({
         ...policyRequest,
         types: [PolicyType.Proposer],
       });
 
       expect(mockPolicyIndexerRepository.getState).not.toHaveBeenCalled();
-      expect(mockSafeRepository.getSafe).not.toHaveBeenCalled();
     });
 
     it('should report both types when both are asked for', async () => {
-      withDelegates([delegateBuilder().with('safe', safeAddress).build()]);
+      withDelegates([registrationOn(safeAddress)]);
       mockPolicyIndexerRepository.getState.mockResolvedValue(
         policyIndexerResponseBuilder()
           .with('allowances', [allowanceOf(safeAddress)])
@@ -1099,6 +1269,7 @@ describe('PoliciesService', () => {
 
       expect(policies).toStrictEqual([]);
       expect(mockPolicyIndexerRepository.getState).not.toHaveBeenCalled();
+      expect(mockSafeRepository.getSafe).not.toHaveBeenCalled();
       expect(mockDelegatesV3Repository.getDelegates).not.toHaveBeenCalled();
     });
   });
@@ -1777,8 +1948,9 @@ describe('PoliciesService', () => {
     });
 
     describe('token metadata of ERC20 transfer allowlists', () => {
-      const ERC20_TRANSFER_POLICY = getAddress(
-        '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+      const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+        SEPOLIA,
+        PolicyType.Erc20Transfer,
       );
       const allowlistRequest = {
         ...policyRequest,

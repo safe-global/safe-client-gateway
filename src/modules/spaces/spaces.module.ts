@@ -36,6 +36,7 @@ import { SpaceAuditService } from '#/modules/spaces/routes/audit/space-audit.ser
 import { MembersController } from '#/modules/spaces/routes/members/members.controller';
 import { MembersService } from '#/modules/spaces/routes/members/members.service';
 import { SpaceInviteEmailService } from '#/modules/spaces/routes/members/space-invite-email.service';
+import { MemberSpaceIdPipe } from '#/modules/spaces/routes/pipes/member-space-id.pipe';
 import { SpaceSafesController } from '#/modules/spaces/routes/safes/space-safes.controller';
 import { SpaceSafesService } from '#/modules/spaces/routes/safes/space-safes.service';
 import { SpaceSettingsController } from '#/modules/spaces/routes/settings/space-settings.controller';
@@ -117,6 +118,7 @@ import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
       useClass: AddressBookTagsRepository,
     },
     SpaceIdPipe,
+    MemberSpaceIdPipe,
   ],
   exports: [
     ISpacesRepository,

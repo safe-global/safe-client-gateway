@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { getAddress, zeroAddress } from 'viem';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import type {
@@ -93,12 +94,11 @@ describe('guardPolicyTypeOfKind', () => {
 describe('ERC20 transfer allowlist tokens', () => {
   const SEPOLIA = '11155111';
   // Policy contracts of the policy-engine deployment CGW recognises.
-  const ERC20_TRANSFER_POLICY = getAddress(
-    '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+  const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+    SEPOLIA,
+    PolicyType.Erc20Transfer,
   );
-  const COSIGNER_POLICY = getAddress(
-    '0x65Bc0DADF4173C6d7125300cad9360339B3Ee478',
-  );
+  const COSIGNER_POLICY = getPolicyContractOfType(SEPOLIA, PolicyType.Cosigner);
 
   function allowlist(): PolicyConfiguration {
     return policyConfigurationBuilder()

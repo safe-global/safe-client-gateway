@@ -14,6 +14,7 @@ import {
 import { execTransactionEncoder } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
 import { createProxyWithNonceEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/proxy-factory-encoder.builder';
 import { createSignerEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/signer-factory-encoder.builder';
 import { Erc20Decoder } from '#/modules/relay/domain/contracts/decoders/erc-20-decoder.helper';
@@ -112,6 +113,7 @@ describe('RelayManager', () => {
         new ProxyFactoryDecoder(),
         new DelayModifierDecoder(),
         new SignerFactoryDecoder(),
+        new SafeGuardManagerDecoder(),
       ),
     );
   });

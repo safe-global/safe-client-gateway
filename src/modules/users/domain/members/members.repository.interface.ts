@@ -46,6 +46,7 @@ export interface IMembersRepository {
     /** Recorded as the inviter; authorized by the caller. */
     actorUserId: User['id'];
     spaceId: Space['id'];
+    /** One invitation is returned per user, in this order. */
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
     /** `refuse` answers a pending or declined invite as a duplicate instead of re-inviting. Default `renew`. */
