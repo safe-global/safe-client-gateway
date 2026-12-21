@@ -36,6 +36,7 @@ import { Feature } from '#/modules/entitlements/datasources/entities/feature.ent
 import { SpaceSubscription } from '#/modules/entitlements/datasources/entities/space-subscription.entity.db';
 import { featureBuilder } from '#/modules/entitlements/domain/entities/__tests__/feature.builder';
 import { FeatureType } from '#/modules/entitlements/domain/entities/feature.entity';
+import type { ResolvedEntitlement } from '#/modules/entitlements/domain/entities/resolved-entitlements.entity';
 import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
@@ -341,12 +342,15 @@ describe('Billing webhook → entitlements materialization', () => {
     );
   });
 
-  // Both rows are the shipped ones: the migrations seeded them on boot.
+  // `sponsored_transactions` and `paid_features_on_trial` are the shipped rows:
+  // the migrations seeded them on boot and this suite leaves them in place.
   it('lifts the trial withholding while the metadata flags it, and restores it once the key is gone', async () => {
     const { spaceId, spaceUuid } = await seedSpace();
     const subscriptionId = faker.string.uuid();
     const quota = faker.number.int({ min: 1, max: 1_000 });
-    const sponsoredQuota = async (): Promise<unknown> =>
+    const sponsoredTransactions = async (): Promise<
+      ResolvedEntitlement | undefined
+    > =>
       (
         await entitlementsService.resolveEntitlements(spaceId)
       ).entitlements.find(
@@ -374,7 +378,7 @@ describe('Billing webhook → entitlements materialization', () => {
       )
       .expect(202);
 
-    await expect(sponsoredQuota()).resolves.toMatchObject({ quota });
+    await expect(sponsoredTransactions()).resolves.toMatchObject({ quota });
 
     await request(app.getHttpServer())
       .post(WEBHOOK_PATH)
@@ -394,7 +398,9 @@ describe('Billing webhook → entitlements materialization', () => {
       )
       .expect(202);
 
-    await expect(sponsoredQuota()).resolves.toMatchObject({ quota: 0 });
+    await expect(sponsoredTransactions()).resolves.toMatchObject({
+      quota: 0,
+    });
   });
 
   // A plan change keeps the subscription id: upstream swaps the price and the

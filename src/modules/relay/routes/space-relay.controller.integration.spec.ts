@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, type UUID } from 'node:crypto';
 import type { Server } from 'node:net';
 import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
@@ -224,7 +224,7 @@ describe('SpaceRelayController', () => {
 
   async function createSpaceForSigner(): Promise<{
     accessToken: string;
-    spaceId: string;
+    spaceId: UUID;
   }> {
     const walletResponse = await request(app.getHttpServer())
       .post('/v1/users/wallet')
@@ -366,12 +366,12 @@ describe('SpaceRelayController', () => {
 
   /** Puts the workspace on a trial whose package grants sponsored transactions. */
   async function startTrial(args: {
-    spaceId: string;
+    spaceId: UUID;
     paidFeaturesOnTrial: boolean;
   }): Promise<void> {
     const spacesRepository = await postgresDatabaseService.getRepository(Space);
     const space = await spacesRepository.findOneByOrFail({
-      uuid: args.spaceId as Space['uuid'],
+      uuid: args.spaceId,
     });
     await entitlementsService.materializeFromEvent({
       spaceId: space.id,

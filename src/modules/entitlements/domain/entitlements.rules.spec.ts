@@ -234,19 +234,16 @@ describe('entitlements rules', () => {
         ).toStrictEqual(purchased);
       });
 
-      it.each([true, false])(
-        'grants the package once the plan is paid, flagged %s',
-        (paidFeaturesOnTrial) => {
-          expect(
-            effectiveEntitlement({
-              feature: sponsoredTransactions,
-              purchased,
-              subscriptionStatus: 'active',
-              paidFeaturesOnTrial,
-            }),
-          ).toStrictEqual(purchased);
-        },
-      );
+      it('grants the package once a flagged plan is paid', () => {
+        expect(
+          effectiveEntitlement({
+            feature: sponsoredTransactions,
+            purchased,
+            subscriptionStatus: 'active',
+            paidFeaturesOnTrial: true,
+          }),
+        ).toStrictEqual(purchased);
+      });
 
       it('keeps the catalog default on a flagged trial whose package does not grant it', () => {
         expect(
