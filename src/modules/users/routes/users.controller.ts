@@ -13,6 +13,7 @@ import {
   ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiExtraModels,
   ApiForbiddenResponse,
   ApiHeaders,
   ApiNoContentResponse,
@@ -23,6 +24,7 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import type { Address } from 'viem';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
@@ -33,12 +35,15 @@ import {
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { AccountAuthorizationService } from '#/modules/users/routes/account-authorization.service';
 import {
-  AccountAuthorizationAction,
   AccountAuthorizationChallengeResponse,
   AccountAuthorizationHeader,
   type AccountAuthorizationRequest,
   AccountAuthorizationRequestSchema,
 } from '#/modules/users/routes/entities/account-authorization.entity';
+import {
+  DeleteAccountAuthorizationRequestDto,
+  WalletAccountAuthorizationRequestDto,
+} from '#/modules/users/routes/entities/account-authorization-request.dto.entity';
 import { CreatedUserWithWallet } from '#/modules/users/routes/entities/created-user-with-wallet.entity';
 import { UserWithWallets } from '#/modules/users/routes/entities/user-with-wallets.entity';
 import { WalletAddedToUser } from '#/modules/users/routes/entities/wallet-added-to-user.entity';
@@ -131,33 +136,15 @@ export class UsersController {
   @ApiOperation({
     summary: 'Issue a fresh account authorization challenge for a SIWE session',
   })
+  @ApiExtraModels(
+    WalletAccountAuthorizationRequestDto,
+    DeleteAccountAuthorizationRequestDto,
+  )
   @ApiBody({
     schema: {
       oneOf: [
-        {
-          type: 'object',
-          required: ['action', 'walletAddress'],
-          properties: {
-            action: {
-              type: 'string',
-              enum: [
-                AccountAuthorizationAction.LinkWallet,
-                AccountAuthorizationAction.RemoveWallet,
-              ],
-            },
-            walletAddress: { type: 'string' },
-          },
-        },
-        {
-          type: 'object',
-          required: ['action'],
-          properties: {
-            action: {
-              type: 'string',
-              enum: [AccountAuthorizationAction.DeleteAccount],
-            },
-          },
-        },
+        { $ref: getSchemaPath(WalletAccountAuthorizationRequestDto) },
+        { $ref: getSchemaPath(DeleteAccountAuthorizationRequestDto) },
       ],
     },
   })
