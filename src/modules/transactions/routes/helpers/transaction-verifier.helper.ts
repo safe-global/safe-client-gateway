@@ -20,6 +20,7 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import { IContractsRepository } from '#/modules/contracts/domain/contracts.repository.interface';
+import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
@@ -374,9 +375,13 @@ export class TransactionVerifierHelper {
     const delegates = await this.delegatesV3Repository.getDelegates({
       chainId: args.chainId,
       safeAddress: args.safe.address,
+      delegate: args.proposal.sender,
     });
-    const isDelegate = delegates.results.some(({ delegate }) => {
-      return isAddressEqual(delegate, args.proposal.sender);
+    const isDelegate = delegates.results.some((delegate) => {
+      return (
+        isAddressEqual(delegate.delegate, args.proposal.sender) &&
+        isDelegatedByOwner(delegate, args.safe.owners)
+      );
     });
     if (isDelegate) {
       return;

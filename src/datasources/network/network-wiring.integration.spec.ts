@@ -98,6 +98,7 @@ describe('NetworkService wiring', () => {
     // lands here: only add it if it calls a Safe service.
     expect(new Set(moduleScopedConsumers)).toEqual(
       new Set([
+        'AuthServiceApi',
         'BalancesApiManager',
         'BillingApi',
         'ConfigApi',
@@ -110,7 +111,7 @@ describe('NetworkService wiring', () => {
     );
   });
 
-  it.each(['CoingeckoApi', 'ZerionWalletPortfolioApi'])(
+  it.each(['CoingeckoApi'])(
     'wires %s to the global NetworkService only',
     (providerName) => {
       const networkModules = getNetworkConsumers()

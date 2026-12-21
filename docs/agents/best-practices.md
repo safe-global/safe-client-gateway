@@ -46,7 +46,7 @@ function decodeParams(data: unknown): DecodedParams {
 
 **Why:** a wrong assertion doesn't fail where it's written — it fails later, as a raw `TypeError`, at whatever line first dereferences the value, far from the place that actually got it wrong.
 
-**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts`'s `getValidatedSiweMessage` narrows instead of asserting — `const cachedNonce = await this.siweApi.getNonce(...); if (!cachedNonce) { throw new UnauthorizedException('Invalid nonce'); }`. Biome's `noNonNullAssertion` already warns on `!` in production code today (the same test override above turns it off there). Zero non-null assertions (`!.`) exist in prod `src/` today — freeze it. See api-dtos-and-validation.md's "One error funnel per layer" rule for which error type a given layer throws instead of asserting.
+**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts`'s `getValidatedSiweMessage` narrows instead of asserting — `const result = this.siweMessageSchema.safeParse(args.message); if (!result.success) { throw new UnauthorizedException('Invalid message'); }`, then reads `result.data`. Biome's `noNonNullAssertion` already warns on `!` in production code today (the same test override above turns it off there). Zero non-null assertions (`!.`) exist in prod `src/` today — freeze it. See api-dtos-and-validation.md's "One error funnel per layer" rule for which error type a given layer throws instead of asserting.
 
 ```ts
 // Don't — asserts presence instead of proving it
@@ -153,11 +153,11 @@ async getChain(chainId: string): Promise<Chain> {
 
 **Why:** two call sites that happen to encode the same rule as separate literals will drift the moment only one of them is updated; a shared named constant turns the second site's staleness into a one-line diff instead of a silent divergence.
 
-**Canonical example:** `src/routes/common/constants.ts` declares `CHAIN_ID_MAXLENGTH = 78` (alongside `ADDRESS_LENGTH`, `NULL_ADDRESS`, `HEX_BYTES_LENGTH`); `src/modules/chains/domain/entities/schemas/chain-id.schema.ts` imports it into `ChainIdSchema`. `src/modules/counterfactual-safes/routes/entities/counterfactual-safe.dto.entity.ts` shows both sides in the same schema object: `chainId: ChainIdSchema` reaches the constant transitively, while later in the same schema object, `saltNonce: NumericStringSchema.pipe(z.string().max(78))` re-types the identical bound as a bare `78` instead of importing `CHAIN_ID_MAXLENGTH` — drift, not a second convention.
+**Canonical example:** `src/routes/common/constants.ts` declares `CHAIN_ID_MAXLENGTH = 78` (alongside `ADDRESS_LENGTH`, `NULL_ADDRESS`, `HEX_BYTES_LENGTH`); `src/modules/chains/domain/entities/schemas/chain-id.schema.ts` imports it into `ChainIdSchema`.
 
 ```ts
 // Don't — the same bound as CHAIN_ID_MAXLENGTH, re-typed as a bare literal
-saltNonce: NumericStringSchema.pipe(z.string().max(78)),
+parentChainId: NumericStringSchema.pipe(z.string().max(78)),
 // Do — the shared constant, so the two never drift apart
-saltNonce: NumericStringSchema.pipe(z.string().max(CHAIN_ID_MAXLENGTH)),
+parentChainId: NumericStringSchema.pipe(z.string().max(CHAIN_ID_MAXLENGTH)),
 ```

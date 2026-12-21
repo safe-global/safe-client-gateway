@@ -17,6 +17,7 @@ export type Source = 'CONTRACT' | 'TOKEN';
  * it is dropped with the response.
  */
 export class AddressLookups {
+  private readonly otherChains = new Map<string, AddressLookups>();
   private readonly tokens = new Map<Address, Promise<Token>>();
   private readonly contracts = new Map<Address, Promise<AddressInfo>>();
 
@@ -26,6 +27,23 @@ export class AddressLookups {
     private readonly contractsRepository: IContractsRepository,
     private readonly loggingService: ILoggingService,
   ) {}
+
+  forChain(chainId: string): AddressLookups {
+    if (chainId === this.chainId) {
+      return this;
+    }
+    let lookups = this.otherChains.get(chainId);
+    if (!lookups) {
+      lookups = new AddressLookups(
+        chainId,
+        this.tokenRepository,
+        this.contractsRepository,
+        this.loggingService,
+      );
+      this.otherChains.set(chainId, lookups);
+    }
+    return lookups;
+  }
 
   getToken(address: Address): Promise<Token> {
     let token = this.tokens.get(address);

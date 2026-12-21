@@ -4,7 +4,7 @@ import type { Server } from 'node:net';
 import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { getAddress } from 'viem';
+import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import {
   initTestApplication,
@@ -23,6 +23,8 @@ import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
 import { createDelegateDtoBuilder } from '#/modules/delegate/routes/entities/__tests__/create-delegate.dto.builder';
 import { deleteDelegateV3DtoBuilder } from '#/modules/delegate/routes/v3/entities/__tests__/delete-delegate.v3.dto.builder';
 import { updateDelegateV3DtoBuilder } from '#/modules/delegate/routes/v3/entities/__tests__/update-delegate.v3.dto.builder';
+import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { safeQueueDelegateBuilder } from '#/modules/safe-queue/entities/__tests__/safe-queue-delegate.builder';
 import type { SafeQueueDelegate } from '#/modules/safe-queue/entities/delegate.entity';
 import { PaginationData } from '#/routes/common/pagination/pagination.data';
@@ -45,14 +47,28 @@ describe('Delegates controller (v3) with the Safe Queue Service', () => {
       .build();
   }
 
+  /** The Safe a registration names, owned by {@link owner}. */
+  function safeOwnedBy(
+    registration: { safe: Address | null },
+    owner: Address,
+  ): Safe {
+    return safeBuilder()
+      .with('address', registration.safe as Address)
+      .with('owners', [owner])
+      .build();
+  }
+
   function mockGet(
     chain: Chain,
     delegatesPage: Page<SafeQueueDelegate> | null = null,
+    safe: Safe | null = null,
   ): void {
     networkService.get.mockImplementation(({ url }) => {
       switch (url) {
         case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
           return Promise.resolve({ data: rawify(chain), status: 200 });
+        case `${chain.transactionService}/api/v1/safes/${safe?.address}/`:
+          return Promise.resolve({ data: rawify(safe), status: 200 });
         case `${queueBaseUri}/api/v1/delegates`:
           return delegatesPage
             ? Promise.resolve({ data: rawify(delegatesPage), status: 200 })
@@ -247,10 +263,38 @@ describe('Delegates controller (v3) with the Safe Queue Service', () => {
   });
 
   describe('POST delegates', () => {
+    it('should not create a delegate whose delegator is not an owner of the Safe', async () => {
+      const chain = chainBuilder().build();
+      const createDelegateDto = createDelegateDtoBuilder().build();
+      mockGet(
+        chain,
+        null,
+        safeOwnedBy(
+          createDelegateDto,
+          getAddress(faker.finance.ethereumAddress()),
+        ),
+      );
+
+      await request(app.getHttpServer())
+        .post(`/v3/chains/${chain.chainId}/delegates`)
+        .send(createDelegateDto)
+        .expect(422)
+        .expect({
+          message: 'The delegator is not an owner of the Safe',
+          statusCode: 422,
+        });
+
+      expect(networkService.post).not.toHaveBeenCalled();
+    });
+
     it('should create the delegate on the queue', async () => {
       const chain = chainBuilder().build();
       const createDelegateDto = createDelegateDtoBuilder().build();
-      mockGet(chain);
+      mockGet(
+        chain,
+        null,
+        safeOwnedBy(createDelegateDto, createDelegateDto.delegator),
+      );
       networkService.post.mockImplementation(({ url }) =>
         url === `${queueBaseUri}/api/v1/delegates`
           ? Promise.resolve({ status: 201, data: rawify({}) })
@@ -284,10 +328,38 @@ describe('Delegates controller (v3) with the Safe Queue Service', () => {
   });
 
   describe('PATCH delegates', () => {
+    it('should not update a delegate whose delegator is not an owner of the Safe', async () => {
+      const chain = chainBuilder().build();
+      const updateDelegateDto = updateDelegateV3DtoBuilder().build();
+      mockGet(
+        chain,
+        null,
+        safeOwnedBy(
+          updateDelegateDto,
+          getAddress(faker.finance.ethereumAddress()),
+        ),
+      );
+
+      await request(app.getHttpServer())
+        .patch(`/v3/chains/${chain.chainId}/delegates`)
+        .send(updateDelegateDto)
+        .expect(422)
+        .expect({
+          message: 'The delegator is not an owner of the Safe',
+          statusCode: 422,
+        });
+
+      expect(networkService.patch).not.toHaveBeenCalled();
+    });
+
     it('should update the delegate on the queue', async () => {
       const chain = chainBuilder().build();
       const updateDelegateDto = updateDelegateV3DtoBuilder().build();
-      mockGet(chain);
+      mockGet(
+        chain,
+        null,
+        safeOwnedBy(updateDelegateDto, updateDelegateDto.delegator),
+      );
       networkService.patch.mockImplementation(({ url }) =>
         url === `${queueBaseUri}/api/v1/delegates`
           ? Promise.resolve({ status: 200, data: rawify({}) })

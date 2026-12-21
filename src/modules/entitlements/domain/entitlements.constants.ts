@@ -54,6 +54,19 @@ export function isPlanIncludedFeature(key: string): boolean {
   return (PLAN_INCLUDED_FEATURES as ReadonlyArray<string>).includes(key);
 }
 
+/**
+ * Features a plan grants only once it is paid. A trialing subscription carries
+ * the same upstream metadata as the paid one it becomes, so the trial is
+ * withheld here rather than in the plan's package.
+ */
+export const PAID_PLAN_ONLY_FEATURES = [
+  'sponsored_transactions',
+] as const satisfies ReadonlyArray<(typeof FEATURE_KEYS)[number]>;
+
+export function isPaidPlanOnlyFeature(key: string): boolean {
+  return (PAID_PLAN_ONLY_FEATURES as ReadonlyArray<string>).includes(key);
+}
+
 export function isStockMeteredFeature<T extends { key: string }>(
   feature: T,
 ): feature is T & { key: StockMeteredFeature } {

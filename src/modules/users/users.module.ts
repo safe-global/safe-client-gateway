@@ -11,6 +11,7 @@ import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { MemberEncryptionModule } from '#/modules/users/domain/members/member-encryption.module';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+import { UserProvisioningRepositoryModule } from '#/modules/users/domain/user-provisioning-repository.module';
 import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
 import { AccountAuthorizationService } from '#/modules/users/routes/account-authorization.service';
 import { UsersController } from '#/modules/users/routes/users.controller';
@@ -21,6 +22,7 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
 @Module({
   imports: [
     UsersRepositoryModule,
+    UserProvisioningRepositoryModule,
     PostgresDatabaseModuleV2,
     TypeOrmModule.forFeature([User, Member, Wallet]),
     forwardRef(() => AuthModule),

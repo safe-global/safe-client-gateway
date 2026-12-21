@@ -86,17 +86,6 @@ export default (): ReturnType<typeof configuration> => ({
             'USD',
           ]),
         ),
-        limitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
-        // High enough that the shared budget stays inert in app-boot tests;
-        // rate-limit specs override these with their own small values.
-        limitCalls: faker.number.int({ min: 1000, max: 100000 }),
-        perAddressLimitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
-        // Disabled by default (matches the production default).
-        perAddressLimitCalls: 0,
-        walletPortfolioTtlSeconds: faker.number.int({
-          min: 60,
-          max: 3600,
-        }),
       },
     },
   },
@@ -255,11 +244,13 @@ export default (): ReturnType<typeof configuration> => ({
     billing: faker.number.int(),
     entitlements: faker.number.int(),
     decodedData: faker.number.int(),
+    swaps: faker.number.int(),
     notFound: {
       default: faker.number.int(),
       contract: faker.number.int(),
       decodedData: faker.number.int(),
       token: faker.number.int(),
+      swaps: faker.number.int(),
     },
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },
@@ -269,10 +260,10 @@ export default (): ReturnType<typeof configuration> => ({
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
-    safesPortfolioSnapshot: false,
     debugLogs: false,
     configHooksDebugLogs: false,
     auth: false,
+    authService: false,
     oidc_auth: false,
     billingService: false,
     users: false,
@@ -333,6 +324,18 @@ export default (): ReturnType<typeof configuration> => ({
   jwt: {
     issuer: process.env.JWT_TEST_ISSUER || 'dummy-issuer',
     secret: process.env.JWT_TEST_SECRET || 'dummy-secret',
+  },
+  authService: {
+    baseUri: faker.internet.url({ appendSlash: false }),
+    provision: {
+      kms: {
+        keyId: faker.string.uuid(),
+        webIdentityTokenFile: undefined,
+        connectionTimeoutMs: faker.number.int({ min: 1, max: 2_000 }),
+        requestTimeoutMs: faker.number.int({ min: 1, max: 5_000 }),
+      },
+      privateKey: undefined,
+    },
   },
   billing: {
     baseUri: faker.internet.url({ appendSlash: false }),
@@ -418,6 +421,12 @@ export default (): ReturnType<typeof configuration> => ({
     limit: faker.number.int({ min: 1 }),
     ttlSeconds: faker.number.int(),
     apiKey: faker.string.hexadecimal({ length: 32 }),
+    sponsorship: {
+      enabled: true,
+      chainCap: faker.number.int({ min: 1_000, max: 1_000_000 }),
+      chainCapWindowSeconds: faker.number.int({ min: 1 }),
+      chainCapWarningPercent: faker.number.int({ min: 1, max: 100 }),
+    },
     noFeeCampaign: {
       1: {
         startsAtTimeStamp: Date.now() / 1000 - 10_000,
@@ -503,7 +512,6 @@ export default (): ReturnType<typeof configuration> => ({
       min: 1,
       max: 100,
     }),
-    configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexerLagSeconds: faker.number.int({ min: 60, max: 600 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),
@@ -642,6 +650,7 @@ export default (): ReturnType<typeof configuration> => ({
     restrictApps: false,
     allowedApps: [],
     maxNumberOfParts: faker.number.int(),
+    orderSettledAfterSeconds: faker.number.int(),
   },
   targetedMessaging: {
     fileStorage: {

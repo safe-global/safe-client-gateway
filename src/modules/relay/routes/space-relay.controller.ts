@@ -50,7 +50,7 @@ export class SpaceRelayController {
   @ApiOperation({
     summary: "Relay a transaction at a workspace's expense",
     description:
-      "Relays a Safe transaction against the workspace's sponsored-transaction allowance, which its plan grants and this spends one unit of per call — a batch included. " +
+      "Relays a Safe transaction against the workspace's sponsored-transaction allowance, which its plan grants and this spends one unit of per call — a batch included. A trialing plan grants none: the allowance starts once the plan is paid. " +
       'The chain must list SUBSCRIPTION among its gas payment options; no other option applies here. ' +
       'A call acting on an existing Safe is admitted only for a Safe the workspace holds; a Safe creation or a passkey signer deployment, having no Safe yet, is admitted as it is there.',
   })
@@ -82,7 +82,7 @@ export class SpaceRelayController {
   @ApiResponse({
     status: HttpStatus.PAYMENT_REQUIRED,
     description:
-      "The workspace's sponsored-transaction allowance is spent. The body carries `quota`, `used` and `resetsAt` so a client can offer to pay for the transaction itself.",
+      "The workspace's sponsored-transaction allowance is spent, or its plan is trialing and grants none (`quota` 0). The body carries `quota`, `used` and `resetsAt` so a client can offer to pay for the transaction itself.",
   })
   @ApiUnprocessableEntityResponse({
     description:

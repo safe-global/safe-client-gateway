@@ -42,6 +42,21 @@ describe('FakeCacheService', () => {
     vi.useRealTimers();
   });
 
+  it('returns the number of keys deleted', async () => {
+    const cacheDir = new CacheDir(
+      faker.string.alphanumeric(),
+      faker.string.alphanumeric(),
+    );
+    await target.hSet(
+      cacheDir,
+      faker.string.alphanumeric(),
+      faker.number.int({ min: 1 }),
+    );
+
+    await expect(target.deleteByKey(cacheDir.key)).resolves.toBe(1);
+    await expect(target.deleteByKey(cacheDir.key)).resolves.toBe(0);
+  });
+
   it('clears keys', async () => {
     const actions: Array<Promise<void>> = [];
     for (let i = 0; i < 5; i++) {

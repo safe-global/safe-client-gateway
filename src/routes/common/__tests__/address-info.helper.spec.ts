@@ -102,6 +102,33 @@ describe('AddressInfoHelper', () => {
   });
 
   describe('createLookups', () => {
+    it('isolates the same contract address by chain and reuses destination lookups', async () => {
+      const source = contractBuilder().with('chainId', '1').build();
+      const destination = contractBuilder()
+        .with('chainId', '137')
+        .with('address', source.address)
+        .build();
+      contractsRepository.getContract
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce(destination);
+      const lookups = target.createLookups(source.chainId);
+
+      const [local, remote, repeated] = await Promise.all([
+        lookups.forChain(source.chainId).get(source.address, ['CONTRACT']),
+        lookups.forChain(destination.chainId).get(source.address, ['CONTRACT']),
+        lookups.forChain(destination.chainId).get(source.address, ['CONTRACT']),
+      ]);
+
+      expect(local.logoUri).toBe(source.logoUrl);
+      expect(remote.logoUri).toBe(destination.logoUrl);
+      expect(repeated).toEqual(remote);
+      expect(contractsRepository.getContract).toHaveBeenCalledTimes(2);
+      expect(contractsRepository.getContract).toHaveBeenCalledWith({
+        chainId: destination.chainId,
+        contractAddress: source.address,
+      });
+    });
+
     it('should create lookups for the chain', async () => {
       const chainId = faker.string.numeric();
       const token = tokenBuilder().build();

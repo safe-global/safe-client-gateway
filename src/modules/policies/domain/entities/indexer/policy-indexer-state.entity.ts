@@ -224,6 +224,14 @@ export type PolicyIndexerRootStatus = z.infer<
 >;
 
 /**
+ * A configuration root, lower-cased as CGW computes and stores roots. Rebuilt
+ * from `0x` so the result is a `Hex` without a cast.
+ */
+const PolicyIndexerRootSchema = HexSchema.transform(
+  (root): Hex => `0x${root.slice(2).toLowerCase()}`,
+);
+
+/**
  * A delayed configuration root of a `SafePolicyGuard`, one per
  * `(guard, safe, root)`.
  */
@@ -231,11 +239,7 @@ export const PolicyIndexerConfigurationRootSchema = z.object({
   chainId: PolicyIndexerChainIdSchema,
   safe: AddressSchema,
   guard: AddressSchema,
-  /**
-   * Lower-cased, as CGW computes and stores roots. Rebuilt from `0x` so the
-   * result is a `Hex` without a cast.
-   */
-  root: HexSchema.transform((root): Hex => `0x${root.slice(2).toLowerCase()}`),
+  root: PolicyIndexerRootSchema,
   /**
    * Unix seconds `applyConfiguration` is valid from. It is the `timestamp` of
    * `RootConfigured`, which is already `block.timestamp + DELAY`.
@@ -246,8 +250,53 @@ export const PolicyIndexerConfigurationRootSchema = z.object({
   status: PolicyIndexerRootStatusSchema,
 });
 
-export type PolicyIndexerConfigurationRoot = z.infer<
+/** One configuration root exactly as the indexer serves it. */
+export type PolicyIndexerConfigurationRootRow = z.infer<
   typeof PolicyIndexerConfigurationRootSchema
+>;
+
+/**
+ * A configuration root with its on-chain request time folded in.
+ *
+ * `requestedAt` is CGW's, not the root's: the repository reads it from the
+ * {@link PolicyIndexerRootRequest} that set the root's current `readyAt`. It is
+ * `null` when no such event was indexed, as for a request older than the
+ * indexer's start block.
+ */
+export type PolicyIndexerConfigurationRoot =
+  PolicyIndexerConfigurationRootRow & {
+    requestedAt: number | null;
+  };
+
+/**
+ * A `RootConfigured` event, one per `requestConfiguration` executed on chain.
+ *
+ * The indexer stores the event without a `chainId` column; the chain is the
+ * prefix of its id, `${chainId}_${blockNumber}_${logIndex}`.
+ */
+export const PolicyIndexerRootRequestSchema = z
+  .object({
+    id: z
+      .string()
+      .transform((id) => id.split('_')[0])
+      .pipe(ChainIdSchema),
+    safe: AddressSchema,
+    guard: AddressSchema,
+    root: PolicyIndexerRootSchema,
+    /** The event's `timestamp`: `block.timestamp + DELAY`, the root's `readyAt`. */
+    timestamp: PolicyIndexerIntegerSchema,
+    /** Unix seconds of the block `requestConfiguration` executed in. */
+    blockTimestamp: PolicyIndexerIntegerSchema,
+  })
+  .transform(({ id, timestamp, blockTimestamp, ...request }) => ({
+    ...request,
+    chainId: id,
+    readyAt: timestamp,
+    requestedAt: blockTimestamp,
+  }));
+
+export type PolicyIndexerRootRequest = z.infer<
+  typeof PolicyIndexerRootRequestSchema
 >;
 
 /**
@@ -281,6 +330,7 @@ export const PolicyIndexerRowsSchema = z.object({
   SafeDelegate: z.array(z.unknown()),
   GuardPolicyBinding: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
+  RootRequest: z.array(z.unknown()),
 });
 
 export type PolicyIndexerRows = z.infer<typeof PolicyIndexerRowsSchema>;

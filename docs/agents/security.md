@@ -51,7 +51,7 @@ This applies whether the datasource is module-owned (`src/modules/*/datasources/
 
 ### Workspace authorization through the shared assertions only
 
-**Rule:** A Workspace-scoped handler checks the caller with `assertMember` or `assertAdmin` from `src/modules/spaces/domain/space-assert.utils.ts`, called from the route service with the injected `IMembersRepository` — never a private `assertActiveAdmin`, an inline `findOne({ role: 'ADMIN' })`, or a membership filter inside a repository query. Repositories receive the resolved `userId` and do data access only. Both helpers return the membership row, so "member, and is it an admin?" is one `assertMember` call plus `.role`. A handler acting on one of the Workspace's Safes also calls `assertSafeInSpace` from the same file, after `assertMember` and before any entitlement check; entitlement checks stay in the route service, since metered ones need the request's own count. Rejections are 403, never 404.
+**Rule:** A Workspace-scoped handler checks the caller with `assertMember` or `assertAdmin` from `src/modules/spaces/domain/space-assert.utils.ts` (or `assertMemberOrInvitee` for a read an invitee needs before accepting), called from the route service with the injected `IMembersRepository` — never a private `assertActiveAdmin`, an inline `findOne({ role: 'ADMIN' })`, or a membership filter inside a repository query. Repositories receive the resolved `userId` and do data access only. Each helper returns the membership row, so "member, and is it an admin?" is one `assertMember` call plus `.role`. A handler acting on one of the Workspace's Safes also calls `assertSafeInSpace` from the same file, after `assertMember` and before any entitlement check; entitlement checks stay in the route service, since metered ones need the request's own count. Rejections are 403, never 404.
 
 **Why:** the same predicate had grown five implementations with three different messages and one 404; a fix to one copy silently misses the others. Running the Safe check before membership would let a non-member probe which Safes a Workspace holds; running an entitlement first would answer, or charge quota for, a request the caller was never allowed to make.
 
@@ -81,18 +81,19 @@ The recovered-signature variant in the Rule: `src/modules/notifications/routes/v
 
 ### Replay protection on signed payloads
 
-**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server clears the moment it is read for verification, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
+**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server consumes before any other check, where only the caller whose delete removed the nonce may proceed, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
 
 **Why:** PR #2192 — device registration was replayable: a captured registration request could be resent indefinitely because nothing on the server side expired or single-used it.
 
-**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts` — `generateNonce` stores a fresh `generateSiweNonce()` value via `siweApi.storeNonce`, and `getValidatedSiweMessage` looks the nonce up, calls `siweApi.clearNonce` on it immediately, and only then verifies the signature, so the nonce is consumed on first use regardless of whether that signature check succeeds:
+**Canonical example:** `src/modules/siwe/domain/siwe.repository.ts` — `generateNonce` stores a fresh `generateSiweNonce()` value via `siweApi.storeNonce`, and `getValidatedSiweMessage` reads the nonce out of the message and consumes it through `siweApi.consumeNonce` before validating the message or verifying the signature, so the nonce is used up on first use whichever check then rejects it. `consumeNonce` resolves `true` only for the caller whose delete removed the key, so of concurrent verifications of one nonce at most one can pass:
 
 ```ts
-const cachedNonce = await this.siweApi.getNonce(result.data.nonce);
-if (!cachedNonce) {
+const { nonce } = parseSiweMessage(args.message);
+const isNonceConsumed = !!nonce && (await this.siweApi.consumeNonce(nonce));
+// ...schema validation, then:
+if (!isNonceConsumed) {
   throw new UnauthorizedException('Invalid nonce');
 }
-await this.siweApi.clearNonce(result.data.nonce);
 const isValidSignature = await verifyMessage({ /* ... */ }).catch(() => false);
 ```
 

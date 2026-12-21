@@ -2,7 +2,11 @@
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { Hex } from 'viem';
 import { verifyMessage } from 'viem';
-import { generateSiweNonce, type SiweMessage } from 'viem/siwe';
+import {
+  generateSiweNonce,
+  parseSiweMessage,
+  type SiweMessage,
+} from 'viem/siwe';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { ISiweApi } from '#/domain/interfaces/siwe-api.interface';
 import { buildSiweMessageSchema } from '#/modules/siwe/domain/entities/siwe-message.entity';
@@ -49,17 +53,18 @@ export class SiweRepository implements ISiweRepository {
     message: string;
     signature: Hex;
   }): Promise<SiweMessage> {
+    // Consumed before any validation, so a rejected attempt also uses it up
+    const { nonce } = parseSiweMessage(args.message);
+    const isNonceConsumed = !!nonce && (await this.siweApi.consumeNonce(nonce));
+
     const result = this.siweMessageSchema.safeParse(args.message);
     if (!result.success) {
       throw new UnauthorizedException('Invalid message');
     }
 
-    const cachedNonce = await this.siweApi.getNonce(result.data.nonce);
-    if (!cachedNonce) {
+    if (!isNonceConsumed) {
       throw new UnauthorizedException('Invalid nonce');
     }
-
-    await this.siweApi.clearNonce(result.data.nonce);
 
     const isValidSignature = await verifyMessage({
       message: args.message,

@@ -15,6 +15,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
@@ -87,6 +88,10 @@ export class SpaceSafesController {
   @ApiForbiddenResponse({
     description:
       'Access forbidden - user lacks permission to add Safes to this space',
+  })
+  @ApiConflictResponse({
+    description:
+      'A Safe is already in the space, or a contact with one of the new addresses was saved by another request or appears more than once in the request',
   })
   @ApiResponse({
     status: HttpStatus.PAYMENT_REQUIRED,

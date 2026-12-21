@@ -82,6 +82,17 @@ export type PendingImmediateGuardPoliciesStatus =
   (typeof PendingImmediateGuardPoliciesStatus)[keyof typeof PendingImmediateGuardPoliciesStatus];
 
 /**
+ * A configuration of a pending guard item.
+ */
+export type PendingPolicyConfiguration = PolicyConfiguration & {
+  /**
+   * Metadata of `target` for an ERC20 transfer allowlist; `null` for any other
+   * configuration, or when the token could not be resolved.
+   */
+  tokenMetadata: Token | null;
+};
+
+/**
  * A queued `configureImmediately` call: policies bound on a `SafePolicyGuard`
  * without a delay, before the guard is enabled on the Safe.
  */
@@ -90,7 +101,7 @@ export type PendingImmediateGuardPolicies = {
   status: PendingImmediateGuardPoliciesStatus;
   safe: SafeRef;
   guard: Address;
-  configurations: Array<PolicyConfiguration>;
+  configurations: Array<PendingPolicyConfiguration>;
   transaction: PendingTransaction;
 };
 
@@ -131,7 +142,12 @@ export type PendingDelayedGuardPolicies = {
   /** `keccak256(abi.encode(Configuration[]))`. */
   root: Hex;
   /** `null` when CGW does not know the configurations behind the root. */
-  configurations: Array<PolicyConfiguration> | null;
+  configurations: Array<PendingPolicyConfiguration> | null;
+  /**
+   * Unix seconds of the block `requestConfiguration` executed in; `null` until
+   * requested, or when the request was not indexed.
+   */
+  requestedAt: number | null;
   /** Unix seconds `applyConfiguration` is valid from; `null` until requested. */
   readyAt: number | null;
   /** Unix seconds the application window closes; `null` until requested. */

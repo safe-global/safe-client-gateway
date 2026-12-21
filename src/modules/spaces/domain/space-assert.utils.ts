@@ -6,6 +6,18 @@ import type { Space } from '#/modules/spaces/datasources/spaces/entities/space.e
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import type { Member } from '#/modules/users/domain/entities/member.entity';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
+import { activeOrPendingMemberWhere } from '#/modules/users/domain/members/utils/members.utils';
+
+/**
+ * The one rejection for a caller who may not see a space, whether it exists or
+ * not, so the answer never tells a missing space from a hidden one.
+ */
+export function notAMemberError(): HttpExceptionNoLog {
+  return new HttpExceptionNoLog(
+    'User is not a member of this workspace',
+    HttpStatus.FORBIDDEN,
+  );
+}
 
 /**
  * Asserts the caller is an ACTIVE ADMIN of the space. Non-members, pending
@@ -54,10 +66,33 @@ export async function assertMember(
   });
 
   if (!member) {
-    throw new HttpExceptionNoLog(
-      'User is not a member of this workspace',
-      HttpStatus.FORBIDDEN,
-    );
+    throw notAMemberError();
+  }
+
+  return member;
+}
+
+/**
+ * Asserts the caller is an ACTIVE member of the space or holds an invite to it
+ * that has not expired. For the few reads an invitee needs before accepting;
+ * everything else uses {@link assertMember}.
+ *
+ * @returns the membership row, so callers can tell an invitee by its status.
+ */
+export async function assertMemberOrInvitee(
+  membersRepository: IMembersRepository,
+  spaceId: Space['id'],
+  userId: number,
+): Promise<Member> {
+  const member = await membersRepository.findOne(
+    activeOrPendingMemberWhere<Member>(() => ({
+      user: { id: userId },
+      space: { id: spaceId },
+    })),
+  );
+
+  if (!member) {
+    throw notAMemberError();
   }
 
   return member;

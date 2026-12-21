@@ -5,7 +5,7 @@ import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
 import omit from 'lodash/omit';
 import request from 'supertest';
-import { getAddress } from 'viem';
+import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import {
   initTestApplication,
@@ -22,6 +22,7 @@ import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.b
 import { createDelegateDtoBuilder } from '#/modules/delegate/routes/entities/__tests__/create-delegate.dto.builder';
 import { deleteDelegateV3DtoBuilder } from '#/modules/delegate/routes/v3/entities/__tests__/delete-delegate.v3.dto.builder';
 import { updateDelegateV3DtoBuilder } from '#/modules/delegate/routes/v3/entities/__tests__/update-delegate.v3.dto.builder';
+import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import { safeQueueDelegateBuilder } from '#/modules/safe-queue/entities/__tests__/safe-queue-delegate.builder';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -176,11 +177,20 @@ describe('Delegates controller (v3)', () => {
     it('should return the upstream error message', async () => {
       const createDelegateDto = createDelegateDtoBuilder().build();
       const chain = chainBuilder().build();
-      networkService.get.mockImplementation(({ url }) =>
-        url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`
-          ? Promise.resolve({ data: rawify(chain), status: 200 })
-          : Promise.reject(`No matching rule for url: ${url}`),
-      );
+      const safe = safeBuilder()
+        .with('address', createDelegateDto.safe as Address)
+        .with('owners', [createDelegateDto.delegator])
+        .build();
+      networkService.get.mockImplementation(({ url }) => {
+        switch (url) {
+          case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+            return Promise.resolve({ data: rawify(chain), status: 200 });
+          case `${chain.transactionService}/api/v1/safes/${safe.address}/`:
+            return Promise.resolve({ data: rawify(safe), status: 200 });
+          default:
+            return Promise.reject(`No matching rule for url: ${url}`);
+        }
+      });
       const queueUrl = `${queueBaseUri}/api/v1/delegates`;
       const error = new NetworkResponseError(
         new URL(queueUrl),
@@ -208,11 +218,20 @@ describe('Delegates controller (v3)', () => {
     it('should fail with An error occurred', async () => {
       const createDelegateDto = createDelegateDtoBuilder().build();
       const chain = chainBuilder().build();
-      networkService.get.mockImplementation(({ url }) =>
-        url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`
-          ? Promise.resolve({ data: rawify(chain), status: 200 })
-          : Promise.reject(`No matching rule for url: ${url}`),
-      );
+      const safe = safeBuilder()
+        .with('address', createDelegateDto.safe as Address)
+        .with('owners', [createDelegateDto.delegator])
+        .build();
+      networkService.get.mockImplementation(({ url }) => {
+        switch (url) {
+          case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
+            return Promise.resolve({ data: rawify(chain), status: 200 });
+          case `${chain.transactionService}/api/v1/safes/${safe.address}/`:
+            return Promise.resolve({ data: rawify(safe), status: 200 });
+          default:
+            return Promise.reject(`No matching rule for url: ${url}`);
+        }
+      });
       const queueUrl = `${queueBaseUri}/api/v1/delegates`;
       const error = new NetworkResponseError(new URL(queueUrl), {
         status: 503,
