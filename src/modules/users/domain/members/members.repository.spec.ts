@@ -478,40 +478,46 @@ describe('MembersRepository', () => {
       );
     });
 
-    it('should encrypt the member name when overwriting an existing invite', async () => {
-      const existingMember = memberBuilder()
-        .with('space', space)
-        .with('status', 'INVITED')
-        .build();
-      const wallet = walletBuilder().with('user', existingMember.user).build();
-      const userToInvite = {
-        type: InviteType.Wallet,
-        address: getAddress(wallet.address),
-        role: 'ADMIN' as const,
-        name: nameBuilder(),
-      };
-      const ciphertext = `kms:v1:${faker.string.hexadecimal()}`;
-      memberEncryptionService.encryptName.mockResolvedValue(ciphertext);
-      entityManager.find.mockResolvedValue([wallet]);
-      entityManager.findOne.mockResolvedValue(existingMember);
+    it.each(['INVITED', 'DECLINED'] as const)(
+      'should encrypt the member name when re-inviting a %s member',
+      async (status) => {
+        const existingMember = memberBuilder()
+          .with('space', space)
+          .with('status', status)
+          .build();
+        const wallet = walletBuilder()
+          .with('user', existingMember.user)
+          .build();
+        const userToInvite = {
+          type: InviteType.Wallet,
+          address: getAddress(wallet.address),
+          role: 'ADMIN' as const,
+          name: nameBuilder(),
+        };
+        const ciphertext = `kms:v1:${faker.string.hexadecimal()}`;
+        memberEncryptionService.encryptName.mockResolvedValue(ciphertext);
+        entityManager.find.mockResolvedValue([wallet]);
+        entityManager.findOne.mockResolvedValue(existingMember);
+        entityManager.update.mockResolvedValue({ affected: 1 });
 
-      await target.inviteUsers({
-        actorUserId: Number(authPayload.sub),
-        spaceId: space.id,
-        users: [userToInvite],
-        inviteExpiresAt,
-      });
+        await target.inviteUsers({
+          actorUserId: Number(authPayload.sub),
+          spaceId: space.id,
+          users: [userToInvite],
+          inviteExpiresAt,
+        });
 
-      expect(memberEncryptionService.encryptName).toHaveBeenCalledWith(
-        space.id,
-        userToInvite.name,
-      );
-      expect(entityManager.update).toHaveBeenCalledWith(
-        DbMember,
-        existingMember.id,
-        expect.objectContaining({ name: ciphertext }),
-      );
-    });
+        expect(memberEncryptionService.encryptName).toHaveBeenCalledWith(
+          space.id,
+          userToInvite.name,
+        );
+        expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
+          DbMember,
+          expect.anything(),
+          expect.objectContaining({ name: ciphertext }),
+        );
+      },
+    );
   });
 
   describe('acceptInvite', () => {
