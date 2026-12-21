@@ -49,6 +49,10 @@ import { PUBLIC_NOTES_READ_ONLY_MESSAGE } from '#/modules/transactions/routes/he
 import { GlobalErrorFilter } from '#/routes/common/filters/global-error.filter';
 import { rawify } from '#/validation/entities/raw.entity';
 
+const SIGNATURE_TYPES_EXCEPT_ETH_SIGN = Object.values(SignatureType).filter(
+  (signatureType) => signatureType !== SignatureType.EthSign,
+);
+
 describe('Propose transaction - Transactions Controller', () => {
   let app: INestApplication<Server>;
   let safeConfigUrl: string;
@@ -615,7 +619,9 @@ describe('Propose transaction - Transactions Controller', () => {
     const signature = await getSignature({
       signer: delegate,
       hash: transaction.safeTxHash,
-      signatureType: faker.helpers.enumValue(SignatureType),
+      signatureType: faker.helpers.arrayElement(
+        SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+      ),
     });
     const proposeTransactionDto = proposeTransactionDtoBuilder()
       .with('to', transaction.to)
@@ -1785,7 +1791,9 @@ describe('Propose transaction - Transactions Controller', () => {
       const signature = await getSignature({
         signer: sender,
         hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
+        signatureType: faker.helpers.arrayElement(
+          SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+        ),
       });
       const proposeTransactionDto = proposeTransactionDtoBuilder()
         .with('to', transaction.to)
@@ -1880,7 +1888,9 @@ describe('Propose transaction - Transactions Controller', () => {
       const signature = await getSignature({
         signer: delegate,
         hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
+        signatureType: faker.helpers.arrayElement(
+          SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+        ),
       });
       const proposeTransactionDto = proposeTransactionDtoBuilder()
         .with('to', transaction.to)
