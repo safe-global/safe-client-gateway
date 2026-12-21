@@ -44,6 +44,7 @@ import {
   type AccountAuthorizationRequest,
 } from '#/modules/users/routes/entities/account-authorization.entity';
 import { AccountAuthorizationRateLimitGuard } from '#/modules/users/routes/guards/account-authorization-rate-limit.guard';
+import { AccountOriginGuard } from '#/modules/users/routes/guards/account-origin.guard';
 import { UsersController } from '#/modules/users/routes/users.controller';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
 
@@ -132,12 +133,29 @@ describe('UsersController', () => {
   }
 
   it('should require authentication for every endpoint', () => {
-    const endpoints = Object.values(UsersController.prototype) as Array<
-      (...args: Array<unknown>) => unknown
-    >;
+    const { prototype } = UsersController;
+    const handlers = Object.getOwnPropertyNames(prototype)
+      .filter((name) => name !== 'constructor')
+      .map((name) => Reflect.get(prototype, name));
 
-    for (const fn of endpoints) {
+    expect(handlers).toHaveLength(6);
+    for (const fn of handlers) {
       checkGuardIsApplied(AuthGuard, fn);
+    }
+  });
+
+  it('should check the origin of every account write', () => {
+    const { prototype } = UsersController;
+    const writes = [
+      prototype.delete,
+      prototype.issueAuthorizationChallenge,
+      prototype.createWithWallet,
+      prototype.addWalletToUser,
+      prototype.deleteWalletFromUser,
+    ];
+
+    for (const fn of writes) {
+      checkGuardIsApplied(AccountOriginGuard, fn);
     }
   });
 
@@ -146,6 +164,39 @@ describe('UsersController', () => {
       AccountAuthorizationRateLimitGuard,
       UsersController.prototype.issueAuthorizationChallenge,
     );
+  });
+
+  describe('POST /v1/users/authorization-challenges', () => {
+    it('should return a 403 for an OIDC session', async () => {
+      const accessToken = jwtService.sign(oidcAuthPayloadDtoBuilder().build());
+
+      await request(app.getHttpServer())
+        .post('/v1/users/authorization-challenges')
+        .set('Origin', accountMutationOrigin)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send({ action: AccountAuthorizationAction.DeleteAccount })
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body.message).toBe('siwe_session_required'),
+        );
+    });
+
+    it('should return a 403 for an untrusted origin', async () => {
+      const owner = privateKeyToAccount(generatePrivateKey());
+      const accessToken = await createWalletUserSession(
+        app,
+        jwtService,
+        owner.address,
+      );
+
+      await request(app.getHttpServer())
+        .post('/v1/users/authorization-challenges')
+        .set('Origin', faker.internet.url({ appendSlash: false }))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send({ action: AccountAuthorizationAction.DeleteAccount })
+        .expect(403)
+        .expect(({ body }) => expect(body.message).toBe('untrusted_origin'));
+    });
   });
 
   describe('GET /v1/users', () => {
@@ -982,6 +1033,68 @@ ${messageObj.resources?.reduce((acc, cur) => `${acc}\n- ${cur}`, 'Resources:')}`
           expect(body.wallets).toEqual([
             { id: expect.any(Number), address: owner.address },
           ]),
+        );
+    });
+
+    it('should require a single-use approval for the wallet being removed', async () => {
+      const owner = privateKeyToAccount(generatePrivateKey());
+      const linkedWallet = privateKeyToAccount(generatePrivateKey());
+      const otherWallet = privateKeyToAccount(generatePrivateKey());
+      const accessToken = await createWalletUserSession(
+        app,
+        jwtService,
+        owner.address,
+      );
+      const cookie = [`access_token=${accessToken}`];
+      for (const wallet of [linkedWallet, otherWallet]) {
+        await request(app.getHttpServer())
+          .post('/v1/users/wallet/add')
+          .set('Origin', accountMutationOrigin)
+          .set('Cookie', cookie)
+          .set(
+            await approve(accessToken, owner, {
+              action: AccountAuthorizationAction.LinkWallet,
+              walletAddress: wallet.address,
+            }),
+          )
+          .send(await getWalletProof(wallet))
+          .expect(201);
+      }
+      const removeLinkedWallet = () =>
+        request(app.getHttpServer())
+          .delete(`/v1/users/wallet/${linkedWallet.address}`)
+          .set('Origin', accountMutationOrigin)
+          .set('Cookie', cookie);
+      const approval = await approve(accessToken, owner, {
+        action: AccountAuthorizationAction.RemoveWallet,
+        walletAddress: linkedWallet.address,
+      });
+
+      await removeLinkedWallet()
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body.message).toBe('account_authorization_required'),
+        );
+      await request(app.getHttpServer())
+        .delete(`/v1/users/wallet/${otherWallet.address}`)
+        .set('Origin', accountMutationOrigin)
+        .set('Cookie', cookie)
+        .set(approval)
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body.message).toBe('account_authorization_required'),
+        );
+      await removeLinkedWallet()
+        .set('Origin', faker.internet.url({ appendSlash: false }))
+        .set(approval)
+        .expect(403)
+        .expect(({ body }) => expect(body.message).toBe('untrusted_origin'));
+      await removeLinkedWallet().set(approval).expect(200);
+      await removeLinkedWallet()
+        .set(approval)
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body.message).toBe('account_authorization_required'),
         );
     });
 

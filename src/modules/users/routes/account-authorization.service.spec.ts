@@ -170,4 +170,12 @@ describe('AccountAuthorizationService', () => {
       }),
     ).resolves.toStrictEqual({ method: 'oidc' });
   });
+
+  it('requires a SIWE session to issue a challenge', async () => {
+    const oidcAuth = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
+
+    await expect(target.issue(request, oidcAuth, action)).rejects.toThrow(
+      'siwe_session_required',
+    );
+  });
 });
