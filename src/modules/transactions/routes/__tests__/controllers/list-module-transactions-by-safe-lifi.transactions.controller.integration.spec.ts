@@ -12,7 +12,6 @@ import {
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { NetworkService } from '#/datasources/network/network.service.interface';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
@@ -45,15 +44,7 @@ describe('List module transactions by Safe with LiFi mapping - Transactions Cont
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        lifiTransactionsMapping: true,
-      },
-    });
-    const moduleFixture = await createTestModule({ config: testConfiguration });
+    const moduleFixture = await createTestModule();
 
     const configurationService = moduleFixture.get<IConfigurationService>(
       IConfigurationService,

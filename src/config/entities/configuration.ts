@@ -536,8 +536,6 @@ export default () => ({
     users: process.env.FF_USERS?.toLowerCase() === 'true',
     hookHttpPostEvent:
       process.env.FF_HOOK_HTTP_POST_EVENT?.toLowerCase() === 'true',
-    improvedAddressPoisoning:
-      process.env.FF_IMPROVED_ADDRESS_POISONING?.toLowerCase() === 'true',
     ownersMaliciousFilter:
       process.env.FF_OWNERS_MALICIOUS_FILTER?.toLowerCase() === 'true',
     hashVerification: {
@@ -560,12 +558,6 @@ export default () => ({
     trustedForDelegateCallContractsList:
       process.env.FF_TRUSTED_FOR_DELEGATE_CALL_CONTRACTS_LIST?.toLowerCase() ===
       'true',
-    filterValueParsing:
-      process.env.FF_FILTER_VALUE_PARSING?.toLowerCase() === 'true',
-    vaultTransactionsMapping:
-      process.env.FF_VAULT_TRANSACTIONS_MAPPING?.toLowerCase() === 'true',
-    lifiTransactionsMapping:
-      process.env.FF_LIFITRANSACTIONS_MAPPING?.toLowerCase() === 'true',
     cacheInFlightRequests:
       process.env.HTTP_CLIENT_CACHE_IN_FLIGHT_REQUESTS?.toLowerCase() ===
       'true',

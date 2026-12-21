@@ -264,7 +264,6 @@ export default (): ReturnType<typeof configuration> => ({
     billingService: false,
     users: false,
     hookHttpPostEvent: false,
-    improvedAddressPoisoning: false,
     ownersMaliciousFilter: false,
     signatureVerification: {
       api: true,
@@ -278,9 +277,6 @@ export default (): ReturnType<typeof configuration> => ({
     ethSign: true,
     trustedDelegateCall: false,
     trustedForDelegateCallContractsList: false,
-    filterValueParsing: false,
-    vaultTransactionsMapping: false,
-    lifiTransactionsMapping: false,
     cacheInFlightRequests: false,
     spaceAuditLog: true,
     mfaStepUp: true,

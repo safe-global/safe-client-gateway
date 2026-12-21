@@ -68,7 +68,6 @@ describe('TransactionsService', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     const configurationService = new FakeConfigurationService();
-    configurationService.set('features.filterValueParsing', false);
     configurationService.set('spaces.transactionQueue.maxPages', maxPages);
     target = new TransactionsService(
       mockSafeRepository,
