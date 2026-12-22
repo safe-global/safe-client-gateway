@@ -176,24 +176,32 @@ describe('PolicyConfigurationRequestsService', () => {
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
   });
 
-  it('should accept a stored root again without verifying it', async () => {
-    const payload = validPayload();
-    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-      rootOf(payload),
-    ]);
-    verifier.verify.mockRejectedValue(
-      new HttpExceptionNoLog(
-        'The Safe transaction can no longer be executed',
-        HttpStatus.UNPROCESSABLE_ENTITY,
-      ),
-    );
+  it.each([
+    ['stored', null],
+    ['deleted', faker.date.recent()],
+  ])(
+    'should accept a %s root again without verifying it',
+    async (_, deletedAt) => {
+      const payload = validPayload();
+      configurationRequestsRepository.findByRoot.mockResolvedValue(
+        safePolicyGuardConfigurationBuilder()
+          .with('deletedAt', deletedAt)
+          .build(),
+      );
+      verifier.verify.mockRejectedValue(
+        new HttpExceptionNoLog(
+          'The Safe transaction can no longer be executed',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      );
 
-    await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
-      { root: rootOf(payload) },
-    );
-    expect(verifier.verify).not.toHaveBeenCalled();
-    expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
-  });
+      await expect(
+        target.create({ ...request, payload }),
+      ).resolves.toStrictEqual({ root: rootOf(payload) });
+      expect(verifier.verify).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+    },
+  );
 
   it('should store the removal of a policy', async () => {
     const payload = validPayload(zeroAddress);
@@ -325,9 +333,7 @@ describe('PolicyConfigurationRequestsService', () => {
     await expect(
       target.create({ ...request, payload: validPayload() }),
     ).rejects.toThrow(new FeatureNotGrantedError('policies'));
-    expect(
-      configurationRequestsRepository.findRootsBySafe,
-    ).not.toHaveBeenCalled();
+    expect(configurationRequestsRepository.findByRoot).not.toHaveBeenCalled();
     expect(verifier.verify).not.toHaveBeenCalled();
     expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
@@ -335,9 +341,9 @@ describe('PolicyConfigurationRequestsService', () => {
 
   it('should reject a space whose plan does not grant policies for a root it already stores', async () => {
     const payload = validPayload();
-    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-      rootOf(payload),
-    ]);
+    configurationRequestsRepository.findByRoot.mockResolvedValue(
+      safePolicyGuardConfigurationBuilder().build(),
+    );
     entitlements.assertFeatureGranted.mockRejectedValue(
       new FeatureNotGrantedError('policies'),
     );
@@ -422,10 +428,10 @@ describe('PolicyConfigurationRequestsService', () => {
 
     it('should accept a stored root again at the maximum', async () => {
       const payload = validPayload();
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        rootOf(payload),
-        ...fillCap().slice(1),
-      ]);
+      fillCap();
+      configurationRequestsRepository.findByRoot.mockResolvedValue(
+        safePolicyGuardConfigurationBuilder().build(),
+      );
 
       await expect(
         target.create({ ...request, payload }),
@@ -589,7 +595,9 @@ describe('PolicyConfigurationRequestsService', () => {
     const root = configurationRoot([policyConfigurationBuilder().build()]);
 
     beforeEach(() => {
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([root]);
+      configurationRequestsRepository.findByRoot.mockResolvedValue(
+        safePolicyGuardConfigurationBuilder().with('root', root).build(),
+      );
       configurationRequestsRepository.delete.mockResolvedValue();
       verifier.assertDiscardable.mockResolvedValue();
     });
@@ -620,7 +628,7 @@ describe('PolicyConfigurationRequestsService', () => {
     });
 
     it('should reject a root that is not stored', async () => {
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([]);
+      configurationRequestsRepository.findByRoot.mockResolvedValue(null);
 
       await expect(target.delete({ ...request, root })).rejects.toThrow(
         new HttpExceptionNoLog(

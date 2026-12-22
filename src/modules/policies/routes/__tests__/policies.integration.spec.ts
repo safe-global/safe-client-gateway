@@ -21,6 +21,8 @@ import {
 } from '#/__tests__/util/space-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
+import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheService } from '#/datasources/cache/cache.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
@@ -2484,10 +2486,6 @@ describe('Space Policies Controller', () => {
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(204);
       await expect(draftRoots({ accessToken, spaceId })).resolves.toEqual([]);
-      await request(app.getHttpServer())
-        .delete(url)
-        .set('Cookie', [`access_token=${accessToken}`])
-        .expect(404);
     });
 
     it('should refuse to delete a root requested by a queued transaction, keeping its configurations', async () => {
@@ -2646,6 +2644,67 @@ describe('Space Policies Controller', () => {
           .expect(204);
       },
     );
+
+    it('should hide a deleted expired root, and list it with its configurations once requested again', async () => {
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      const { root } = stored;
+      mockIndexer(
+        rawPolicyIndexerResponse({
+          ConfigurationRoot: [
+            anOnChainRoot({
+              root,
+              status: 'PENDING',
+              expiresIn: -faker.number.int({ min: 1, max: 86_400 }),
+            }),
+          ],
+        }),
+      );
+      await storeRequest({ accessToken, spaceId, safe, stored });
+      const pending = async (): Promise<unknown> =>
+        (
+          await request(app.getHttpServer())
+            .get(`/v1/spaces/${spaceId}/policies/pending`)
+            .query({ types: Object.values(PolicyType).join(',') })
+            .set('Cookie', [`access_token=${accessToken}`])
+            .expect(200)
+        ).body;
+      const item = {
+        root,
+        configurations: [
+          expect.objectContaining(stored.body.configurations[0]),
+        ],
+      };
+      await expect(pending()).resolves.toEqual([
+        expect.objectContaining({ ...item, status: 'expired' }),
+      ]);
+
+      await request(app.getHttpServer())
+        .delete(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/${root}`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(204);
+      await expect(pending()).resolves.toEqual([]);
+
+      queuedTransactions.push(stored.transaction);
+      // Stands in for the hook that invalidates the queue on a proposal.
+      app.get<FakeCacheService>(CacheService).clear();
+      await storeRequest({ accessToken, spaceId, safe, stored });
+      await expect(pending()).resolves.toEqual([
+        expect.objectContaining({
+          ...item,
+          status: 'configuration-in-signing',
+        }),
+      ]);
+    });
 
     it('should return 422 for a root that is not 32 bytes', async () => {
       mockUpstream();

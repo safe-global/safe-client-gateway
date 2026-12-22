@@ -92,11 +92,12 @@ export class PolicyConfigurationRequestsService {
       chainId: args.safe.chainId,
       configurations: args.payload.configurations,
     });
-    const stored = await this.configurationRequestsRepository.findRootsBySafe({
+    const stored = await this.configurationRequestsRepository.findByRoot({
       spaceId: args.spaceId,
       safe: args.safe,
+      root,
     });
-    if (stored.includes(root)) {
+    if (stored) {
       return { root };
     }
 
@@ -105,7 +106,13 @@ export class PolicyConfigurationRequestsService {
       root,
       safeTxHash: args.payload.safeTxHash,
     });
-    await this.assertBelowCap({ safe: args.safe, stored });
+    await this.assertBelowCap({
+      safe: args.safe,
+      stored: await this.configurationRequestsRepository.findRootsBySafe({
+        spaceId: args.spaceId,
+        safe: args.safe,
+      }),
+    });
 
     await this.configurationRequestsRepository.create({
       spaceId: args.spaceId,
@@ -147,17 +154,18 @@ export class PolicyConfigurationRequestsService {
   /**
    * Deletes a stored request whose root nothing can still apply: never
    * requested, its request rejected or replaced, or expired or invalidated
-   * on-chain.
+   * on-chain. The configurations are kept for a later request of the root.
    */
   public async delete(args: SpaceSafeRequest & { root: Hex }): Promise<void> {
     await this.assertMemberOfSafeSpace(args);
 
     const root = this.toStoredRoot(args.root);
-    const stored = await this.configurationRequestsRepository.findRootsBySafe({
+    const stored = await this.configurationRequestsRepository.findByRoot({
       spaceId: args.spaceId,
       safe: args.safe,
+      root,
     });
-    if (!stored.includes(root)) {
+    if (!stored) {
       throw new HttpExceptionNoLog(
         PolicyConfigurationRequestsService.ROOT_NOT_STORED_MESSAGE,
         HttpStatus.NOT_FOUND,

@@ -8,7 +8,7 @@ import { UuidSchema } from '#/validation/entities/schemas/uuid.schema';
 
 /**
  * The `Configuration[]` behind a delayed configuration root, stored per Space
- * and Safe. Rows are immutable, hence no `updatedAt`.
+ * and Safe. Only `deletedAt` ever changes, hence no `updatedAt`.
  */
 export const PolicyConfigurationRequestSchema = RowSchema.omit({
   updatedAt: true,
@@ -20,6 +20,7 @@ export const PolicyConfigurationRequestSchema = RowSchema.omit({
   root: HexSchema,
   configurations: PolicyConfigurationsSchema,
   createdBy: z.number().int(),
+  deletedAt: z.date().nullable(),
 });
 
 export type PolicyConfigurationRequest = z.infer<
