@@ -217,18 +217,10 @@ export function queuedApplyStatus(
 }
 
 /**
- * When the change was first seen: CGW's draft, else its first queued call. A
- * deleted draft is of an earlier request, so the current one is dated instead.
+ * When the change was first seen: CGW's draft, else its first queued call.
  * `null` for a root requested outside the wallet, which CGW has no record of.
  */
 export function createdAtOf(change: DelayedPolicyChange): number | null {
-  if (change.stored?.deletedAt) {
-    return (
-      change.queuedRequest?.transaction.proposedAt ??
-      change.onChain?.requestedAt ??
-      null
-    );
-  }
   if (change.stored) {
     return toSecondsTimestamp(change.stored.createdAt);
   }

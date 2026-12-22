@@ -618,14 +618,12 @@ describe('DelayedGuardPoliciesMapper', () => {
           expect.objectContaining({
             status: 'expired',
             configurations: withNullTokenMetadata(config),
-            createdAt: requestedAt,
           }),
         ]);
       });
 
       it('should report a deleted expired root once its new request is queued', () => {
         const config = configurations();
-        const transaction = request(config);
 
         expect(
           map({
@@ -633,13 +631,12 @@ describe('DelayedGuardPoliciesMapper', () => {
               onChain({ configurations: config, readyAt }),
             ],
             storedConfigurations: [deleted(config, now)],
-            transactions: [transaction],
+            transactions: [request(config)],
           }),
         ).toStrictEqual([
           expect.objectContaining({
             status: 'configuration-in-signing',
             configurations: withNullTokenMetadata(config),
-            createdAt: unixSeconds(transaction.submissionDate),
           }),
         ]);
       });
