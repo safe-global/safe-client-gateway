@@ -533,8 +533,8 @@ describe('Space Policies Controller', () => {
       policies: {
         ...defaultConfiguration.policies,
         // Pinned: the faker mirror randomises it, and this file stores several
-        // requests for one Safe - the cap is per Safe, not per space.
-        maxConfigurationRequestsPerSpaceSafe: 20,
+        // requests in one Space.
+        maxConfigurationRequestsPerSpace: 20,
       },
     });
 

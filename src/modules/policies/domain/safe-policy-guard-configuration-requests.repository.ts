@@ -60,7 +60,12 @@ export class SafePolicyGuardConfigurationRequestsRepository
     });
   }
 
-  /** The roots stored for {@link args.safe} in one Space and not deleted, without configurations. */
+  public async countBySpace(spaceId: number): Promise<number> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    return repository.countBy({ spaceId });
+  }
+
+  /** The roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
@@ -68,7 +73,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
     const rows = await repository.find({
       select: { root: true },
-      where: { ...this.safeRefMatch(args), deletedAt: IsNull() },
+      where: this.safeRefMatch(args),
     });
     return rows.map(({ root }) => HexSchema.parse(root));
   }

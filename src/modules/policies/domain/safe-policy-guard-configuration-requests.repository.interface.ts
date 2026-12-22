@@ -13,13 +13,16 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
    * Stores the configurations of a request for a Safe in a Space, keyed by
    * root. Storing a stored root again is a no-op. The caller must have
    * verified that `root` is the hash of `configurations`, and enforce the
-   * per-Safe cap.
+   * per-Space cap.
    */
   create(
     args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt' | 'deletedAt'>,
   ): Promise<void>;
 
-  /** The roots stored for {@link args.safe} in one Space and not deleted. */
+  /** How many requests one Space stores, across all its Safes, deleted ones included. */
+  countBySpace(spaceId: number): Promise<number>;
+
+  /** The roots stored for {@link args.safe} in one Space, deleted ones included. */
   findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
