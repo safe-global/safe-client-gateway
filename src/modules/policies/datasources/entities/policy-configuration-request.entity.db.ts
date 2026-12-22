@@ -16,13 +16,13 @@ import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
  */
 @Entity('policy_configuration_requests')
 @Index(
-  'UQ_PCR_space_chain_safe_tx_root_plain',
-  ['spaceId', 'chainId', 'safeAddress', 'safeTxHash', 'root'],
+  'UQ_PCR_space_chain_safe_root_tx_plain',
+  ['spaceId', 'chainId', 'safeAddress', 'root', 'safeTxHash'],
   { unique: true, where: 'safe_address_index IS NULL' },
 )
 @Index(
-  'UQ_PCR_space_chain_safeIndex_txIndex_root',
-  ['spaceId', 'chainId', 'safeAddressIndex', 'safeTxHashIndex', 'root'],
+  'UQ_PCR_space_chain_safeIndex_root_txIndex',
+  ['spaceId', 'chainId', 'safeAddressIndex', 'root', 'safeTxHashIndex'],
   { unique: true, where: 'safe_address_index IS NOT NULL' },
 )
 @Index('IDX_PCR_space_id', ['spaceId'])

@@ -3,13 +3,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * One policy configuration request per Safe transaction and root, instead of
- * one per root.
- *
- * - `safe_tx_hash` is the `requestConfiguration` transaction the row was
- *   verified against: KMS ciphertext with `safe_tx_hash_index` its blind index
- *   when encryption is enabled, otherwise the plaintext hash and NULL.
- * - Rows stored before keep a NULL hash. NULLs are distinct in a unique
- *   index, so they stay one per root as they were written.
+ * one per root. Rows stored before keep a NULL hash.
  */
 export class PolicyConfigurationRequestsPerTransaction1797953400000
   implements MigrationInterface
@@ -23,10 +17,10 @@ export class PolicyConfigurationRequestsPerTransaction1797953400000
     await queryRunner.query(`DROP INDEX "UQ_PCR_space_chain_safe_root_plain"`);
     await queryRunner.query(`DROP INDEX "UQ_PCR_space_chain_safeIndex_root"`);
     await queryRunner.query(
-      `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safe_tx_root_plain" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "safe_tx_hash", "root") WHERE "safe_address_index" IS NULL`,
+      `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safe_root_tx_plain" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "root", "safe_tx_hash") WHERE "safe_address_index" IS NULL`,
     );
     await queryRunner.query(
-      `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safeIndex_txIndex_root" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address_index", "safe_tx_hash_index", "root") WHERE "safe_address_index" IS NOT NULL`,
+      `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safeIndex_root_txIndex" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address_index", "root", "safe_tx_hash_index") WHERE "safe_address_index" IS NOT NULL`,
     );
   }
 
@@ -42,10 +36,10 @@ export class PolicyConfigurationRequestsPerTransaction1797953400000
         AND ("later"."created_at", "later"."id") > ("first"."created_at", "first"."id")
     `);
     await queryRunner.query(
-      `DROP INDEX "UQ_PCR_space_chain_safeIndex_txIndex_root"`,
+      `DROP INDEX "UQ_PCR_space_chain_safeIndex_root_txIndex"`,
     );
     await queryRunner.query(
-      `DROP INDEX "UQ_PCR_space_chain_safe_tx_root_plain"`,
+      `DROP INDEX "UQ_PCR_space_chain_safe_root_tx_plain"`,
     );
     await queryRunner.query(
       `CREATE UNIQUE INDEX "UQ_PCR_space_chain_safe_root_plain" ON "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "root") WHERE "safe_address_index" IS NULL`,

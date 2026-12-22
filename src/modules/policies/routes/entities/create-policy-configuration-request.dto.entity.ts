@@ -18,7 +18,7 @@ export const PolicyConfigurationRootSchema = Bytes32Schema;
 
 export const CreatePolicyConfigurationRequestSchema = z.object({
   configurations: PolicyConfigurationsSchema,
-  safeTxHash: Bytes32Schema.transform(
+  safeTxHash: Bytes32Schema.overwrite(
     (hash): Hex => `0x${hash.slice(2).toLowerCase()}`,
   ),
 });

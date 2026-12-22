@@ -9,7 +9,6 @@ import { UuidSchema } from '#/validation/entities/schemas/uuid.schema';
 /**
  * The `Configuration[]` behind a delayed configuration root, stored per Space,
  * Safe and Safe transaction. Rows are immutable, hence no `updatedAt`.
- * `safeTxHash` is null for rows stored before it was kept.
  */
 export const PolicyConfigurationRequestSchema = RowSchema.omit({
   updatedAt: true,

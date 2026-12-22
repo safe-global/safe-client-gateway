@@ -418,14 +418,58 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
           { safe_tx_hash: null, safe_tx_hash_index: null },
         ]);
         await expect(uniqueIndexes()).resolves.toStrictEqual([
-          'UQ_PCR_space_chain_safeIndex_txIndex_root',
-          'UQ_PCR_space_chain_safe_tx_root_plain',
+          'UQ_PCR_space_chain_safeIndex_root_txIndex',
+          'UQ_PCR_space_chain_safe_root_tx_plain',
         ]);
       } finally {
         await queryRunner.rollbackTransaction();
         await queryRunner.release();
       }
     });
+
+    it.each([{ encrypted: false }, { encrypted: true }])(
+      'should keep the root of every other Space, chain and Safe on the way down (encrypted: $encrypted)',
+      async ({ encrypted }) => {
+        if (encrypted) {
+          enableEncryption();
+        }
+        const request = storableRequest();
+        for (const kept of [
+          request,
+          { ...request, spaceId: await insertSpace() },
+          { ...request, chainId: '1' },
+          {
+            ...request,
+            safeAddress: getAddress(faker.finance.ethereumAddress()),
+          },
+          storableRequest({ safeAddress: request.safeAddress }),
+        ]) {
+          await repository.create(kept);
+        }
+        const kept = await dbRepository.find({ select: { id: true } });
+        await repository.create({ ...request, safeTxHash: randomHash() });
+        const queryRunner = postgresDatabaseService
+          .getDataSource()
+          .createQueryRunner();
+
+        await queryRunner.startTransaction();
+        try {
+          await new PolicyConfigurationRequestsPerTransaction1797953400000().down(
+            queryRunner,
+          );
+          const left: Array<{ id: string }> = await queryRunner.query(
+            `SELECT "id" FROM "policy_configuration_requests"`,
+          );
+          expect(left.map(({ id }) => id).sort()).toStrictEqual(
+            kept.map(({ id }) => id).sort(),
+          );
+          expect(left).toHaveLength(5);
+        } finally {
+          await queryRunner.rollbackTransaction();
+          await queryRunner.release();
+        }
+      },
+    );
   });
 
   describe('table constraints', () => {
@@ -487,6 +531,49 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         })),
       );
     });
+
+    it.each([{ encrypted: false }, { encrypted: true }])(
+      'should return a root shared by two Safes and two chains for each (encrypted: $encrypted)',
+      async ({ encrypted }) => {
+        if (encrypted) {
+          enableEncryption();
+        }
+        const request = storableRequest();
+        const requests = [
+          request,
+          { ...request, chainId: '1' },
+          {
+            ...request,
+            safeAddress: getAddress(faker.finance.ethereumAddress()),
+          },
+        ];
+        for (const stored of requests) {
+          await repository.create(stored);
+        }
+
+        const stored = await repository.findBySafes({
+          spaceId,
+          safes: requests.map(({ chainId, safeAddress }) => ({
+            chainId,
+            address: safeAddress,
+          })),
+        });
+
+        expect(
+          stored.map(({ chainId, safeAddress, root }) => ({
+            chainId,
+            safeAddress,
+            root,
+          })),
+        ).toStrictEqual(
+          requests.map(({ chainId, safeAddress, root }) => ({
+            chainId,
+            safeAddress,
+            root,
+          })),
+        );
+      },
+    );
 
     it('should not return the requests of another Space', async () => {
       const request = storableRequest({ spaceId: await insertSpace() });

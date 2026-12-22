@@ -33,15 +33,16 @@ export class SafePolicyGuardConfigurationRequestsRepository
     const safeAddressIndex = this.spaceEncryptionService.safeAddressIndex(
       args.safeAddress,
     );
-    const safeAddress = await this.spaceEncryptionService.encryptSafeAddress(
-      args.spaceId,
-      args.safeAddress,
-    );
-    const safeTxHash =
-      await this.spaceEncryptionService.encryptPolicyRequestSafeTxHash(
+    const [safeAddress, safeTxHash] = await Promise.all([
+      this.spaceEncryptionService.encryptSafeAddress(
+        args.spaceId,
+        args.safeAddress,
+      ),
+      this.spaceEncryptionService.encryptPolicyRequestSafeTxHash(
         args.spaceId,
         args.safeTxHash,
-      );
+      ),
+    ]);
 
     await this.db.transaction(async (manager) => {
       // Serialises writes per Space and Safe, so a concurrent re-submission

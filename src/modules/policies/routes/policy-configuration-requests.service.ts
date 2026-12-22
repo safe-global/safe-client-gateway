@@ -92,10 +92,6 @@ export class PolicyConfigurationRequestsService {
       chainId: args.safe.chainId,
       configurations: args.payload.configurations,
     });
-    const stored = await this.configurationRequestsRepository.findRootsBySafe({
-      spaceId: args.spaceId,
-      safe: args.safe,
-    });
     const isStored = await this.configurationRequestsRepository.exists({
       spaceId: args.spaceId,
       safe: args.safe,
@@ -110,6 +106,10 @@ export class PolicyConfigurationRequestsService {
       safe: args.safe,
       root,
       safeTxHash: args.payload.safeTxHash,
+    });
+    const stored = await this.configurationRequestsRepository.findRootsBySafe({
+      spaceId: args.spaceId,
+      safe: args.safe,
     });
     if (!stored.includes(root)) {
       await this.assertBelowCap({ safe: args.safe, stored });
