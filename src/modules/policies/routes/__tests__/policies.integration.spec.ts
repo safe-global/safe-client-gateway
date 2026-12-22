@@ -1547,11 +1547,16 @@ describe('Space Policies Controller', () => {
     });
 
     it('should still serve a request stored under the plan once the plan no longer grants policies', async () => {
-      const safe = mockUpstream({ guard: knownSafePolicyGuard });
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
       const { accessToken, spaceId, id } = await createSpaceWithSafe({
         withSafe: true,
       });
-      const { root, body } = await payload({ safe });
+      const { root, body, transaction } = await payload({ safe });
+      queuedTransactions.push(transaction);
       await request(app.getHttpServer())
         .post(requestsUrl(spaceId))
         .set('Cookie', [`access_token=${accessToken}`])
@@ -2112,7 +2117,7 @@ describe('Space Policies Controller', () => {
       ]);
     });
 
-    it('should report the status of on-chain and stored roots', async () => {
+    it('should report an on-chain root, not stored configurations nothing requested', async () => {
       const now = nowInSeconds();
       const toApply = [policyConfigurationBuilder().build()];
       const safe = mockUpstream({
@@ -2139,13 +2144,13 @@ describe('Space Policies Controller', () => {
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,
       });
-      const draft = await payload({ safe });
+      const unrequested = await payload({ safe });
       await request(app.getHttpServer())
         .post(
           `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
         )
         .set('Cookie', [`access_token=${accessToken}`])
-        .send(draft.body)
+        .send(unrequested.body)
         .expect(201);
 
       const body = await getPending({
@@ -2161,17 +2166,13 @@ describe('Space Policies Controller', () => {
           status: item.status,
           requestedAt: item.requestedAt,
         }));
-      expect(statuses).toEqual(
-        expect.arrayContaining([
-          {
-            root: configurationRoot(toApply),
-            status: 'application-ready',
-            requestedAt: Number(rootRequest.blockTimestamp),
-          },
-          { root: draft.root, status: 'draft', requestedAt: null },
-        ]),
-      );
-      expect(statuses).toHaveLength(2);
+      expect(statuses).toEqual([
+        {
+          root: configurationRoot(toApply),
+          status: 'application-ready',
+          requestedAt: Number(rootRequest.blockTimestamp),
+        },
+      ]);
     });
 
     it('should report a queued invalidateRoot as a cancellation next to the change', async () => {
@@ -2429,21 +2430,6 @@ describe('Space Policies Controller', () => {
       return stored.root;
     }
 
-    /** The roots the pending API reports as `draft`. */
-    async function draftRoots(args: {
-      accessToken: string;
-      spaceId: string;
-    }): Promise<Array<unknown>> {
-      const { body } = await request(app.getHttpServer())
-        .get(`/v1/spaces/${args.spaceId}/policies/pending`)
-        .query({ types: Object.values(PolicyType).join(',') })
-        .set('Cookie', [`access_token=${args.accessToken}`])
-        .expect(200);
-      return (body as Array<Record<string, unknown>>)
-        .filter((item) => item.status === 'draft')
-        .map((item) => item.root);
-    }
-
     /** The Sepolia Safe's root on the known guard, its window closing `expiresIn` seconds from now. */
     function anOnChainRoot(args: {
       root: Hex;
@@ -2475,15 +2461,19 @@ describe('Space Policies Controller', () => {
       });
       const root = await storeRequest({ accessToken, spaceId, safe });
       const url = `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests/0x${root.slice(2).toUpperCase()}`;
-      await expect(draftRoots({ accessToken, spaceId })).resolves.toEqual([
-        root,
-      ]);
+      await request(app.getHttpServer())
+        .get(url)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200);
 
       await request(app.getHttpServer())
         .delete(url)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(204);
-      await expect(draftRoots({ accessToken, spaceId })).resolves.toEqual([]);
+      await request(app.getHttpServer())
+        .get(url)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(404);
       await request(app.getHttpServer())
         .delete(url)
         .set('Cookie', [`access_token=${accessToken}`])

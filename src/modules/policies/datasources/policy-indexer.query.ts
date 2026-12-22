@@ -30,9 +30,8 @@ export type PolicyIndexerVariables = {
  * The indexer calls its `SafePolicyGuard` bindings `SafePolicy`; they are
  * aliased to `GuardPolicyBinding` so the name says what a row is.
  *
- * `ConfigurationRoot` is not filtered by status: an applied or invalidated root
- * is not pending, but knowing it was requested at all is what tells it apart
- * from configurations stored in CGW that nobody requested yet - a draft.
+ * `ConfigurationRoot` is not filtered by status: only a pending root opens an
+ * application window.
  *
  * `RootRequest` is the guard's `RootConfigured` events, for the block time each
  * root was requested at.
