@@ -545,6 +545,32 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       ).resolves.toStrictEqual([]);
     });
 
+    it('should return a root requested by several transactions once when encryption is enabled', async () => {
+      const first = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      // A fresh ciphertext per row, as KMS returns one.
+      encryptionService.encryptSafeAddress.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+      encryptionService.encryptPolicyRequestSafeTxHash.mockImplementation(() =>
+        Promise.resolve(`kms:v1:${faker.string.alphanumeric(32)}`),
+      );
+      encryptionService.policyRequestSafeTxHashIndex.mockImplementation(
+        (safeTxHash) => safeTxHash,
+      );
+      await repository.create(first);
+      await repository.create({ ...first, safeTxHash: randomHash() });
+
+      const stored = await repository.findBySafes({
+        spaceId,
+        safes: [{ chainId: first.chainId, address: first.safeAddress }],
+      });
+
+      expect(stored.map(({ root }) => root)).toStrictEqual([first.root]);
+    });
+
     it('should report the plaintext address when encryption is enabled', async () => {
       const request = storableRequest();
       encryptionService.safeAddressIndex.mockReturnValue(

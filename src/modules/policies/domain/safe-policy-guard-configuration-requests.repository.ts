@@ -104,11 +104,13 @@ export class SafePolicyGuardConfigurationRequestsRepository
     safe: SafeRef;
   }): Promise<Array<Hex>> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    const rows = await repository.find({
-      select: { root: true },
-      where: this.safeRefMatch(args),
-    });
-    return [...new Set(rows.map(({ root }) => HexSchema.parse(root)))];
+    const rows = await repository
+      .createQueryBuilder('request')
+      .select('request.root', 'root')
+      .distinct(true)
+      .where(this.safeRefMatch(args))
+      .getRawMany<Pick<PolicyConfigurationRequest, 'root'>>();
+    return rows.map(({ root }) => HexSchema.parse(root));
   }
 
   /**
@@ -156,29 +158,50 @@ export class SafePolicyGuardConfigurationRequestsRepository
     );
 
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    const rows = await repository.find({
-      where: [...safesByKey.values()].map(({ safe, index }) =>
-        this.safeMatch({
-          spaceId: args.spaceId,
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-          safeAddressIndex: index,
-        }),
-      ),
-      order: { createdAt: 'ASC', id: 'ASC' },
-    });
-
-    // Several transactions can request one root: the first seen stands for it.
-    const firstPerRoot = new Map<string, PolicyConfigurationRequest>();
-    for (const row of rows) {
-      const key = `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}:${row.root}`;
-      if (!firstPerRoot.has(key)) {
-        firstPerRoot.set(key, row);
-      }
-    }
+    // Several transactions can request one root: the first stands for it.
+    // The address is ciphertext under encryption, so Safes match by index.
+    const firstPerRoot = repository
+      .createQueryBuilder('first')
+      .select('first.id')
+      .distinctOn([
+        'first.chainId',
+        'COALESCE(first.safeAddressIndex, first.safeAddress)',
+        'first.root',
+      ])
+      .where(
+        [...safesByKey.values()].map(({ safe, index }) =>
+          this.safeMatch({
+            spaceId: args.spaceId,
+            chainId: safe.chainId,
+            safeAddress: safe.address,
+            safeAddressIndex: index,
+          }),
+        ),
+      )
+      .orderBy('first.chainId')
+      .addOrderBy('COALESCE(first.safeAddressIndex, first.safeAddress)')
+      .addOrderBy('first.root')
+      .addOrderBy('first.createdAt')
+      .addOrderBy('first.id');
+    const rows = await repository
+      .createQueryBuilder('request')
+      .select([
+        'request.id',
+        'request.chainId',
+        'request.safeAddress',
+        'request.safeAddressIndex',
+        'request.root',
+        'request.configurations',
+        'request.createdAt',
+      ])
+      .where(`request.id IN (${firstPerRoot.getQuery()})`)
+      .setParameters(firstPerRoot.getParameters())
+      .orderBy('request.createdAt', 'ASC')
+      .addOrderBy('request.id', 'ASC')
+      .getMany();
 
     // The stored address may be ciphertext; report the one the caller asked for.
-    return [...firstPerRoot.values()].flatMap((row) => {
+    return rows.flatMap((row) => {
       const match = safesByKey.get(
         `${row.chainId}:${row.safeAddressIndex ?? row.safeAddress}`,
       );
