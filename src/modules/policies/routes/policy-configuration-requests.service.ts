@@ -111,7 +111,9 @@ export class PolicyConfigurationRequestsService {
       root,
       safeTxHash: args.payload.safeTxHash,
     });
-    await this.assertBelowCap({ safe: args.safe, stored });
+    if (!stored.includes(root)) {
+      await this.assertBelowCap({ safe: args.safe, stored });
+    }
 
     await this.configurationRequestsRepository.create({
       spaceId: args.spaceId,
