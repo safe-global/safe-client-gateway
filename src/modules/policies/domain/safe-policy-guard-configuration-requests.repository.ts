@@ -57,7 +57,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
     });
   }
 
-  /** The root of each request of {@link args.safe} in one Space, without configurations. */
+  /** The roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
