@@ -31,15 +31,15 @@ export class PolicyConfigurationRequestsPerTransaction1796950000000
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    // The per-root key cannot hold several requests of one root: keep the latest.
+    // The per-root key holds one request per root: keep the first, as reads do.
     await queryRunner.query(`
-      DELETE FROM "policy_configuration_requests" AS "older"
-      USING "policy_configuration_requests" AS "newer"
-      WHERE "older"."space_id" = "newer"."space_id"
-        AND "older"."chain_id" = "newer"."chain_id"
-        AND COALESCE("older"."safe_address_index", "older"."safe_address") = COALESCE("newer"."safe_address_index", "newer"."safe_address")
-        AND "older"."root" = "newer"."root"
-        AND ("older"."created_at", "older"."id") < ("newer"."created_at", "newer"."id")
+      DELETE FROM "policy_configuration_requests" AS "later"
+      USING "policy_configuration_requests" AS "first"
+      WHERE "later"."space_id" = "first"."space_id"
+        AND "later"."chain_id" = "first"."chain_id"
+        AND COALESCE("later"."safe_address_index", "later"."safe_address") = COALESCE("first"."safe_address_index", "first"."safe_address")
+        AND "later"."root" = "first"."root"
+        AND ("later"."created_at", "later"."id") > ("first"."created_at", "first"."id")
     `);
     await queryRunner.query(
       `DROP INDEX "UQ_PCR_space_chain_safeIndex_txIndex_root"`,
