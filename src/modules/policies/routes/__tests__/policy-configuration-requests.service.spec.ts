@@ -420,6 +420,17 @@ describe('PolicyConfigurationRequestsService', () => {
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     });
 
+    it('should count every request of a root', async () => {
+      const [root] = fillCap();
+      configurationRequestsRepository.findRootsBySafe.mockResolvedValue(
+        fillCap().map(() => root),
+      );
+
+      await expect(
+        target.create({ ...request, payload: validPayload() }),
+      ).rejects.toThrow(capError);
+    });
+
     it('should accept a stored root again at the maximum', async () => {
       const payload = validPayload();
       configurationRequestsRepository.findRootsBySafe.mockResolvedValue([

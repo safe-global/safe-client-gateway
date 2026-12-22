@@ -950,7 +950,7 @@ export default () => ({
     /** How many delayed configuration requests CGW stores per Safe and Space. */
     maxConfigurationRequestsPerSpaceSafe: Number.parseInt(
       process.env.POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE ??
-        `${100}`,
+        `${10_000}`,
       10,
     ),
     /** How long after an execution the policy indexer may still lag behind it. */

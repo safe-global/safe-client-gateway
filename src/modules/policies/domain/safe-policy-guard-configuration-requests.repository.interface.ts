@@ -19,7 +19,7 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt'>,
   ): Promise<void>;
 
-  /** The roots stored for {@link args.safe} in one Space. */
+  /** The root of each request stored for {@link args.safe} in one Space. */
   findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;

@@ -223,8 +223,9 @@ export class PolicyConfigurationRequestsService {
   }
 
   /**
-   * Rejects a new root once the Safe holds the maximum number of active ones:
-   * stored roots that are not applied, invalidated or expired on-chain.
+   * Rejects a new request once the Safe holds the maximum number of active
+   * ones: stored requests whose root is not applied, invalidated or expired
+   * on-chain.
    */
   private async assertBelowCap(args: {
     safe: SafeRef;
