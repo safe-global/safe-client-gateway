@@ -102,6 +102,8 @@ const SEPOLIA_CHAIN_ID = '11155111';
 const DAY_IN_MINUTES = 1440;
 const MILLISECONDS_IN_MINUTE = 60_000;
 const POLYGON_CHAIN_ID = '137';
+// Pinned: the faker mirror randomises it, and one test fills it.
+const MAX_CONFIGURATION_REQUESTS_PER_SPACE = 20;
 const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(SEPOLIA_CHAIN_ID),
 );
@@ -530,8 +532,7 @@ describe('Space Policies Controller', () => {
       },
       policies: {
         ...defaultConfiguration.policies,
-        // Pinned: the faker mirror randomises it, and one test fills it.
-        maxConfigurationRequestsPerSpace: 20,
+        maxConfigurationRequestsPerSpace: MAX_CONFIGURATION_REQUESTS_PER_SPACE,
       },
     });
 
@@ -1569,7 +1570,6 @@ describe('Space Policies Controller', () => {
     });
 
     it('should refuse a request once the Space stores the maximum', async () => {
-      const maximum = 20;
       const queuedTransactions: Array<MultisigTransaction> = [];
       const safe = mockUpstream({
         guard: knownSafePolicyGuard,
@@ -1578,7 +1578,11 @@ describe('Space Policies Controller', () => {
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,
       });
-      for (let stored = 0; stored < maximum; stored++) {
+      for (
+        let stored = 0;
+        stored < MAX_CONFIGURATION_REQUESTS_PER_SPACE;
+        stored++
+      ) {
         const { transaction, body } = await payload({ safe });
         queuedTransactions.push(transaction);
         await request(app.getHttpServer())
@@ -1596,7 +1600,7 @@ describe('Space Policies Controller', () => {
         .expect(400)
         .expect(({ body }) =>
           expect(body.message).toBe(
-            `This Workspace only allows a maximum of ${maximum} stored policy configuration requests.`,
+            `This Workspace only allows a maximum of ${MAX_CONFIGURATION_REQUESTS_PER_SPACE} stored policy configuration requests.`,
           ),
         );
     });
@@ -1851,7 +1855,7 @@ describe('Space Policies Controller', () => {
         .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
         .set('Cookie', [`access_token=${accessToken}`])
         .expect(200)
-        .expect({ stored: 1, limit: 20 });
+        .expect({ stored: 1, limit: MAX_CONFIGURATION_REQUESTS_PER_SPACE });
     });
 
     it('should reject a caller who is not a member of the space', async () => {
