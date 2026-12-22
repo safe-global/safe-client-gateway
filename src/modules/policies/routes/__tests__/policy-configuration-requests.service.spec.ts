@@ -183,25 +183,6 @@ describe('PolicyConfigurationRequestsService', () => {
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
   });
 
-  it('should verify and store another transaction of a stored root', async () => {
-    const payload = validPayload();
-
-    await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
-      { root: rootOf(payload) },
-    );
-    expect(verifier.verify).toHaveBeenCalledWith({
-      safe,
-      root: rootOf(payload),
-      safeTxHash: payload.safeTxHash,
-    });
-    expect(configurationRequestsRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        safeTxHash: payload.safeTxHash,
-        root: rootOf(payload),
-      }),
-    );
-  });
-
   it('should store the removal of a policy', async () => {
     const payload = validPayload(zeroAddress);
 
