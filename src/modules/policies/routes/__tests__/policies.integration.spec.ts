@@ -530,9 +530,8 @@ describe('Space Policies Controller', () => {
       },
       policies: {
         ...defaultConfiguration.policies,
-        // Pinned: the faker mirror randomises it, and this file stores several
-        // requests for one Safe - the cap is per Safe, not per space.
-        maxConfigurationRequestsPerSpaceSafe: 20,
+        // Pinned: the faker mirror randomises it, and one test fills it.
+        maxConfigurationRequestsPerSpace: 20,
       },
     });
 
@@ -1569,6 +1568,39 @@ describe('Space Policies Controller', () => {
       ).toContain(root);
     });
 
+    it('should refuse a request once the Space stores the maximum', async () => {
+      const maximum = 20;
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      for (let stored = 0; stored < maximum; stored++) {
+        const { transaction, body } = await payload({ safe });
+        queuedTransactions.push(transaction);
+        await request(app.getHttpServer())
+          .post(requestsUrl(spaceId))
+          .set('Cookie', [`access_token=${accessToken}`])
+          .send(body)
+          .expect(201);
+      }
+      const { body } = await payload({ safe });
+
+      await request(app.getHttpServer())
+        .post(requestsUrl(spaceId))
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(body)
+        .expect(400)
+        .expect(({ body }) =>
+          expect(body.message).toBe(
+            `This Workspace only allows a maximum of ${maximum} stored policy configuration requests.`,
+          ),
+        );
+    });
+
     it('should accept the same transaction and root twice', async () => {
       // Idempotent per Space, Safe, transaction and root, so a client retry is free.
       const safe = mockUpstream({ guard: knownSafePolicyGuard });
@@ -1791,6 +1823,52 @@ describe('Space Policies Controller', () => {
       await request(app.getHttpServer())
         .post(requestsUrl(spaceId))
         .send(unverifiedBody())
+        .expect(403);
+    });
+  });
+
+  describe('GET /v1/spaces/:spaceId/policies/requests/usage', () => {
+    it('should report the stored requests of the space and the limit', async () => {
+      const queuedTransactions: Array<MultisigTransaction> = [];
+      const safe = mockUpstream({
+        guard: knownSafePolicyGuard,
+        queuedTransactions,
+      });
+      const { accessToken, spaceId } = await createSpaceWithSafe({
+        withSafe: true,
+      });
+      const stored = await payload({ safe });
+      queuedTransactions.push(stored.transaction);
+      await request(app.getHttpServer())
+        .post(
+          `/v1/spaces/${spaceId}/chains/${SEPOLIA_CHAIN_ID}/safes/${safeAddress}/policies/requests`,
+        )
+        .set('Cookie', [`access_token=${accessToken}`])
+        .send(stored.body)
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(200)
+        .expect({ stored: 1, limit: 20 });
+    });
+
+    it('should reject a caller who is not a member of the space', async () => {
+      const { spaceId } = await createSpaceWithSafe({ withSafe: false });
+      const { accessToken } = await createSpaceWithSafe({ withSafe: false });
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
+        .set('Cookie', [`access_token=${accessToken}`])
+        .expect(403);
+    });
+
+    it('should reject a caller who is not signed in', async () => {
+      const { spaceId } = await createSpaceWithSafe({ withSafe: false });
+
+      await request(app.getHttpServer())
+        .get(`/v1/spaces/${spaceId}/policies/requests/usage`)
         .expect(403);
     });
   });
