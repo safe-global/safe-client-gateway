@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
-import type { SubscriptionStatus } from '#/datasources/billing-api/entities/subscription.entity';
 import { getLastDayOfMonth } from '#/domain/common/utils/time';
-import type { Feature } from '#/modules/entitlements/domain/entities/feature.entity';
+import {
+  type Feature,
+  PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
+} from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import type { SpaceSubscription } from '#/modules/entitlements/domain/entities/space-subscription.entity';
 import type { SubscriptionEntitlement } from '#/modules/entitlements/domain/entities/subscription-entitlement.entity';
@@ -36,6 +38,12 @@ type EffectiveEntitlement = {
   quota: number | null;
   value: string | null;
 };
+
+/** The subscription holding the workspace's active slot, or null on the Free plan. */
+type ActiveSubscription = Pick<
+  SpaceSubscription,
+  'status' | 'entitlements'
+> | null;
 
 /** The active subscription's billing cycle, or null on the Free plan. */
 type BillingCycle = Pick<
@@ -95,26 +103,26 @@ export function fitsWithinQuota(args: {
  *
  * A trial keeps a paid-plan-only feature its package grants, with a quota of 0:
  * clients still show the feature and say that it starts once the plan is paid.
- *
- * @param args.subscriptionStatus - the status of the subscription that holds
- *   the workspace's active slot, or null on the Free plan.
+ * A trial flagged with `paid_features_on_trial` keeps the purchased quota.
  */
 export function effectiveEntitlement(args: {
   feature: FeatureDefaults;
   purchased: PurchasedEntitlement | undefined;
-  subscriptionStatus: SubscriptionStatus | null;
+  subscription: ActiveSubscription;
 }): EffectiveEntitlement {
-  const { feature, purchased, subscriptionStatus } = args;
+  const { feature, purchased, subscription } = args;
   if (purchased) {
     const isWithheldUntilPaid =
-      subscriptionStatus === 'trialing' && isPaidPlanOnlyFeature(feature.key);
+      subscription?.status === 'trialing' &&
+      !keepsPaidFeaturesOnTrial(subscription) &&
+      isPaidPlanOnlyFeature(feature.key);
     return {
       enabled: purchased.enabled,
       quota: isWithheldUntilPaid ? 0 : purchased.quota,
       value: purchased.value,
     };
   }
-  if (subscriptionStatus !== null && isPlanIncludedFeature(feature.key)) {
+  if (subscription !== null && isPlanIncludedFeature(feature.key)) {
     return { enabled: true, quota: null, value: null };
   }
   return {
@@ -122,6 +130,20 @@ export function effectiveEntitlement(args: {
     quota: feature.freeQuota,
     value: feature.freeValue,
   };
+}
+
+/**
+ * Whether the subscription's package enables `paid_features_on_trial`. Unloaded
+ * entitlements read as unflagged, so a missing relation withholds, never grants.
+ */
+function keepsPaidFeaturesOnTrial(
+  subscription: NonNullable<ActiveSubscription>,
+): boolean {
+  return (subscription.entitlements ?? []).some(
+    (entitlement) =>
+      entitlement.feature.key === PAID_FEATURES_ON_TRIAL_FEATURE_KEY &&
+      entitlement.enabled,
+  );
 }
 
 /**
