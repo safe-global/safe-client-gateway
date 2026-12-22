@@ -396,6 +396,8 @@ export default (): ReturnType<typeof configuration> => ({
     ttlSeconds: faker.number.int(),
     apiKey: faker.string.hexadecimal({ length: 32 }),
     sponsorship: {
+      verificationTimeoutMs: faker.number.int({ min: 1_000, max: 10_000 }),
+      inProgressTtlSeconds: faker.number.int({ min: 60, max: 600 }),
       enabled: true,
       chainCap: faker.number.int({ min: 1_000, max: 1_000_000 }),
       chainCapWindowSeconds: faker.number.int({ min: 1 }),

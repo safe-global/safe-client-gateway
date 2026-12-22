@@ -34,7 +34,6 @@ import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-
 
 const mockLimitAddressesMapper = vi.mocked({
   resolveTarget: vi.fn(),
-  getLimitAddresses: vi.fn(),
 } as MockedObject<LimitAddressesMapper>);
 
 const mockRelayRepository = vi.mocked({

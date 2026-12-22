@@ -17,6 +17,7 @@ import type { RelayEligibility } from '#/modules/relay/domain/entities/relay-eli
 import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import type { IRelayer } from '#/modules/relay/domain/interfaces/relayer.interface';
 import { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
+import { SafeCallVerifier } from '#/modules/relay/domain/safe-call-verifier.service';
 import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import type { Raw } from '#/validation/entities/raw.entity';
 
@@ -32,6 +33,7 @@ export class NoFeeCampaignRelayer implements IRelayer {
     @Inject(IRelayApi) private readonly relayApi: IRelayApi,
     @Inject(BalancesService) private readonly balancesService: BalancesService,
     private readonly sponsoredRelayLimiter: SponsoredRelayLimiter,
+    private readonly safeCallVerifier: SafeCallVerifier,
   ) {
     this.relayConfiguration = configurationService.getOrThrow(
       'relay.noFeeCampaign',
@@ -62,8 +64,8 @@ export class NoFeeCampaignRelayer implements IRelayer {
     gasLimit: bigint | null;
     safeTxHash?: Hex;
   }): Promise<Raw<Relay>> {
-    const relayAddresses =
-      await this.limitAddressesMapper.getLimitAddresses(args);
+    const { safe, addresses } =
+      await this.limitAddressesMapper.resolveTarget(args);
 
     const maxGasLimit = BigInt(
       this.relayConfiguration[Number.parseInt(args.chainId, 10)].maxGasLimit,
@@ -75,8 +77,14 @@ export class NoFeeCampaignRelayer implements IRelayer {
       throw new ExceedsMaxGasLimitError(gasLimit, maxGasLimit);
     }
 
+    // No Safe exists yet for a Safe creation or a signer deployment.
+    const authorization =
+      safe === null
+        ? null
+        : await this.safeCallVerifier.verify({ ...args, safe });
+
     const limits = await Promise.all(
-      relayAddresses.map(async (address) => ({
+      addresses.map(async (address) => ({
         address,
         limit: await this.getAddressLimit({ chainId: args.chainId, address }),
       })),
@@ -85,6 +93,7 @@ export class NoFeeCampaignRelayer implements IRelayer {
     return this.sponsoredRelayLimiter.relayWithinLimits(
       {
         chainId: args.chainId,
+        authorization,
         limits,
         windowSeconds: this.getSecondsUntilEnd(args.chainId),
       },

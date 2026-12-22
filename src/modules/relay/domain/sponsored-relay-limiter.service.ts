@@ -21,15 +21,18 @@ import type {
   AddressRelayUsage,
   SponsoredRelayReservation,
 } from '#/modules/relay/domain/entities/address-relay-limit.entity';
+import type { SafeCallAuthorization } from '#/modules/relay/domain/entities/safe-call-authorization.entity';
 import { SponsoredRelayDenialReason } from '#/modules/relay/domain/entities/sponsored-relay-denial.entity';
 import { InvalidTransferError } from '#/modules/relay/domain/errors/invalid-transfer.error';
+import { RelayAlreadyInProgressError } from '#/modules/relay/domain/errors/relay-already-in-progress.error';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
+import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 
 /**
- * Admits the relays the gateway pays for. An admission reserves one slot of
- * every address limit and one of the chain's shared cap before the relay is
- * sent, and gives them back if it fails, so concurrent requests can never
- * exceed either.
+ * Admits the relays the gateway pays for. An admission reserves the Safe's
+ * nonce, one slot of every address limit and one of the chain's shared cap
+ * before the relay is sent, and gives them back if it fails, so concurrent
+ * requests can never exceed a limit or relay for the same nonce.
  */
 @Injectable()
 export class SponsoredRelayLimiter {
@@ -39,11 +42,13 @@ export class SponsoredRelayLimiter {
   private readonly chainCap: number;
   private readonly chainCapWindowSeconds: number;
   private readonly chainCapWarningCount: number;
+  private readonly inProgressTtlSeconds: number;
 
   constructor(
     @Inject(CacheService) private readonly cacheService: ICacheService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
     @Inject(IConfigurationService) configurationService: IConfigurationService,
+    @Inject(ISafeRepository) private readonly safeRepository: ISafeRepository,
   ) {
     this.isEnabled = configurationService.getOrThrow(
       'relay.sponsorship.enabled',
@@ -54,6 +59,9 @@ export class SponsoredRelayLimiter {
     this.chainCapWindowSeconds = configurationService.getOrThrow(
       'relay.sponsorship.chainCapWindowSeconds',
     );
+    this.inProgressTtlSeconds = configurationService.getOrThrow(
+      'relay.sponsorship.inProgressTtlSeconds',
+    );
     const warningPercent = configurationService.getOrThrow<number>(
       'relay.sponsorship.chainCapWarningPercent',
     );
@@ -62,11 +70,17 @@ export class SponsoredRelayLimiter {
     );
   }
 
-  getAddressCount(args: {
+  /** The relays used of a Safe's allowance, or of any other address's for creations. */
+  async getAddressCount(args: {
     chainId: string;
     address: Address;
   }): Promise<number> {
-    return this.getCount(CacheRouter.getRelayCacheDir(args));
+    const isSafe = await this.safeRepository.isSafe(args);
+    return this.getCount(
+      isSafe
+        ? CacheRouter.getRelayCacheDir(args)
+        : CacheRouter.getRelayCreationCacheDir(args),
+    );
   }
 
   /** Whether sponsorship is on and the chain's cap is not yet reached. */
@@ -81,12 +95,13 @@ export class SponsoredRelayLimiter {
   }
 
   /**
-   * Reserves the relay against every address limit and the chain's cap, then
-   * runs `relay`. The reservation is given back only when the provider
-   * refused the relay; on any other failure the relay may have been sent, so
-   * it stays counted.
+   * Reserves the relay against the Safe's nonce, every address limit and the
+   * chain's cap, then runs `relay`. The reservation is given back only when the
+   * provider refused the relay; on any other failure the relay may have been
+   * sent, so it stays counted.
    *
    * @throws InvalidTransferError when no address is limited.
+   * @throws RelayAlreadyInProgressError when the Safe's nonce is already being relayed.
    * @throws RelayLimitReachedError when sponsorship is off, an address is at
    *   its limit or the chain is at its cap.
    */
@@ -105,18 +120,18 @@ export class SponsoredRelayLimiter {
       });
       throw new RelayLimitReachedError(args.limits[0].address, 0, 0);
     }
-    const addressUsage = await this.reserveAddressSlots(args);
-    const addressSlots = this.getAddressSlots(args.chainId, addressUsage);
-    const chainCount = await this.reserveChainSlot({
-      chainId: args.chainId,
-      addressUsage,
-      addressSlots,
+    const nonceSlots = await this.reserveNonce(args);
+    const { addressUsage, addressSlots, chainCount } = await this.reserveLimits(
+      args,
+    ).catch(async (error: unknown) => {
+      await this.release(args.chainId, nonceSlots);
+      throw error;
     });
     const result = await relay().catch(async (error: unknown) => {
       await this.settleFailedRelay({
         chainId: args.chainId,
         addressUsage,
-        addressSlots,
+        slots: [...nonceSlots, ...addressSlots],
         chainCount,
         error,
       });
@@ -142,13 +157,13 @@ export class SponsoredRelayLimiter {
   private async settleFailedRelay(args: {
     chainId: string;
     addressUsage: Array<AddressRelayUsage>;
-    addressSlots: Array<CacheDir>;
+    slots: Array<CacheDir>;
     chainCount: number;
     error: unknown;
   }): Promise<void> {
     if (SponsoredRelayLimiter.isRefusedByProvider(args.error)) {
       await this.release(args.chainId, [
-        ...args.addressSlots,
+        ...args.slots,
         CacheRouter.getSponsoredRelaysCacheDir(args.chainId),
       ]);
       return;
@@ -163,12 +178,16 @@ export class SponsoredRelayLimiter {
     });
   }
 
+  /** A creation must not spend the allowance of a Safe it names as an owner. */
   private getAddressSlots(
-    chainId: string,
+    args: { chainId: string; authorization: SafeCallAuthorization | null },
     limits: ReadonlyArray<AddressRelayLimit>,
   ): Array<CacheDir> {
+    const { chainId, authorization } = args;
     return limits.map(({ address }) =>
-      CacheRouter.getRelayCacheDir({ chainId, address }),
+      authorization
+        ? CacheRouter.getRelayCacheDir({ chainId, address })
+        : CacheRouter.getRelayCreationCacheDir({ chainId, address }),
     );
   }
 
@@ -177,11 +196,59 @@ export class SponsoredRelayLimiter {
     return count ? Number.parseInt(count, 10) : 0;
   }
 
+  /**
+   * Of the calls a Safe authorized for one nonce, only one can execute.
+   *
+   * @returns the reserved slot, or none for a relay on no existing Safe.
+   */
+  private async reserveNonce(args: {
+    chainId: string;
+    authorization: SafeCallAuthorization | null;
+  }): Promise<Array<CacheDir>> {
+    const { chainId, authorization } = args;
+    if (!authorization) {
+      return [];
+    }
+    const slot = CacheRouter.getRelayInProgressCacheDir({
+      chainId,
+      ...authorization,
+    });
+    const { incremented } = await this.cacheService.hIncrementIfBelow(
+      slot,
+      1,
+      this.inProgressTtlSeconds,
+    );
+    if (!incremented) {
+      this.logDenied({
+        chainId,
+        reason: SponsoredRelayDenialReason.AlreadyInProgress,
+        address: authorization.safe,
+      });
+      throw new RelayAlreadyInProgressError(authorization.safe);
+    }
+    return [slot];
+  }
+
+  private async reserveLimits(args: SponsoredRelayReservation): Promise<{
+    addressUsage: Array<AddressRelayUsage>;
+    addressSlots: Array<CacheDir>;
+    chainCount: number;
+  }> {
+    const addressUsage = await this.reserveAddressSlots(args);
+    const addressSlots = this.getAddressSlots(args, addressUsage);
+    const chainCount = await this.reserveChainSlot({
+      chainId: args.chainId,
+      addressUsage,
+      addressSlots,
+    });
+    return { addressUsage, addressSlots, chainCount };
+  }
+
   /** Reserves every address slot or, releasing what it reserved, none. */
   private async reserveAddressSlots(
     args: SponsoredRelayReservation,
   ): Promise<Array<AddressRelayUsage>> {
-    const slots = this.getAddressSlots(args.chainId, args.limits);
+    const slots = this.getAddressSlots(args, args.limits);
     // Settled, so no reservation is still in flight when the others are released.
     const results = await Promise.allSettled(
       args.limits.map(({ limit }, i) =>
@@ -201,7 +268,7 @@ export class SponsoredRelayLimiter {
     if (usage.length === args.limits.length) {
       return usage;
     }
-    await this.release(args.chainId, this.getAddressSlots(args.chainId, usage));
+    await this.release(args.chainId, this.getAddressSlots(args, usage));
     throw this.toAddressReservationError({ ...args, results });
   }
 

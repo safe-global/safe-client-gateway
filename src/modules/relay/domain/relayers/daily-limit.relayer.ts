@@ -7,6 +7,7 @@ import type { Relay } from '#/modules/relay/domain/entities/relay.entity';
 import type { RelayEligibility } from '#/modules/relay/domain/entities/relay-eligibility.entity';
 import type { IRelayer } from '#/modules/relay/domain/interfaces/relayer.interface';
 import { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
+import { SafeCallVerifier } from '#/modules/relay/domain/safe-call-verifier.service';
 import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import type { Raw } from '#/validation/entities/raw.entity';
 
@@ -20,6 +21,7 @@ export class DailyLimitRelayer implements IRelayer {
     private readonly limitAddressesMapper: LimitAddressesMapper,
     @Inject(IRelayApi) private readonly relayApi: IRelayApi,
     private readonly sponsoredRelayLimiter: SponsoredRelayLimiter,
+    private readonly safeCallVerifier: SafeCallVerifier,
   ) {
     this.limit = configurationService.getOrThrow('relay.limit');
     this.ttlSeconds = configurationService.getOrThrow('relay.ttlSeconds');
@@ -48,13 +50,20 @@ export class DailyLimitRelayer implements IRelayer {
     gasLimit: bigint | null;
     safeTxHash?: Hex;
   }): Promise<Raw<Relay>> {
-    const relayAddresses =
-      await this.limitAddressesMapper.getLimitAddresses(args);
+    const { safe, addresses } =
+      await this.limitAddressesMapper.resolveTarget(args);
+
+    // No Safe exists yet for a Safe creation or a signer deployment.
+    const authorization =
+      safe === null
+        ? null
+        : await this.safeCallVerifier.verify({ ...args, safe });
 
     return this.sponsoredRelayLimiter.relayWithinLimits(
       {
         chainId: args.chainId,
-        limits: relayAddresses.map((address) => ({
+        authorization,
+        limits: addresses.map((address) => ({
           address,
           limit: this.limit,
         })),

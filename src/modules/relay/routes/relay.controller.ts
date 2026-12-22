@@ -18,6 +18,7 @@ import {
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
@@ -55,6 +56,7 @@ export class RelayController {
       'Relays a Safe transaction or Safe creation transaction using the relay service, which pays for gas fees. ' +
       'Supports execTransaction (Safe tx) and createProxyWithNonce (Safe creation) calldata. ' +
       'On relay-fee chains, safeTxHash is required and must match the hash derived on-chain from the submitted calldata. ' +
+      'A free relay of a call on an existing Safe is checked on-chain first, and returns SIMULATION_FAILED if it would revert, for example without valid owner signatures. ' +
       'On chains where pre-relay Tenderly simulation is enabled, an execTransaction is simulated before being submitted: ' +
       'a confirmed revert returns SIMULATION_FAILED, and an unreachable simulator returns INDETERMINATE_SIMULATION ' +
       '(retry with acceptUnverifiedSimulation=true to proceed anyway when the simulator is unreachable).',
@@ -85,14 +87,14 @@ export class RelayController {
   @ApiConflictResponse({
     type: GasPaymentOptionUnavailableResponse,
     description:
-      'A transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer.',
+      'A transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer. Without a `code`: a free relay for the current nonce of the Safe was submitted in the last minutes.',
   })
   @ApiUnprocessableEntityResponse({
     type: RelayErrorResponse,
     description:
       'Relay rejected. The consumers MUST branch on the `code` field; `message` is informational. ' +
       'Possible cases: safeTxHash does not match the transaction data, unrecognised transaction type, ' +
-      'SIMULATION_FAILED (Tenderly confirmed revert), or INDETERMINATE_SIMULATION (simulator unreachable; ' +
+      'SIMULATION_FAILED (the transaction would revert), or INDETERMINATE_SIMULATION (simulator unreachable; ' +
       'retry with `acceptUnverifiedSimulation=true` to proceed anyway).',
     schema: {
       examples: {
@@ -123,6 +125,9 @@ export class RelayController {
         },
       },
     },
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'The transaction could not be checked on-chain',
   })
   @ApiTooManyRequestsResponse({
     description: 'Relay limit reached for this Safe',

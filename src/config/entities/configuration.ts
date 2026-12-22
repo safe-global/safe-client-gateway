@@ -895,6 +895,10 @@ export default () => ({
     },
     // Relays the gateway pays for: the daily limit and the no-fee campaign.
     sponsorship: {
+      // Limits the on-chain check of a relay as a whole.
+      verificationTimeoutMs: 5_000,
+      // How long a relay holds its Safe's nonce, even if it fails after the provider accepted it.
+      inProgressTtlSeconds: 180,
       // Stays on unless explicitly set to `false`; turning it off leaves relays
       // the Safe pays for untouched.
       enabled: process.env.RELAY_SPONSORSHIP_ENABLED !== 'false',
