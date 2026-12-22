@@ -33,6 +33,10 @@ import {
 } from '#/domain/common/utils/deployments';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
+import {
+  webhookEventBuilder,
+  webhookEventCustomerBuilder,
+} from '#/modules/billing/domain/entities/__tests__/webhook-event.builder';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import { relayerBuilder } from '#/modules/chains/domain/entities/__tests__/relayer.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
@@ -46,15 +50,11 @@ import { SpaceSubscription } from '#/modules/entitlements/datasources/entities/s
 import { SubscriptionEntitlement } from '#/modules/entitlements/datasources/entities/subscription-entitlement.entity.db';
 import { featureBuilder } from '#/modules/entitlements/domain/entities/__tests__/feature.builder';
 import {
-  materializedSubscriptionBuilder,
-  parsedEntitlementBuilder,
-} from '#/modules/entitlements/domain/entities/__tests__/materialized-subscription.builder';
-import {
   FeatureType,
   PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
 } from '#/modules/entitlements/domain/entities/feature.entity';
 import { QUOTA_EXCEEDED_ERROR_CODE } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
-import { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
+import { ISubscriptionSyncService } from '#/modules/entitlements/domain/subscription-sync.service.interface';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { execTransactionFromModuleEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
@@ -63,7 +63,6 @@ import { createSignerEncoder } from '#/modules/relay/domain/contracts/__tests__/
 import { GasPaymentOption } from '#/modules/relay/domain/entities/gas-payment-option.entity';
 import { SpaceRelayController } from '#/modules/relay/routes/space-relay.controller';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
-import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -85,7 +84,7 @@ describe('SpaceRelayController', () => {
   let safeConfigUrl: string;
   let relayUrl: string;
   let cacheService: FakeCacheService;
-  let entitlementsService: EntitlementsService;
+  let subscriptionSyncService: ISubscriptionSyncService;
 
   // Not faker: a fixed FAKER_SEED would hand every spec file the same name.
   const testDatabaseName = `test_${randomUUID().replaceAll('-', '')}`;
@@ -158,7 +157,9 @@ describe('SpaceRelayController', () => {
     postgresDatabaseService = moduleFixture.get(PostgresDatabaseService);
     networkService = moduleFixture.get(NetworkService);
     cacheService = moduleFixture.get(CacheService);
-    entitlementsService = moduleFixture.get(EntitlementsService);
+    subscriptionSyncService = moduleFixture.get<ISubscriptionSyncService>(
+      ISubscriptionSyncService,
+    );
 
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
@@ -369,34 +370,29 @@ describe('SpaceRelayController', () => {
     spaceId: UUID;
     paidFeaturesOnTrial: boolean;
   }): Promise<void> {
-    const spacesRepository = await postgresDatabaseService.getRepository(Space);
-    const space = await spacesRepository.findOneByOrFail({
-      uuid: args.spaceId,
+    const quota = faker.number.int({
+      min: FREE_SPONSORED_TRANSACTIONS,
+      max: 100,
     });
-    await entitlementsService.materializeFromEvent({
-      spaceId: space.id,
-      subscription: materializedSubscriptionBuilder()
-        .with('status', 'trialing')
-        .with('entitlements', [
-          parsedEntitlementBuilder()
-            .with('featureKey', 'sponsored_transactions')
-            .with(
-              'quota',
-              faker.number.int({ min: FREE_SPONSORED_TRANSACTIONS, max: 100 }),
-            )
-            .build(),
-          ...(args.paidFeaturesOnTrial
-            ? [
-                parsedEntitlementBuilder()
-                  .with('featureKey', PAID_FEATURES_ON_TRIAL_FEATURE_KEY)
-                  .with('enabled', true)
-                  .with('quota', null)
-                  .build(),
-              ]
-            : []),
-        ])
-        .build(),
-      eventAt: new Date(),
+    const event = webhookEventBuilder()
+      .with('type', 'customer.subscription.created')
+      .build();
+    await subscriptionSyncService.handleWebhook({
+      ...event,
+      data: {
+        ...event.data,
+        status: 'trialing',
+        metadata: {
+          planCode: faker.string.alphanumeric(8),
+          FEATURE_SPONSORED_TRANSACTIONS: quota.toString(),
+          ...(args.paidFeaturesOnTrial && {
+            FEATURE_PAID_FEATURES_ON_TRIAL: 'true',
+          }),
+        },
+        customer: webhookEventCustomerBuilder()
+          .with('upstreamCustomerId', args.spaceId)
+          .build(),
+      },
     });
   }
 
