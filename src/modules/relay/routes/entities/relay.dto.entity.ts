@@ -17,7 +17,7 @@ export class RelayDto implements z.infer<typeof RelayDtoSchema> {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
-    description: `Accepted for backward compatibility and validation; not forwarded to the relay provider.`,
+    description: `Accepted for backward compatibility; not forwarded to the relay provider. A value above the no-fee campaign maximum is rejected, but the maximum applies to the gas estimated on-chain, with or without it.`,
   })
   gasLimit: bigint | null;
 
