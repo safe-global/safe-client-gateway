@@ -29,7 +29,7 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     root: Hex;
   }): Promise<boolean>;
 
-  /** The root of each request stored for {@link args.safe} in one Space. */
+  /** The roots stored for {@link args.safe} in one Space. */
   findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
