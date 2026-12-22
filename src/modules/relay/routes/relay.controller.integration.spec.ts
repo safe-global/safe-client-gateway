@@ -180,6 +180,8 @@ describe('Relay controller', () => {
   let blockchainApiManager: FakeBlockchainApiManager;
   // The on-chain check a free relay of a call on an existing Safe must pass.
   const ethCall = vi.fn();
+  // The gas a no-fee campaign relay is estimated to need.
+  const estimateGas = vi.fn();
   let safeConfigUrl: string;
   let relayUrl: string;
   let relayLimit: number;
@@ -235,7 +237,11 @@ describe('Relay controller', () => {
       .mockImplementation(() =>
         Promise.resolve({ data: toHex(nonce++, { size: 32 }) }),
       );
-    blockchainApiManager.getUncachedApi.mockResolvedValue({ call: ethCall });
+    estimateGas.mockReset().mockResolvedValue(1n);
+    blockchainApiManager.getUncachedApi.mockResolvedValue({
+      call: ethCall,
+      estimateGas,
+    });
     for (const chainId of allSupportedChainIds) {
       transactionApiManager.destroyApi(chainId);
     }
@@ -4553,6 +4559,78 @@ describe('Relay controller', () => {
               .send(requestBody)
               .expect(422);
           });
+
+          it.each([
+            {
+              outcome: 'is estimated above maxGasLimit without a gasLimit',
+              estimate: (max: number) => Promise.resolve(BigInt(max) + 1n),
+              gasLimit: undefined,
+              status: 422,
+            },
+            {
+              outcome:
+                'is estimated above maxGasLimit with a gasLimit below it',
+              estimate: (max: number) => Promise.resolve(BigInt(max) + 1n),
+              gasLimit: '1',
+              status: 422,
+            },
+            {
+              outcome: 'cannot be estimated',
+              estimate: () => Promise.reject(new Error(faker.lorem.sentence())),
+              gasLimit: '1',
+              status: 503,
+            },
+          ])(
+            'should return $status and not use the limit when a transaction $outcome',
+            async ({ estimate, gasLimit, status }) => {
+              const chain = chainBuilder()
+                .with('chainId', chainId)
+                .with('relayer', relayerForChainId(chainId))
+                .build();
+              const safe = safeBuilder().build();
+              const safeAddress = getAddress(safe.address);
+              const { maxGasLimit } =
+                configurationService.getOrThrow<NoFeeCampaignConfiguration>(
+                  'relay.noFeeCampaign',
+                )[Number.parseInt(chainId, 10)];
+              estimateGas.mockImplementation(() => estimate(maxGasLimit));
+              balancesService.getTokenBalance = vi
+                .fn()
+                .mockResolvedValue({ balance: getScaledBalance(1000) });
+              networkService.get.mockImplementation(({ url }) => {
+                switch (url) {
+                  case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+                    return Promise.resolve({
+                      data: rawify(chain),
+                      status: 200,
+                    });
+                  case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+                    return Promise.resolve({ data: rawify(safe), status: 200 });
+                  default:
+                    return Promise.reject(`No matching rule for url: ${url}`);
+                }
+              });
+
+              await request(app.getHttpServer())
+                .post(`/v1/chains/${chainId}/relay`)
+                .send({
+                  to: safeAddress,
+                  data: execTransactionEncoder().encode(),
+                  version,
+                  gasLimit,
+                })
+                .expect(status);
+
+              expect(networkService.post).not.toHaveBeenCalled();
+              await request(app.getHttpServer())
+                .get(`/v1/chains/${chainId}/relay/${safeAddress}`)
+                .expect(200)
+                .expect(({ body }) => {
+                  expect(body.limit).toBeGreaterThan(0);
+                  expect(body.remaining).toBe(body.limit);
+                });
+            },
+          );
         });
       },
     );

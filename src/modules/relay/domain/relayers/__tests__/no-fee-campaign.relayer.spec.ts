@@ -12,8 +12,10 @@ import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import type { BalancesService } from '#/modules/balances/routes/balances.service';
 import type { NoFeeCampaignConfiguration } from '#/modules/relay/domain/entities/relay.configuration';
+import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
 import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
+import { RelayVerificationUnavailableError } from '#/modules/relay/domain/errors/relay-verification-unavailable.error';
 import type { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
 import { NoFeeCampaignRelayer } from '#/modules/relay/domain/relayers/no-fee-campaign.relayer';
 import type { SafeCallVerifier } from '#/modules/relay/domain/safe-call-verifier.service';
@@ -46,6 +48,7 @@ const mockSafeRepository = {
 
 const mockSafeCallVerifier = {
   verify: vi.fn(),
+  assertWithinGasLimit: vi.fn(),
 } as unknown as MockedObject<SafeCallVerifier>;
 
 function fakeAddress(): Address {
@@ -57,6 +60,7 @@ describe('NoFeeCampaignRelayer', () => {
   let cacheService: FakeCacheService;
   let limit: number;
   let chainId: string;
+  let maxGasLimit: number;
   let relayArgs: {
     version: string;
     chainId: string;
@@ -100,13 +104,14 @@ describe('NoFeeCampaignRelayer', () => {
       data: faker.string.hexadecimal({ length: 64 }) as Hex,
       gasLimit: null,
     };
+    maxGasLimit = faker.number.int({ min: 1 });
     const nowSeconds = Date.now() / 1_000;
     configurationService = new FakeConfigurationService();
     configurationService.set('relay.noFeeCampaign', {
       [Number(chainId)]: {
         startsAtTimeStamp: nowSeconds - faker.number.int({ min: 60 }),
         endsAtTimeStamp: nowSeconds + faker.number.int({ min: 60 }),
-        maxGasLimit: faker.number.int({ min: 1 }),
+        maxGasLimit,
         safeTokenAddress: fakeAddress(),
         // Without a balance the token balance is 0, which this rule covers.
         relayRules: [
@@ -255,6 +260,7 @@ describe('NoFeeCampaignRelayer', () => {
       ...relayArgs,
       safe: address,
     });
+    expect(mockSafeCallVerifier.assertWithinGasLimit).not.toHaveBeenCalled();
     expect(mockRelayApi.relay).not.toHaveBeenCalled();
     await expect(
       target.getRelaysRemaining({ chainId, address }),
@@ -276,6 +282,82 @@ describe('NoFeeCampaignRelayer', () => {
 
     expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
     expect(mockRelayApi.relay).toHaveBeenCalledTimes(1);
+  });
+
+  describe('maximum gas', () => {
+    const declarations = [
+      { declared: 'no gasLimit', gasLimit: (): null => null },
+      { declared: 'a gasLimit below the estimate', gasLimit: (): bigint => 1n },
+    ];
+
+    describe.each([
+      { target: 'an existing Safe', safe: fakeAddress },
+      { target: 'no existing Safe', safe: (): null => null },
+    ])('for a call that acts on $target', ({ safe }) => {
+      let address: Address;
+
+      beforeEach(() => {
+        address = fakeAddress();
+        mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+          safe: safe(),
+          addresses: [address],
+        });
+      });
+
+      it.each(declarations)(
+        'neither counts nor relays a call estimated above it that declares $declared',
+        async ({ gasLimit }) => {
+          const target = createTarget();
+          const error = new ExceedsMaxGasLimitError(
+            BigInt(maxGasLimit) + 1n,
+            BigInt(maxGasLimit),
+          );
+          const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+          mockSafeCallVerifier.assertWithinGasLimit.mockRejectedValue(error);
+          const args = { ...relayArgs, gasLimit: gasLimit() };
+
+          await expect(target.relay(args)).rejects.toThrow(error);
+
+          expect(
+            mockSafeCallVerifier.assertWithinGasLimit,
+          ).toHaveBeenCalledExactlyOnceWith({
+            ...args,
+            maxGasLimit: BigInt(maxGasLimit),
+          });
+          expect(hIncrementIfBelow).not.toHaveBeenCalled();
+          expect(mockRelayApi.relay).not.toHaveBeenCalled();
+        },
+      );
+
+      it('neither counts nor relays a call without an estimate', async () => {
+        const target = createTarget();
+        const error = new RelayVerificationUnavailableError();
+        const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+        mockSafeCallVerifier.assertWithinGasLimit.mockRejectedValue(error);
+
+        await expect(target.relay(relayArgs)).rejects.toThrow(error);
+
+        expect(hIncrementIfBelow).not.toHaveBeenCalled();
+        expect(mockRelayApi.relay).not.toHaveBeenCalled();
+      });
+    });
+
+    it('refuses a declared gasLimit above it without asking the chain', async () => {
+      const target = createTarget();
+      const address = fakeAddress();
+      const gasLimit = BigInt(maxGasLimit) + 1n;
+      mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+        safe: address,
+        addresses: [address],
+      });
+
+      await expect(target.relay({ ...relayArgs, gasLimit })).rejects.toThrow(
+        new ExceedsMaxGasLimitError(gasLimit, BigInt(maxGasLimit)),
+      );
+
+      expect(mockSafeCallVerifier.assertWithinGasLimit).not.toHaveBeenCalled();
+      expect(mockRelayApi.relay).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses without relaying when sponsorship is disabled', async () => {

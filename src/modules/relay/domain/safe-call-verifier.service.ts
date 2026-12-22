@@ -20,6 +20,7 @@ import {
 import { asError } from '#/logging/utils';
 import { DelayModifierAbi } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import type { SafeCallAuthorization } from '#/modules/relay/domain/entities/safe-call-authorization.entity';
+import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
 import { RelayVerificationUnavailableError } from '#/modules/relay/domain/errors/relay-verification-unavailable.error';
 import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction-helper';
@@ -28,7 +29,7 @@ import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction
  * Verifies that a call on an existing Safe carries its owners' authorization,
  * before the call spends the Safe's allowance. The contracts decide: they
  * revert on missing or invalid signatures, a used nonce, or a recovery that is
- * not due.
+ * not due. The chain also decides how much gas a call needs.
  */
 @Injectable()
 export class SafeCallVerifier {
@@ -70,6 +71,50 @@ export class SafeCallVerifier {
     } catch (error) {
       throw this.toDenial(args, error);
     }
+  }
+
+  /**
+   * Checks what the chain estimates for the exact call, whatever the client
+   * declares. It does not limit the execution: the relay provider takes no gas
+   * limit and sets its own.
+   *
+   * @throws ExceedsMaxGasLimitError when the call needs more than `maxGasLimit`.
+   * @throws RelaySimulationFailedError when the call reverts.
+   * @throws RelayVerificationUnavailableError when the chain gives no estimate.
+   */
+  async assertWithinGasLimit(args: {
+    chainId: string;
+    to: Address;
+    data: Hex;
+    maxGasLimit: bigint;
+    safeTxHash?: Hex;
+  }): Promise<void> {
+    const client = await this.blockchainApiManager.getUncachedApi({
+      chainId: args.chainId,
+    });
+    const gas = await this.estimateGas(client, args).catch((error: unknown) => {
+      throw this.toDenial(args, error);
+    });
+    if (gas > args.maxGasLimit) {
+      throw new ExceedsMaxGasLimitError(gas, args.maxGasLimit);
+    }
+  }
+
+  private async estimateGas(
+    client: PublicClient,
+    args: { to: Address; data: Hex },
+  ): Promise<bigint> {
+    // Unlike `call`, `estimateGas` takes no signal.
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    const timeout = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(asError(signal.reason)), {
+        once: true,
+      });
+    });
+    return await Promise.race([
+      client.estimateGas({ to: args.to, data: args.data }),
+      timeout,
+    ]);
   }
 
   private async getNonce(
