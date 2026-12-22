@@ -613,6 +613,15 @@ describe('List incoming transfers by Safe - Transactions Controller', () => {
           ],
         });
       });
+
+    expect(networkService.get).toHaveBeenCalledWith({
+      url: `${chain.transactionService}/api/v1/safes/${safe.address}/incoming-transfers/`,
+      networkRequest: expect.objectContaining({
+        params: expect.objectContaining({
+          value: (BigInt(value) * 10n ** 18n).toString(),
+        }),
+      }),
+    });
   });
 
   it("should parse tokens value according to it's decimals", async () => {
@@ -664,7 +673,7 @@ describe('List incoming transfers by Safe - Transactions Controller', () => {
 
     await request(app.getHttpServer())
       .get(
-        `/v1/chains/${chain.chainId}/safes/${safe.address}/incoming-transfers/?tokenAddress=${erc20Transfer.tokenAddress}&value=${value}`,
+        `/v1/chains/${chain.chainId}/safes/${safe.address}/incoming-transfers/?token_address=${erc20Transfer.tokenAddress}&value=${value}`,
       )
       .expect(200)
       .then(({ body }) => {
@@ -701,5 +710,14 @@ describe('List incoming transfers by Safe - Transactions Controller', () => {
           ],
         });
       });
+
+    expect(networkService.get).toHaveBeenCalledWith({
+      url: `${chain.transactionService}/api/v1/safes/${safe.address}/incoming-transfers/`,
+      networkRequest: expect.objectContaining({
+        params: expect.objectContaining({
+          value: (BigInt(value) * 10n ** BigInt(decimals)).toString(),
+        }),
+      }),
+    });
   });
 });

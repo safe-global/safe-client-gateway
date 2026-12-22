@@ -25,6 +25,21 @@ export function isFeatureKey(key: string): key is FeatureKey {
   return (FEATURE_KEYS as ReadonlyArray<string>).includes(key);
 }
 
+export const PAID_FEATURES_ON_TRIAL_FEATURE_KEY = 'paid_features_on_trial';
+
+/**
+ * Catalog keys that configure a subscription rather than grant a feature. They
+ * are read server-side only and never published, so they stay out of
+ * {@link FEATURE_KEYS}.
+ */
+export const INTERNAL_FEATURE_KEYS = [
+  PAID_FEATURES_ON_TRIAL_FEATURE_KEY,
+] as const;
+
+export function isInternalFeatureKey(key: string): boolean {
+  return (INTERNAL_FEATURE_KEYS as ReadonlyArray<string>).includes(key);
+}
+
 export enum FeatureType {
   Binary = 'binary',
   Metered = 'metered',

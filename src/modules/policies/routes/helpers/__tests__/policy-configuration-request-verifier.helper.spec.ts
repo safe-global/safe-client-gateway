@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import { getAddress, type Hex, keccak256, toHex, zeroAddress } from 'viem';
+import {
+  type Address,
+  getAddress,
+  type Hex,
+  keccak256,
+  toHex,
+  zeroAddress,
+} from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -91,11 +98,8 @@ describe('PolicyConfigurationRequestVerifier', () => {
     mockDelegates([]);
   });
 
-  function verifierWith(
-    args: { ethSign: boolean } = { ethSign: true },
-  ): PolicyConfigurationRequestVerifier {
+  function verifierWith(): PolicyConfigurationRequestVerifier {
     const configurationService = new FakeConfigurationService();
-    configurationService.set('features.ethSign', args.ethSign);
     configurationService.set('policies.indexerLagSeconds', indexerLagSeconds);
     return new PolicyConfigurationRequestVerifier(
       safeRepository as MockedObject<ISafeRepository>,
@@ -258,30 +262,14 @@ describe('PolicyConfigurationRequestVerifier', () => {
       await expect(verify({ safe, transaction })).resolves.toBeUndefined();
     });
 
-    it('should accept an eth_sign confirmation when eth_sign is enabled', async () => {
+    it('should not count an eth_sign confirmation', async () => {
       const safe = aSafe();
       const transaction = await aQueuedRequest(safe, {
         signatureType: SignatureType.EthSign,
       });
       mockUpstream(safe, transaction);
 
-      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
-    });
-
-    it('should not count an eth_sign confirmation when eth_sign is disabled', async () => {
-      const safe = aSafe();
-      const transaction = await aQueuedRequest(safe, {
-        signatureType: SignatureType.EthSign,
-      });
-      mockUpstream(safe, transaction);
-
-      await expect(
-        verify({
-          safe,
-          transaction,
-          verifier: verifierWith({ ethSign: false }),
-        }),
-      ).rejects.toThrow(notSigned);
+      await expect(verify({ safe, transaction })).rejects.toThrow(notSigned);
     });
 
     it.each([SignatureType.ContractSignature, SignatureType.ApprovedHash])(
@@ -394,6 +382,17 @@ describe('PolicyConfigurationRequestVerifier', () => {
         safeAddress: safe.address,
         delegate: proposer.address,
       });
+    });
+
+    it('should accept one proposed by a proposer of an owner regardless of address case', async () => {
+      const safe = aSafe();
+      const transaction = proposedByProposer(await aQueuedRequest(safe));
+      mockUpstream(safe, transaction);
+      // Lowercase is not the checksummed form, cast as the schema would not emit it.
+      const lowercaseOwner = owner.address.toLowerCase() as Address;
+      mockDelegates([aProposerOf(lowercaseOwner)]);
+
+      await expect(verify({ safe, transaction })).resolves.toBeUndefined();
     });
 
     it('should reject one proposed by a proposer whose delegator is no longer an owner', async () => {

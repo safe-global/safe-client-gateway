@@ -19,8 +19,6 @@ import { rawify } from '#/validation/entities/raw.entity';
 const mockRelayApi = vi.mocked({
   relay: vi.fn(),
   getTaskStatus: vi.fn(),
-  getRelayCount: vi.fn(),
-  setRelayCount: vi.fn(),
 } as MockedObject<IRelayApi>);
 
 const mockRelayer = vi.mocked({

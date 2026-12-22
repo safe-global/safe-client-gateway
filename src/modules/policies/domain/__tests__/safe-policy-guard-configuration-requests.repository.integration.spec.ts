@@ -730,6 +730,108 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
+  describe('findByRoot', () => {
+    it('should return the configurations stored under the root of the Safe only', async () => {
+      const request = storableRequest();
+      const otherRoot = storableRequest({ safeAddress: request.safeAddress });
+      for (const stored of [request, otherRoot, storableRequest()]) {
+        await repository.create(stored);
+      }
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toStrictEqual({
+        chainId: request.chainId,
+        safeAddress: request.safeAddress,
+        root: request.root,
+        configurations: request.configurations,
+        createdAt: expect.any(Date),
+      });
+    });
+
+    it('should return null for a root that is not stored', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: storableRequest().root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return the root of the Safe in another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return the root of another Safe', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: {
+            chainId: request.chainId,
+            address: getAddress(faker.finance.ethereumAddress()),
+          },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return a Safe of the same address on another chain', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: '1', address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should match the Safe by its blind index and report the plaintext address when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toMatchObject({
+        safeAddress: request.safeAddress,
+        root: request.root,
+        configurations: request.configurations,
+      });
+    });
+  });
+
   describe('delete', () => {
     it('should delete every transaction of the given root', async () => {
       const request = storableRequest();

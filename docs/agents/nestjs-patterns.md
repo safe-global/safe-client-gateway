@@ -54,7 +54,7 @@ A token whose implementation depends on a feature flag, injected by a module tha
 
 **Why:** a guard runs before the validation pipe, so its input is unvalidated; work done there operates on unparsed data and, on the failure path, has already happened by the time the request is rejected. Guards are also invisible in a controller's method body — hiding a side effect in one puts it where no reader of the handler will look for it.
 
-**Canonical example:** sixteen guards exist, all under a `routes/guards/` directory (or `routes/common/` for the cross-cutting ones). `src/modules/auth/routes/guards/auth.guard.ts` verifies the JWT and attaches the payload under `AuthGuard.AUTH_PAYLOAD_REQUEST_PROPERTY`; the handler reads it via the `@Auth()` param decorator (`src/modules/auth/routes/decorators/auth.decorator.ts`), never via `request[...]` directly. The route-scoped rate limiters (`spaces-address-book-rate-limit.guard.ts`, `oidc-auth-rate-limit.guard.ts`) and webhook-signature guards (`tenderly-signature.guard.ts`, `billing-webhook-auth.guard.ts`) follow the same shape. Which routes *must* carry a guard is `security.md`'s rule, not this one.
+**Canonical example:** every guard lives under a `routes/guards/` directory (or `routes/common/` for the cross-cutting ones). `src/modules/auth/routes/guards/auth.guard.ts` verifies the JWT and attaches the payload under `AuthGuard.AUTH_PAYLOAD_REQUEST_PROPERTY`; the handler reads it via the `@Auth()` param decorator (`src/modules/auth/routes/decorators/auth.decorator.ts`), never via `request[...]` directly. The route-scoped rate limiters (`spaces-address-book-rate-limit.guard.ts`, `oidc-auth-rate-limit.guard.ts`) and the webhook guard (`billing-webhook-auth.guard.ts`) follow the same shape. Which routes *must* carry a guard is `security.md`'s rule, not this one.
 
 Before adding a guard, check whether an existing one extends: `AuthGuard`, `OptionalAuthGuard`, `RateLimitGuard`, `CaptchaGuard`, and `BasicAuthGuard` already cover the common cases, and #3217's review pushed back on a new webhook guard for exactly this reason — "the code here is mostly duplicated".
 
@@ -80,7 +80,7 @@ if (!response.sent) {
 
 **Why:** `ValidationPipe` is generic over the schema (`ValidationPipe<T extends ZodType>` returning `z.infer<T>`), so one pipe covers every input shape in the repo and the schema stays the single source of truth. It throws `ZodErrorWithCode`, which `ZodErrorFilter` turns into a 422 — a hand-rolled pipe throwing something else bypasses that funnel and produces a different status code for the same class of failure.
 
-**Canonical example:** exactly two pipes exist. `src/validation/pipes/validation.pipe.ts` is the generic one, defaulting to `HttpStatus.UNPROCESSABLE_ENTITY` with the code overridable per call site. `src/modules/spaces/routes/pipes/space-id.pipe.ts` is the sanctioned custom case: it needs `ISpacesRepository` injected to resolve a Space UUID to its numeric primary key, so it is `@Injectable()`, rejects malformed input with a `BadRequestException` before touching the repository, and is referenced as `SpaceIdPipe` (the class) so Nest constructs it with its dependency.
+**Canonical example:** `src/validation/pipes/validation.pipe.ts` is the generic one, defaulting to `HttpStatus.UNPROCESSABLE_ENTITY` with the code overridable per call site. `src/routes/common/pipes/space-id.pipe.ts` is the sanctioned custom case: it needs `ISpacesRepository` injected to resolve a Space UUID to its numeric primary key, so it is `@Injectable()`, rejects malformed input with a `BadRequestException` before touching the repository, and is referenced as `SpaceIdPipe` (the class) so Nest constructs it with its dependency.
 
 ```ts
 // Don't — bare param access; nothing validates it
@@ -106,7 +106,7 @@ async getSafe(
 
 **Why:** `ZodErrorFilter`'s asymmetry is the load-bearing detail. A `ZodErrorWithCode` came from `ValidationPipe`, so it is the caller's input and safe to describe in detail; a plain `ZodError` came from a `Schema.parse()` on an upstream or database payload, whose issue text can contain internal data — so it is answered with 502 and no detail. A filter that flattens the two, or a new one that echoes the issues of a domain-level `ZodError`, leaks internal shape to clients.
 
-**Canonical example:** `src/modules/hooks/routes/filters/event-protocol-changed.filter.ts` is the per-controller case — `@Catch(EventProtocolChangedError)` mapping to `410 Gone`, applied at `hooks.controller.ts:48` via `@UseFilters(EventProtocolChangedFilter)`, because "unsupported protocol for this kind of event" is a webhook-route concept only. `relay.controller.ts` does the same for its relayer-availability errors. Which error type a given layer throws in the first place is `api-dtos-and-validation.md`'s "One error funnel per layer" rule.
+**Canonical example:** `src/modules/relay/domain/exception-filters/relayer-not-available.exception-filter.ts` is the per-controller case — `@Catch(NoRelayerDefinedError, RelayerTypeNotImplementedError)` mapping to `403`/`501`, applied in `relay.controller.ts` via `@UseFilters(RelayerNotAvailableExceptionFilter)`, because relayer availability is a relay-route concept only. Which error type a given layer throws in the first place is `api-dtos-and-validation.md`'s "One error funnel per layer" rule.
 
 ## DTOs, entities, and domain types
 

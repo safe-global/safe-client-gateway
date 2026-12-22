@@ -18,6 +18,7 @@ import { isQueuedTransaction } from '#/domain/common/utils/safe';
 import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import { SafePolicyGuardAbi } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
@@ -51,7 +52,6 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
  */
 @Injectable()
 export class PolicyConfigurationRequestVerifier {
-  private readonly isEthSignEnabled: boolean;
   private readonly indexerLagSeconds: number;
 
   public constructor(
@@ -66,8 +66,6 @@ export class PolicyConfigurationRequestVerifier {
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
   ) {
-    this.isEthSignEnabled =
-      this.configurationService.getOrThrow('features.ethSign');
     this.indexerLagSeconds = this.configurationService.getOrThrow<number>(
       'policies.indexerLagSeconds',
     );
@@ -364,9 +362,7 @@ export class PolicyConfigurationRequestVerifier {
         case SignatureType.ApprovedHash:
           return true;
         case SignatureType.EthSign:
-          return (
-            this.isEthSignEnabled && isAddressEqual(signature.owner, args.owner)
-          );
+          return false;
         case SignatureType.Eoa:
           return isAddressEqual(signature.owner, args.owner);
       }
@@ -387,9 +383,9 @@ export class PolicyConfigurationRequestVerifier {
       delegate: args.address,
     });
     return results.some(
-      ({ delegate, delegator }) =>
-        isAddressEqual(delegate, args.address) &&
-        args.safe.owners.some((owner) => isAddressEqual(owner, delegator)),
+      (delegate) =>
+        isAddressEqual(delegate.delegate, args.address) &&
+        isDelegatedByOwner(delegate, args.safe.owners),
     );
   }
 

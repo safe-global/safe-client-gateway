@@ -216,11 +216,6 @@ describe.each([false, true])('Notes routes, encryption %s', (encryption) => {
           },
         },
       },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
       encryption: {
         ...defaultConfiguration.encryption,
         enabled: encryption,
@@ -1096,11 +1091,6 @@ describe('Workspace notes routes on a chain without the WORKSPACE_NOTES flag', (
           },
         },
       },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
     });
 
     const moduleFixture = await createTestModule({
@@ -1205,11 +1195,6 @@ describe('Workspace notes rate limit', () => {
             database: testDatabaseName,
           },
         },
-      },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
       },
       spaces: {
         ...defaultConfiguration.spaces,

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { get } from 'lodash';
 import { type Address, concat, getAddress, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { MockedObject } from 'vitest';
-import type { IConfigurationService } from '#/config/configuration.service.interface';
-import configuration from '#/config/entities/__tests__/configuration';
 import { SignatureType } from '#/domain/common/entities/signature-type.entity';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -24,13 +21,12 @@ import type { DelegatesV3Repository } from '#/modules/delegate/domain/v3/delegat
 import { multisigTransactionBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction.builder';
 import { confirmationBuilder } from '#/modules/safe/domain/entities/__tests__/multisig-transaction-confirmation.builder';
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
+import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
+import type { ProposeTransactionDto } from '#/modules/transactions/domain/entities/propose-transaction.dto.entity';
 import { proposeTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { TransactionVerifierHelper } from '#/modules/transactions/routes/helpers/transaction-verifier.helper';
-
-const mockConfigurationService = vi.mocked({
-  getOrThrow: vi.fn(),
-} as MockedObject<IConfigurationService>);
 
 const mockDelegatesRepository = vi.mocked({
   getDelegates: vi.fn(),
@@ -44,26 +40,21 @@ const mockContractsRepository = vi.mocked({
   isTrustedForDelegateCall: vi.fn(),
 } as MockedObject<IContractsRepository>);
 
+const SIGNATURE_TYPES_EXCEPT_ETH_SIGN = Object.values(SignatureType).filter(
+  (signatureType) => signatureType !== SignatureType.EthSign,
+);
+
 describe('TransactionVerifierHelper', () => {
   let target: TransactionVerifierHelper;
-
-  function initTarget(config: typeof configuration): void {
-    mockConfigurationService.getOrThrow.mockImplementation((key) => {
-      return get(config(), key);
-    });
-
-    target = new TransactionVerifierHelper(
-      mockConfigurationService,
-      mockDelegatesRepository,
-      mockLoggingRepository,
-      mockContractsRepository,
-    );
-  }
 
   beforeEach(() => {
     vi.resetAllMocks();
 
-    initTarget(configuration);
+    target = new TransactionVerifierHelper(
+      mockDelegatesRepository,
+      mockLoggingRepository,
+      mockContractsRepository,
+    );
   });
 
   describe('verifyApiTransaction', () => {
@@ -678,64 +669,195 @@ describe('TransactionVerifierHelper', () => {
       expect(mockLoggingRepository.error).not.toHaveBeenCalled();
     });
 
-    it('should allow a transaction from a delegate', async () => {
-      const chainId = faker.string.numeric();
-      const [delegate, ...signers] = Array.from(
-        { length: faker.number.int({ min: 2, max: 5 }) },
-        () => {
-          const privateKey = generatePrivateKey();
-          return privateKeyToAccount(privateKey);
-        },
-      );
-      const safe = safeBuilder()
-        .with(
-          'owners',
-          signers.map((s) => s.address),
-        )
-        .build();
-      const transaction = await multisigTransactionBuilder()
-        .with('safe', safe.address)
-        .with('nonce', safe.nonce)
-        .with('operation', Operation.CALL)
-        .buildWithConfirmations({
-          chainId,
-          signers: faker.helpers.arrayElements(signers, {
-            min: 1,
-            max: signers.length,
-          }),
-          safe,
+    describe('from a delegate', () => {
+      /** A proposal signed and sent by a delegate that is not an owner. */
+      async function proposalFromDelegate(): Promise<{
+        chainId: string;
+        safe: Safe;
+        proposal: ProposeTransactionDto;
+        transaction: MultisigTransaction;
+      }> {
+        const chainId = faker.string.numeric();
+        const [delegate, ...signers] = Array.from(
+          { length: faker.number.int({ min: 2, max: 5 }) },
+          () => {
+            const privateKey = generatePrivateKey();
+            return privateKeyToAccount(privateKey);
+          },
+        );
+        const safe = safeBuilder()
+          .with(
+            'owners',
+            signers.map((s) => s.address),
+          )
+          .build();
+        const transaction = await multisigTransactionBuilder()
+          .with('safe', safe.address)
+          .with('nonce', safe.nonce)
+          .with('operation', Operation.CALL)
+          .buildWithConfirmations({
+            chainId,
+            signers: faker.helpers.arrayElements(signers, {
+              min: 1,
+              max: signers.length,
+            }),
+            safe,
+          });
+        const signature = await getSignature({
+          signer: delegate,
+          hash: transaction.safeTxHash,
+          signatureType: SignatureType.Eoa,
         });
-      const signature = await getSignature({
-        signer: delegate,
-        hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
-      });
-      const proposal = proposeTransactionDtoBuilder()
-        .with('to', transaction.to)
-        .with('value', transaction.value)
-        .with('data', transaction.data)
-        .with('nonce', transaction.nonce.toString())
-        .with('operation', transaction.operation)
-        .with('safeTxGas', transaction.safeTxGas!.toString())
-        .with('baseGas', transaction.baseGas!.toString())
-        .with('gasPrice', transaction.gasPrice as string)
-        .with('gasToken', transaction.gasToken as Address)
-        .with('refundReceiver', transaction.refundReceiver)
-        .with('safeTxHash', transaction.safeTxHash)
-        .with('sender', delegate.address)
-        .with('signature', signature)
-        .build();
-      mockDelegatesRepository.getDelegates.mockResolvedValue(
-        pageBuilder<Delegate>()
-          .with('results', [
-            delegateBuilder().with('delegate', delegate.address).build(),
-          ])
-          .build(),
-      );
+        const proposal = proposeTransactionDtoBuilder()
+          .with('to', transaction.to)
+          .with('value', transaction.value)
+          .with('data', transaction.data)
+          .with('nonce', transaction.nonce.toString())
+          .with('operation', transaction.operation)
+          .with('safeTxGas', transaction.safeTxGas!.toString())
+          .with('baseGas', transaction.baseGas!.toString())
+          .with('gasPrice', transaction.gasPrice as string)
+          .with('gasToken', transaction.gasToken as Address)
+          .with('refundReceiver', transaction.refundReceiver)
+          .with('safeTxHash', transaction.safeTxHash)
+          .with('sender', delegate.address)
+          .with('signature', signature)
+          .build();
 
-      await expect(
-        target.verifyProposal({ chainId, safe, proposal, transaction }),
-      ).resolves.not.toThrow();
+        return { chainId, safe, proposal, transaction };
+      }
+
+      function registration(delegate: Address, delegator: Address): Delegate {
+        return delegateBuilder()
+          .with('delegate', delegate)
+          .with('delegator', delegator)
+          .build();
+      }
+
+      function withRegistrations(registrations: Array<Delegate>): void {
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>().with('results', registrations).build(),
+        );
+      }
+
+      /** Reports the sender of {@link proposal} as delegated by {@link delegator}. */
+      function withDelegator(
+        proposal: ProposeTransactionDto,
+        delegator: Address,
+      ): void {
+        withRegistrations([registration(proposal.sender, delegator)]);
+      }
+
+      it('should allow a transaction from a delegate of an owner', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          faker.helpers.arrayElement(args.safe.owners),
+        );
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+
+        expect(mockLoggingRepository.error).not.toHaveBeenCalled();
+      });
+
+      it('should read the registrations of the sender on the Safe', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          faker.helpers.arrayElement(args.safe.owners),
+        );
+
+        await target.verifyProposal(args);
+
+        expect(mockDelegatesRepository.getDelegates).toHaveBeenCalledWith({
+          chainId: args.chainId,
+          safeAddress: args.safe.address,
+          delegate: args.proposal.sender,
+        });
+      });
+
+      it('should allow a sender registered by an owner and by a non-owner', async () => {
+        const args = await proposalFromDelegate();
+        withRegistrations([
+          registration(
+            args.proposal.sender,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+          registration(
+            args.proposal.sender,
+            faker.helpers.arrayElement(args.safe.owners),
+          ),
+        ]);
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+      });
+
+      it('should throw if only another delegate is registered by an owner', async () => {
+        const args = await proposalFromDelegate();
+        withRegistrations([
+          registration(
+            args.proposal.sender,
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+          registration(
+            getAddress(faker.finance.ethereumAddress()),
+            faker.helpers.arrayElement(args.safe.owners),
+          ),
+        ]);
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
+      });
+
+      it('should allow a transaction from a delegate of an owner regardless of address case', async () => {
+        const args = await proposalFromDelegate();
+        // Lowercase is not the checksummed form, cast as the schema would not emit it.
+        const lowercaseOwner = faker.helpers
+          .arrayElement(args.safe.owners)
+          .toLowerCase() as Address;
+        withDelegator(args.proposal, lowercaseOwner);
+
+        await expect(target.verifyProposal(args)).resolves.not.toThrow();
+      });
+
+      it('should throw and log if the delegator of the delegate is not an owner', async () => {
+        const args = await proposalFromDelegate();
+        withDelegator(
+          args.proposal,
+          getAddress(faker.finance.ethereumAddress()),
+        );
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
+
+        expect(mockLoggingRepository.error).toHaveBeenCalledTimes(1);
+        expect(mockLoggingRepository.error).toHaveBeenNthCalledWith(1, {
+          event: 'Recovered address does not match signer',
+          chainId: args.chainId,
+          safeAddress: args.safe.address,
+          safeVersion: args.safe.version,
+          safeTxHash: args.transaction.safeTxHash,
+          signerAddress: args.proposal.sender,
+          signature: args.proposal.signature,
+          type: 'TRANSACTION_VALIDITY',
+          source: 'PROPOSAL',
+        });
+      });
+
+      it('should throw if the delegator stopped being an owner', async () => {
+        const args = await proposalFromDelegate();
+        const formerOwner = faker.helpers.arrayElement(args.safe.owners);
+        withDelegator(args.proposal, formerOwner);
+        args.safe.owners = args.safe.owners.filter(
+          (owner) => owner !== formerOwner,
+        );
+
+        await expect(target.verifyProposal(args)).rejects.toThrow(
+          new HttpExceptionNoLog('Invalid signature', 422),
+        );
+      });
     });
 
     it('should throw if the nonce is below that of the Safe', async () => {
@@ -789,17 +911,6 @@ describe('TransactionVerifierHelper', () => {
     });
 
     it('should allow trusted delegate calls', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            trustedDelegateCall: true,
-          },
-        };
-      };
-      initTarget(testConfiguration);
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -850,82 +961,7 @@ describe('TransactionVerifierHelper', () => {
       expect(mockLoggingRepository.error).not.toHaveBeenCalled();
     });
 
-    it('should throw for delegate calls by default', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            trustedDelegateCall: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
-      const chainId = faker.string.numeric();
-      const signers = Array.from(
-        { length: faker.number.int({ min: 1, max: 5 }) },
-        () => {
-          const privateKey = generatePrivateKey();
-          return privateKeyToAccount(privateKey);
-        },
-      );
-      const safe = safeBuilder()
-        .with(
-          'owners',
-          signers.map((s) => s.address),
-        )
-        .build();
-      const transaction = await multisigTransactionBuilder()
-        .with('safe', safe.address)
-        .with('nonce', safe.nonce)
-        .with('operation', Operation.DELEGATE)
-        .buildWithConfirmations({
-          chainId,
-          signers: faker.helpers.arrayElements(signers, {
-            min: 1,
-            max: signers.length,
-          }),
-          safe,
-        });
-      const proposal = proposeTransactionDtoBuilder()
-        .with('to', transaction.to)
-        .with('value', transaction.value)
-        .with('data', transaction.data)
-        .with('nonce', transaction.nonce.toString())
-        .with('operation', transaction.operation)
-        .with('safeTxGas', transaction.safeTxGas!.toString())
-        .with('baseGas', transaction.baseGas!.toString())
-        .with('gasPrice', transaction.gasPrice as string)
-        .with('gasToken', transaction.gasToken as Address)
-        .with('refundReceiver', transaction.refundReceiver)
-        .with('safeTxHash', transaction.safeTxHash)
-        .with('sender', transaction.confirmations![0].owner)
-        .with('signature', transaction.confirmations![0].signature)
-        .build();
-      mockContractsRepository.isTrustedForDelegateCall.mockResolvedValue(true);
-
-      await expect(
-        target.verifyProposal({ chainId, safe, proposal, transaction }),
-      ).rejects.toThrow(
-        new HttpExceptionNoLog('Delegate call is disabled', 422),
-      );
-
-      expect(mockLoggingRepository.error).not.toHaveBeenCalled();
-    });
-
-    it('should throw for untrusted delegate calls if only trusted delegate calls are enabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            trustedDelegateCall: true,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for untrusted delegate calls', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -978,18 +1014,7 @@ describe('TransactionVerifierHelper', () => {
       expect(mockLoggingRepository.error).not.toHaveBeenCalled();
     });
 
-    it('should throw for delegate calls when the contract cannot be found and only trusted delegate calls are enabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            trustedDelegateCall: true,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for delegate calls when the contract cannot be found', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -1390,18 +1415,7 @@ describe('TransactionVerifierHelper', () => {
       },
     );
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -1454,17 +1468,6 @@ describe('TransactionVerifierHelper', () => {
     });
 
     it('should not throw if the eth_sign signature is an existing signature', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 2, max: 5 }) },
@@ -1585,7 +1588,9 @@ describe('TransactionVerifierHelper', () => {
       const signature = await getSignature({
         signer: sender,
         hash: transaction.safeTxHash,
-        signatureType: faker.helpers.enumValue(SignatureType),
+        signatureType: faker.helpers.arrayElement(
+          SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+        ),
       });
       const proposal = proposeTransactionDtoBuilder()
         .with('to', transaction.to)
@@ -1688,7 +1693,7 @@ describe('TransactionVerifierHelper', () => {
   });
 
   describe('verifyConfirmation', () => {
-    it.each(Object.values(SignatureType))(
+    it.each(SIGNATURE_TYPES_EXCEPT_ETH_SIGN)(
       'should allow a transaction with %s signature',
       async (signatureType) => {
         const chainId = faker.string.numeric();
@@ -2121,18 +2126,7 @@ describe('TransactionVerifierHelper', () => {
       },
     );
 
-    it('should throw if eth_sign is disabled', async () => {
-      const defaultConfiguration = configuration();
-      const testConfiguration = (): ReturnType<typeof configuration> => {
-        return {
-          ...defaultConfiguration,
-          features: {
-            ...defaultConfiguration.features,
-            ethSign: false,
-          },
-        };
-      };
-      initTarget(testConfiguration);
+    it('should throw for an eth_sign signature', async () => {
       const chainId = faker.string.numeric();
       const signers = Array.from(
         { length: faker.number.int({ min: 1, max: 5 }) },
@@ -2247,6 +2241,9 @@ describe('TransactionVerifierHelper', () => {
             max: signers.length,
           }),
           safe,
+          signatureType: faker.helpers.arrayElement(
+            SIGNATURE_TYPES_EXCEPT_ETH_SIGN,
+          ),
         });
 
       expect(() => {

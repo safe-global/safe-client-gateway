@@ -52,11 +52,6 @@ describe('SpacesController', () => {
           },
         },
       },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
     });
     const moduleFixture = await createTestModule({
       config: testConfiguration,
@@ -486,7 +481,7 @@ describe('SpacesController', () => {
         });
     });
 
-    it('Should return a 404 if the user declined the membership', async () => {
+    it('Should return a 403 if the user declined the membership', async () => {
       const adminAuthPayloadDto = siweAuthPayloadDtoBuilder().build();
       const adminAccessToken = jwtService.sign(adminAuthPayloadDto);
       const memberAuthPayloadDto = siweAuthPayloadDtoBuilder().build();
@@ -528,15 +523,14 @@ describe('SpacesController', () => {
       await request(app.getHttpServer())
         .get(`/v1/spaces/${spaceId}`)
         .set('Cookie', [`access_token=${memberAccessToken}`])
-        .expect(404)
+        .expect(403)
         .expect({
-          statusCode: 404,
-          message: 'Workspace not found.',
-          error: 'Not Found',
+          statusCode: 403,
+          message: 'User is not a member of this workspace',
         });
     });
 
-    it('Should return a 404 if a space id does not exist', async () => {
+    it('Should return a 403 if a space id does not exist', async () => {
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
       const accessToken = jwtService.sign(authPayloadDto);
       const spaceId = faker.string.uuid();
@@ -549,15 +543,14 @@ describe('SpacesController', () => {
       await request(app.getHttpServer())
         .get(`/v1/spaces/${spaceId}`)
         .set('Cookie', [`access_token=${accessToken}`])
-        .expect(404)
+        .expect(403)
         .expect({
-          statusCode: 404,
-          message: 'Workspace not found.',
-          error: 'Not Found',
+          statusCode: 403,
+          message: 'User is not a member of this workspace',
         });
     });
 
-    it('Should return a 404 if the user does not exist', async () => {
+    it('Should return a 403 if the user does not exist', async () => {
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
       const accessToken = jwtService.sign(authPayloadDto);
       const spaceId = faker.string.uuid();
@@ -565,11 +558,10 @@ describe('SpacesController', () => {
       await request(app.getHttpServer())
         .get(`/v1/spaces/${spaceId}`)
         .set('Cookie', [`access_token=${accessToken}`])
-        .expect(404)
+        .expect(403)
         .expect({
-          statusCode: 404,
-          message: 'User not found.',
-          error: 'Not Found',
+          statusCode: 403,
+          message: 'User is not a member of this workspace',
         });
     });
 

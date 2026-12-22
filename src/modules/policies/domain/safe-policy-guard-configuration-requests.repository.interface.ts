@@ -40,6 +40,16 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     safes: ReadonlyArray<SafeRef>;
   }): Promise<Array<SafePolicyGuardConfiguration>>;
 
+  /**
+   * The configurations stored under {@link args.root} for a Safe in one Space,
+   * or `null` when that Space stores none for it.
+   */
+  findByRoot(args: {
+    spaceId: number;
+    safe: SafeRef;
+    root: Hex;
+  }): Promise<SafePolicyGuardConfiguration | null>;
+
   /** Deletes the request stored under {@link args.root} for a Safe in a Space. */
   delete(args: { spaceId: number; safe: SafeRef; root: Hex }): Promise<void>;
 }

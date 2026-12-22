@@ -24,6 +24,7 @@ import type { FeatureKey } from '#/modules/entitlements/domain/entities/feature.
 import {
   FeatureType,
   isFeatureKey,
+  isInternalFeatureKey,
 } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { FeatureGrant } from '#/modules/entitlements/domain/entities/feature-grant.entity';
 import { CachedGrantsSchema } from '#/modules/entitlements/domain/entities/feature-grant.entity';
@@ -550,7 +551,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
         const effective = effectiveEntitlement({
           feature,
           purchased: purchased.get(feature.id),
-          hasActiveSubscription: activeSubscription !== null,
+          subscription: activeSubscription,
         });
         return [
           feature.key,
@@ -884,7 +885,7 @@ export class EntitlementsService implements IEntitlementEnforcement {
     const effective = effectiveEntitlement({
       feature,
       purchased: args.purchased,
-      hasActiveSubscription: activeSubscription !== null,
+      subscription: activeSubscription,
     });
 
     switch (feature.type) {
@@ -1041,13 +1042,14 @@ export class EntitlementsService implements IEntitlementEnforcement {
 
   /**
    * Logs the keys {@link toEntitlementsResponse} leaves out, once for however
-   * many workspaces were resolved: they all read the same catalog.
+   * many workspaces were resolved: they all read the same catalog. Internal
+   * keys are skipped: leaving them out is intended.
    */
   private warnUnpublished(resolved: Iterable<ResolvedEntitlements>): void {
     const unpublished = new Set<string>();
     for (const { entitlements } of resolved) {
       for (const { feature } of entitlements) {
-        if (!isFeatureKey(feature)) {
+        if (!(isFeatureKey(feature) || isInternalFeatureKey(feature))) {
           unpublished.add(feature);
         }
       }

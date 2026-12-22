@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 
 export const CacheService = Symbol('ICacheService');
@@ -21,6 +22,23 @@ export interface ICacheService {
   ): Promise<boolean>;
 
   hGet(cacheDir: CacheDir): Promise<string | null>;
+
+  /**
+   * Atomically increments the counter at `cacheDir` unless it is already at
+   * `limit`. The expiry is set only when the hash has none, so the window is
+   * fixed from the first increment rather than extended by later ones.
+   */
+  hIncrementIfBelow(
+    cacheDir: CacheDir,
+    limit: number,
+    expireTimeSeconds: number,
+  ): Promise<BoundedIncrement>;
+
+  /**
+   * Atomically decrements the counter at `cacheDir` when it is above zero,
+   * keeping its expiry. A missing counter is left missing.
+   */
+  hDecrementIfPositive(cacheDir: CacheDir): Promise<void>;
 
   deleteByKey(key: string): Promise<number>;
 

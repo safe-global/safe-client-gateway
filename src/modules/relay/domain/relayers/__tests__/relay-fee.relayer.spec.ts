@@ -27,8 +27,6 @@ const mockLoggingService = vi.mocked({
 
 const mockRelayApi = vi.mocked({
   relay: vi.fn(),
-  getRelayCount: vi.fn(),
-  setRelayCount: vi.fn(),
 } as MockedObject<IRelayApi>);
 
 const mockFeeServiceApi = vi.mocked({

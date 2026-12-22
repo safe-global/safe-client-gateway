@@ -28,6 +28,7 @@ import { MIN_TOKEN_LIFETIME_SECONDS } from '#/modules/auth/utils/token-expiratio
 import { siweMessageBuilder } from '#/modules/siwe/domain/entities/__tests__/siwe-message.builder';
 import { TestUsersModule } from '#/modules/users/__tests__/test.users.module';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
+import { UsersRepositoryModule } from '#/modules/users/domain/users-repository.module';
 import { UsersModule } from '#/modules/users/users.module';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
 
@@ -65,6 +66,10 @@ describe('AuthController', () => {
           originalModule: UsersModule,
           testModule: TestUsersModule,
         },
+        {
+          originalModule: UsersRepositoryModule,
+          testModule: TestUsersModule,
+        },
       ],
     });
 
@@ -99,10 +104,6 @@ describe('AuthController', () => {
       auth: {
         ...defaultConfiguration.auth,
         maxValidityPeriodSeconds: getMaxValidityPeriodSeconds(),
-      },
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
       },
     });
 
@@ -193,10 +194,6 @@ describe('AuthController', () => {
           ...defaultConfiguration.auth,
           maxValidityPeriodSeconds: getMaxValidityPeriodSeconds(),
         },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
-        },
       });
 
       await initApp(testConfiguration);
@@ -286,6 +283,37 @@ describe('AuthController', () => {
         });
       // Nonce deleted
       await expect(cacheService.hGet(cacheDir)).resolves.toBeNull();
+    });
+
+    it('should issue at most one access token for concurrent verifications of a nonce', async () => {
+      const signer = privateKeyToAccount(generatePrivateKey());
+      const nonceResponse = await request(app.getHttpServer()).get(
+        '/v1/auth/nonce',
+      );
+      const message = createSiweMessage(
+        siweMessageBuilder()
+          .with('address', signer.address)
+          .with('nonce', nonceResponse.body.nonce)
+          .with('expirationTime', getAcceptedExpirationTime())
+          .build(),
+      );
+      const signature = await signer.signMessage({ message });
+
+      const responses = await Promise.all(
+        Array.from({ length: faker.number.int({ min: 2, max: 5 }) }, () =>
+          request(app.getHttpServer())
+            .post('/v1/auth/verify')
+            .send({ message, signature }),
+        ),
+      );
+
+      expect(responses.map(({ status }) => status).sort()).toStrictEqual([
+        200,
+        ...Array.from({ length: responses.length - 1 }, () => 401),
+      ]);
+      expect(
+        responses.filter(({ headers }) => headers['set-cookie']),
+      ).toHaveLength(1);
     });
 
     it('should not verify a signer if using an unsigned nonce', async () => {
@@ -454,8 +482,8 @@ describe('AuthController', () => {
             statusCode: 401,
           });
         });
-      // Nonce remains as SiWe message is expired, not the nonce
-      await expect(cacheService.hGet(cacheDir)).resolves.toBe(nonce);
+      // Nonce deleted
+      await expect(cacheService.hGet(cacheDir)).resolves.toBeNull();
     });
 
     it('should not verify a signer if the message expired within the clock-skew tolerance', async () => {
@@ -610,10 +638,6 @@ describe('AuthController', () => {
             min: 60,
             max: 60 * 1_000,
           }),
-        },
-        features: {
-          ...defaultConfiguration.features,
-          auth: true,
         },
       });
       await initApp(testConfiguration);
@@ -862,6 +886,21 @@ describe('AuthController', () => {
       await request(app.getHttpServer())
         .post('/v1/auth/logout/redirect')
         .send({ redirect_url: 'https://evil.com' })
+        .expect(400);
+    });
+
+    it('should return 400 for a redirect_url with credentials on the post-login origin', async () => {
+      const configService: IConfigurationService = app.get(
+        IConfigurationService,
+      );
+      const { protocol, host } = new URL(
+        configService.getOrThrow<string>('auth.postLoginRedirectUri'),
+      );
+      const redirectUrl = `${protocol}//${faker.internet.username()}:${faker.internet.password()}@${host}/${faker.word.noun()}`;
+
+      await request(app.getHttpServer())
+        .post('/v1/auth/logout/redirect')
+        .send({ redirect_url: redirectUrl })
         .expect(400);
     });
   });

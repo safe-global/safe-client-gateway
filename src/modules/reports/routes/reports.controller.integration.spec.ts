@@ -94,8 +94,6 @@ describe('ReportsController', () => {
         },
         features: {
           ...defaultConfiguration.features,
-          auth: true,
-          users: true,
           // No Zerion: a live fetch of a Workspace without Safes needs no
           // network.
           zerion: false,

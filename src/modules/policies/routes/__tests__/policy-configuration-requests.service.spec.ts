@@ -11,6 +11,7 @@ import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity'
 import type { IEntitlementEnforcement } from '#/modules/entitlements/domain/entitlement-enforcement.interface';
 import { FeatureNotGrantedError } from '#/modules/entitlements/domain/errors/feature-not-granted.error';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
+import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerResponseBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import type { PolicyIndexerConfigurationRoot } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -39,8 +40,11 @@ const POLICY_ENGINE_CHAIN_ID = faker.helpers.arrayElement([
 const KNOWN_POLICY = faker.helpers.arrayElement(
   getPolicyContracts(POLICY_ENGINE_CHAIN_ID),
 );
-/** Gnosis Chain, which has no policy engine. */
-const NON_POLICY_ENGINE_CHAIN_ID = '100';
+/** No chain has an ID this long, so it has no policy engine. */
+const NON_POLICY_ENGINE_CHAIN_ID = faker.string.numeric({
+  length: 20,
+  allowLeadingZeros: false,
+});
 
 describe('PolicyConfigurationRequestsService', () => {
   const configurationRequestsRepository: MockedObject<ISafePolicyGuardConfigurationRequestsRepository> =
@@ -48,6 +52,7 @@ describe('PolicyConfigurationRequestsService', () => {
       create: vi.fn(),
       exists: vi.fn(),
       findRootsBySafe: vi.fn(),
+      findByRoot: vi.fn(),
       findBySafes: vi.fn(),
       delete: vi.fn(),
     };
@@ -527,6 +532,85 @@ describe('PolicyConfigurationRequestsService', () => {
           message: 'Could not read the configuration roots of a Safe',
         }),
       );
+    });
+  });
+
+  describe('get', () => {
+    const stored = safePolicyGuardConfigurationBuilder()
+      .with('chainId', safe.chainId)
+      .with('safeAddress', safe.address)
+      .build();
+
+    beforeEach(() => {
+      configurationRequestsRepository.findByRoot.mockResolvedValue(stored);
+    });
+
+    it('should return the configurations stored behind a root, matching it lower-cased', async () => {
+      const upperCased: Hex = `0x${stored.root.slice(2).toUpperCase()}`;
+
+      await expect(
+        target.get({ ...request, root: upperCased }),
+      ).resolves.toStrictEqual({
+        root: stored.root,
+        configurations: stored.configurations,
+      });
+      expect(configurationRequestsRepository.findByRoot).toHaveBeenCalledWith({
+        spaceId,
+        safe,
+        root: stored.root,
+      });
+    });
+
+    it('should reject a root that is not stored', async () => {
+      const root = configurationRoot([policyConfigurationBuilder().build()]);
+      configurationRequestsRepository.findByRoot.mockResolvedValue(null);
+
+      await expect(target.get({ ...request, root })).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'No configuration request is stored for this root',
+          HttpStatus.NOT_FOUND,
+        ),
+      );
+    });
+
+    it('should reject a caller who is not a member of the space, before reading anything', async () => {
+      membersRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        target.get({ ...request, root: stored.root }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'User is not a member of this workspace',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(spaceSafesRepository.existsInSpace).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.findByRoot).not.toHaveBeenCalled();
+    });
+
+    it('should reject a Safe that is not in the space, before reading anything', async () => {
+      spaceSafesRepository.existsInSpace.mockResolvedValue(false);
+
+      await expect(
+        target.get({ ...request, root: stored.root }),
+      ).rejects.toThrow(
+        new HttpExceptionNoLog(
+          'Safe is not in this workspace',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(configurationRequestsRepository.findByRoot).not.toHaveBeenCalled();
+    });
+
+    it('should only read: no plan check, no upstream call, no write', async () => {
+      await target.get({ ...request, root: stored.root });
+
+      expect(entitlements.assertFeatureGranted).not.toHaveBeenCalled();
+      expect(policyIndexerRepository.getState).not.toHaveBeenCalled();
+      expect(verifier.verify).not.toHaveBeenCalled();
+      expect(verifier.assertDiscardable).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+      expect(configurationRequestsRepository.delete).not.toHaveBeenCalled();
     });
   });
 

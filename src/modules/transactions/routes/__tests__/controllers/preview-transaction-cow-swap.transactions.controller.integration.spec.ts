@@ -35,7 +35,10 @@ import { erc20TransferEncoder } from '#/modules/relay/domain/contracts/__tests__
 import { safeBuilder } from '#/modules/safe/domain/entities/__tests__/safe.builder';
 import { Operation } from '#/modules/safe/domain/entities/operation.entity';
 import { setPreSignatureEncoder } from '#/modules/swaps/domain/contracts/__tests__/encoders/gp-v2-encoder.builder';
-import { orderBuilder } from '#/modules/swaps/domain/entities/__tests__/order.builder';
+import {
+  orderBuilder,
+  toJson as orderToJson,
+} from '#/modules/swaps/domain/entities/__tests__/order.builder';
 import { tokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
 import { previewTransactionDtoBuilder } from '#/modules/transactions/routes/entities/__tests__/preview-transaction.dto.builder';
 import { GPv2OrderHelper } from '#/modules/transactions/routes/helpers/gp-v2-order.helper';
@@ -131,7 +134,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-          return Promise.resolve({ data: rawify(order), status: 200 });
+          return Promise.resolve({
+            data: rawify(orderToJson(order)),
+            status: 200,
+          });
         }
         if (
           url === `${chain.transactionService}/api/v1/tokens/${order.buyToken}/`
@@ -287,7 +293,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-          return Promise.resolve({ data: rawify(order), status: 200 });
+          return Promise.resolve({
+            data: rawify(orderToJson(order)),
+            status: 200,
+          });
         }
         if (
           url === `${chain.transactionService}/api/v1/tokens/${order.buyToken}/`
@@ -307,7 +316,8 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
         }
         if (
           url ===
-          `${dataDecoderUrl}/api/v1/contracts/${contractResponse.address}`
+            `${dataDecoderUrl}/api/v1/contracts/${contractResponse.address}` ||
+          url === `${dataDecoderUrl}/api/v1/contracts`
         ) {
           return Promise.resolve({
             data: rawify(contractPageResponse),
@@ -461,7 +471,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
             return Promise.resolve({ data: rawify(chain), status: 200 });
           }
           if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-            return Promise.resolve({ data: rawify(order), status: 200 });
+            return Promise.resolve({
+              data: rawify(orderToJson(order)),
+              status: 200,
+            });
           }
           if (
             url === `${chain.transactionService}/api/v1/safes/${safe.address}/`
@@ -591,7 +604,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-          return Promise.resolve({ data: rawify(order), status: 200 });
+          return Promise.resolve({
+            data: rawify(orderToJson(order)),
+            status: 200,
+          });
         }
         if (
           url === `${chain.transactionService}/api/v1/tokens/${order.buyToken}/`
@@ -669,7 +685,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-          return Promise.resolve({ data: rawify(order), status: 200 });
+          return Promise.resolve({
+            data: rawify(orderToJson(order)),
+            status: 200,
+          });
         }
         if (
           url === `${chain.transactionService}/api/v1/tokens/${order.buyToken}/`
@@ -750,7 +769,10 @@ describe('Preview transaction - CoW Swap - Transactions Controller', () => {
           return Promise.resolve({ data: rawify(chain), status: 200 });
         }
         if (url === `${swapsApiUrl}/api/v1/orders/${order.uid}`) {
-          return Promise.resolve({ data: rawify(order), status: 200 });
+          return Promise.resolve({
+            data: rawify(orderToJson(order)),
+            status: 200,
+          });
         }
         if (
           url === `${chain.transactionService}/api/v1/tokens/${order.buyToken}/`
