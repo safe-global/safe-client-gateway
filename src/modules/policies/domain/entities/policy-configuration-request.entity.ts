@@ -7,8 +7,9 @@ import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 import { UuidSchema } from '#/validation/entities/schemas/uuid.schema';
 
 /**
- * The `Configuration[]` behind a delayed configuration root, stored per Space
- * and Safe. Rows are immutable, hence no `updatedAt`.
+ * The `Configuration[]` behind a delayed configuration root, stored per Space,
+ * Safe and Safe transaction. Rows are immutable, hence no `updatedAt`.
+ * `safeTxHash` is null for rows stored before it was kept.
  */
 export const PolicyConfigurationRequestSchema = RowSchema.omit({
   updatedAt: true,
@@ -17,6 +18,7 @@ export const PolicyConfigurationRequestSchema = RowSchema.omit({
   spaceId: z.number().int(),
   chainId: SafeRefSchema.shape.chainId,
   safeAddress: SafeRefSchema.shape.address,
+  safeTxHash: HexSchema.nullable(),
   root: HexSchema,
   configurations: PolicyConfigurationsSchema,
   createdBy: z.number().int(),

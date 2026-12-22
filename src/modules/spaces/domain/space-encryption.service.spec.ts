@@ -439,6 +439,19 @@ describe('SpaceEncryptionService', () => {
     });
   });
 
+  it('encrypts and indexes the safeTxHash of a policy configuration request', async () => {
+    const hash = faker.string.hexadecimal({ length: 64, casing: 'lower' });
+
+    await expect(
+      target.encryptPolicyRequestSafeTxHash(spaceId, hash),
+    ).resolves.toBe(`enc:${hash}`);
+    expect(fieldCryptoService.encrypt).toHaveBeenCalledExactlyOnceWith(hash, {
+      spaceId: String(spaceId),
+    });
+    expect(target.policyRequestSafeTxHashIndex(hash)).toBe('index-token');
+    expect(fieldCryptoService.blindIndex).toHaveBeenCalledExactlyOnceWith(hash);
+  });
+
   describe('transaction notes', () => {
     const transactionNote = (): {
       safeAddress: string;

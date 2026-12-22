@@ -11,28 +11,38 @@ export const ISafePolicyGuardConfigurationRequestsRepository = Symbol(
 export interface ISafePolicyGuardConfigurationRequestsRepository {
   /**
    * Stores the configurations of a request for a Safe in a Space, keyed by
-   * root. Storing a stored root again is a no-op. The caller must have
-   * verified that `root` is the hash of `configurations`, and enforce the
+   * Safe transaction and root. Storing both again is a no-op. The caller must
+   * have verified that `root` is the hash of `configurations`, and enforce the
    * per-Safe cap.
    */
   create(
-    args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt'>,
+    args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt'> & {
+      safeTxHash: Hex;
+    },
   ): Promise<void>;
 
-  /** The roots stored for {@link args.safe} in one Space. */
+  /** Whether a Safe in a Space has {@link args.root} stored for {@link args.safeTxHash}. */
+  exists(args: {
+    spaceId: number;
+    safe: SafeRef;
+    safeTxHash: Hex;
+    root: Hex;
+  }): Promise<boolean>;
+
+  /** The distinct roots stored for {@link args.safe} in one Space. */
   findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
   }): Promise<Array<Hex>>;
 
-  /** The configurations stored for {@link args.safes} in one Space, oldest first. */
+  /** The first request per root of {@link args.safes} in one Space, oldest first. */
   findBySafes(args: {
     spaceId: number;
     safes: ReadonlyArray<SafeRef>;
   }): Promise<Array<SafePolicyGuardConfiguration>>;
 
   /**
-   * The configurations stored under {@link args.root} for a Safe in one Space,
+   * The first request stored under {@link args.root} for a Safe in one Space,
    * or `null` when that Space stores none for it.
    */
   findByRoot(args: {
@@ -41,6 +51,6 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     root: Hex;
   }): Promise<SafePolicyGuardConfiguration | null>;
 
-  /** Deletes the request stored under {@link args.root} for a Safe in a Space. */
+  /** Deletes every request stored under {@link args.root} for a Safe in a Space. */
   delete(args: { spaceId: number; safe: SafeRef; root: Hex }): Promise<void>;
 }

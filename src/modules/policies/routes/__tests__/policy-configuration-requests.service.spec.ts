@@ -50,6 +50,7 @@ describe('PolicyConfigurationRequestsService', () => {
   const configurationRequestsRepository: MockedObject<ISafePolicyGuardConfigurationRequestsRepository> =
     {
       create: vi.fn(),
+      exists: vi.fn(),
       findRootsBySafe: vi.fn(),
       findByRoot: vi.fn(),
       findBySafes: vi.fn(),
@@ -129,6 +130,7 @@ describe('PolicyConfigurationRequestsService', () => {
     membersRepository.findOne.mockResolvedValue(memberBuilder().build());
     spaceSafesRepository.existsInSpace.mockResolvedValue(true);
     configurationRequestsRepository.create.mockResolvedValue();
+    configurationRequestsRepository.exists.mockResolvedValue(false);
     configurationRequestsRepository.findRootsBySafe.mockResolvedValue([]);
     policyIndexerRepository.getState.mockResolvedValue(
       policyIndexerResponseBuilder().build(),
@@ -157,6 +159,7 @@ describe('PolicyConfigurationRequestsService', () => {
       spaceId,
       chainId: safe.chainId,
       safeAddress: safe.address,
+      safeTxHash: payload.safeTxHash,
       root: rootOf(payload),
       configurations: payload.configurations,
       createdBy: userId,
@@ -176,11 +179,9 @@ describe('PolicyConfigurationRequestsService', () => {
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
   });
 
-  it('should accept a stored root again without verifying it', async () => {
+  it('should accept a stored transaction and root again without verifying it', async () => {
     const payload = validPayload();
-    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-      rootOf(payload),
-    ]);
+    configurationRequestsRepository.exists.mockResolvedValue(true);
     verifier.verify.mockRejectedValue(
       new HttpExceptionNoLog(
         'The Safe transaction can no longer be executed',
@@ -191,8 +192,26 @@ describe('PolicyConfigurationRequestsService', () => {
     await expect(target.create({ ...request, payload })).resolves.toStrictEqual(
       { root: rootOf(payload) },
     );
+    expect(configurationRequestsRepository.exists).toHaveBeenCalledWith({
+      spaceId,
+      safe,
+      safeTxHash: payload.safeTxHash,
+      root: rootOf(payload),
+    });
     expect(verifier.verify).not.toHaveBeenCalled();
     expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('should verify and store another transaction of a stored root', async () => {
+    const payload = validPayload();
+    configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
+      rootOf(payload),
+    ]);
+
+    await target.create({ ...request, payload });
+
+    expect(verifier.verify).toHaveBeenCalledOnce();
+    expect(configurationRequestsRepository.create).toHaveBeenCalledOnce();
   });
 
   it('should store the removal of a policy', async () => {
@@ -420,12 +439,10 @@ describe('PolicyConfigurationRequestsService', () => {
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     });
 
-    it('should accept a stored root again at the maximum', async () => {
+    it('should accept a stored transaction and root again at the maximum', async () => {
       const payload = validPayload();
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        rootOf(payload),
-        ...fillCap().slice(1),
-      ]);
+      fillCap();
+      configurationRequestsRepository.exists.mockResolvedValue(true);
 
       await expect(
         target.create({ ...request, payload }),

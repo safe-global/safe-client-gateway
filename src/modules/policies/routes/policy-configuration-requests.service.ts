@@ -71,8 +71,8 @@ export class PolicyConfigurationRequestsService {
   /**
    * Stores the configurations of a request once an owner backs their root: a
    * Safe transaction requesting it on the Safe's policy guard, signed by a
-   * current owner. Re-submitting a stored root is a no-op. Only a workspace
-   * whose plan grants `policies` may store one (402 otherwise).
+   * current owner. Re-submitting a stored transaction and root is a no-op.
+   * Only a workspace whose plan grants `policies` may store one (402 otherwise).
    */
   public async create(
     args: SpaceSafeRequest & {
@@ -96,7 +96,13 @@ export class PolicyConfigurationRequestsService {
       spaceId: args.spaceId,
       safe: args.safe,
     });
-    if (stored.includes(root)) {
+    const isStored = await this.configurationRequestsRepository.exists({
+      spaceId: args.spaceId,
+      safe: args.safe,
+      safeTxHash: args.payload.safeTxHash,
+      root,
+    });
+    if (isStored) {
       return { root };
     }
 
@@ -111,6 +117,7 @@ export class PolicyConfigurationRequestsService {
       spaceId: args.spaceId,
       chainId: args.safe.chainId,
       safeAddress: args.safe.address,
+      safeTxHash: args.payload.safeTxHash,
       root,
       configurations: args.payload.configurations,
       createdBy: userId,

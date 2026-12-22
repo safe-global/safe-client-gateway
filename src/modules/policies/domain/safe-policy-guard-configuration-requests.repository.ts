@@ -26,7 +26,9 @@ export class SafePolicyGuardConfigurationRequestsRepository
   ) {}
 
   public async create(
-    args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
+    args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'> & {
+      safeTxHash: Hex;
+    },
   ): Promise<void> {
     const safeAddressIndex = this.spaceEncryptionService.safeAddressIndex(
       args.safeAddress,
@@ -35,6 +37,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
       args.spaceId,
       args.safeAddress,
     );
+    const safeTxHash =
+      await this.spaceEncryptionService.encryptPolicyRequestSafeTxHash(
+        args.spaceId,
+        args.safeTxHash,
+      );
 
     await this.db.transaction(async (manager) => {
       // Serialises writes per Space and Safe, so a concurrent re-submission
@@ -43,35 +50,55 @@ export class SafePolicyGuardConfigurationRequestsRepository
         `${args.spaceId}:${args.chainId}:${args.safeAddress}`,
       ]);
       const repository = manager.getRepository(PolicyConfigurationRequest);
-      const safe = this.safeMatch({ ...args, safeAddressIndex });
+      const request = this.requestMatch({
+        ...args,
+        safe: { chainId: args.chainId, address: args.safeAddress },
+      });
 
-      // Re-submitting a stored root is a no-op.
-      if (await repository.existsBy({ ...safe, root: args.root })) {
+      // Re-submitting a stored transaction and root is a no-op.
+      if (await repository.existsBy(request)) {
         return;
       }
       await repository.insert({
         ...args,
         safeAddress: safeAddress as Address,
         safeAddressIndex,
+        safeTxHash,
+        safeTxHashIndex:
+          this.spaceEncryptionService.policyRequestSafeTxHashIndex(
+            args.safeTxHash,
+          ),
       });
     });
   }
 
-  /** The roots stored for {@link args.safe} in one Space, without configurations. */
+  public async exists(args: {
+    spaceId: number;
+    safe: SafeRef;
+    safeTxHash: Hex;
+    root: Hex;
+  }): Promise<boolean> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    return await repository.existsBy(this.requestMatch(args));
+  }
+
+  /** The distinct roots stored for {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
   }): Promise<Array<Hex>> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    const rows = await repository.find({
-      select: { root: true },
-      where: this.safeRefMatch(args),
-    });
+    const rows = await repository
+      .createQueryBuilder('request')
+      .select('request.root', 'root')
+      .distinct(true)
+      .where(this.safeRefMatch(args))
+      .getRawMany<Pick<PolicyConfigurationRequest, 'root'>>();
     return rows.map(({ root }) => HexSchema.parse(root));
   }
 
   /**
-   * The configurations stored under {@link args.root} for {@link args.safe} in
+   * The first request stored under {@link args.root} for {@link args.safe} in
    * one Space, matched like {@link create} matches a Safe.
    */
   public async findByRoot(args: {
@@ -88,12 +115,13 @@ export class SafePolicyGuardConfigurationRequestsRepository
         createdAt: true,
       },
       where: { ...this.safeRefMatch(args), root: args.root },
+      order: { createdAt: 'ASC', id: 'ASC' },
     });
     return row ? this.toConfiguration(row, args.safe) : null;
   }
 
   /**
-   * The configurations stored for {@link args.safes} in one Space, oldest
+   * The first request per root of {@link args.safes} in one Space, oldest
    * first, in one query matched like {@link create} matches a Safe.
    */
   public async findBySafes(args: {
@@ -114,17 +142,33 @@ export class SafePolicyGuardConfigurationRequestsRepository
     );
 
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    const rows = await repository.find({
-      where: [...safesByKey.values()].map(({ safe, index }) =>
-        this.safeMatch({
-          spaceId: args.spaceId,
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-          safeAddressIndex: index,
-        }),
-      ),
-      order: { createdAt: 'ASC' },
-    });
+    // The address is ciphertext under encryption, so Safes match by index.
+    const safeKey = 'COALESCE(first.safeAddressIndex, first.safeAddress)';
+    const firstPerRoot = repository
+      .createQueryBuilder('first')
+      .select('first.id')
+      .distinctOn(['first.chainId', safeKey, 'first.root'])
+      .where(
+        [...safesByKey.values()].map(({ safe, index }) =>
+          this.safeMatch({
+            spaceId: args.spaceId,
+            chainId: safe.chainId,
+            safeAddress: safe.address,
+            safeAddressIndex: index,
+          }),
+        ),
+      )
+      .orderBy('first.chainId')
+      .addOrderBy(safeKey)
+      .addOrderBy('first.root')
+      .addOrderBy('first.createdAt')
+      .addOrderBy('first.id');
+    const rows = await repository
+      .createQueryBuilder('request')
+      .where(`request.id IN (${firstPerRoot.getQuery()})`)
+      .setParameters(firstPerRoot.getParameters())
+      .orderBy('request.createdAt')
+      .getMany();
 
     return rows.flatMap((row) => {
       const match = safesByKey.get(
@@ -134,7 +178,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
     });
   }
 
-  /** Deletes the request stored under {@link args.root}, matched like {@link create}. */
+  /** Deletes every request stored under {@link args.root}, matched like {@link create}. */
   public async delete(args: {
     spaceId: number;
     safe: SafeRef;
@@ -162,6 +206,24 @@ export class SafePolicyGuardConfigurationRequestsRepository
       configurations: row.configurations,
       createdAt: row.createdAt,
     });
+  }
+
+  /** Matches the row of one transaction and root, see {@link safeMatch}. */
+  private requestMatch(args: {
+    spaceId: number;
+    safe: SafeRef;
+    safeTxHash: Hex;
+    root: Hex;
+  }): FindOptionsWhere<PolicyConfigurationRequest> {
+    const safeTxHashIndex =
+      this.spaceEncryptionService.policyRequestSafeTxHashIndex(args.safeTxHash);
+    return {
+      ...this.safeRefMatch(args),
+      ...(safeTxHashIndex === null
+        ? { safeTxHash: args.safeTxHash }
+        : { safeTxHashIndex }),
+      root: args.root,
+    };
   }
 
   /** Matches the rows of {@link args.safe} in one Space, see {@link safeMatch}. */
