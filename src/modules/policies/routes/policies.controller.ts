@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Inject,
@@ -14,10 +15,12 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiResponse,
@@ -37,6 +40,7 @@ import {
   CreatePolicyConfigurationRequestSchema,
   PolicyConfigurationRootSchema,
 } from '#/modules/policies/routes/entities/create-policy-configuration-request.dto.entity';
+import { PolicyConfigurationRequestDto } from '#/modules/policies/routes/entities/policy-configuration-request.dto.entity';
 import { PolicyConfigurationRequestErrorResponse } from '#/modules/policies/routes/entities/policy-configuration-request-error-response.entity';
 import { PolicyConfigurationRequestsService } from '#/modules/policies/routes/policy-configuration-requests.service';
 import { Auth } from '#/routes/common/auth/auth.decorator';
@@ -119,9 +123,66 @@ export class PoliciesController {
   }
 
   @ApiOperation({
+    summary: 'Get the configurations of a stored configuration request',
+    description:
+      'Returns the `Configuration[]` stored behind a root for this Safe in this Space. The calldata of `requestConfiguration(root)` and `applyConfiguration` carries only the hash, so a client reviewing such a transaction reads the configurations here and recomputes the root from them. Read-only: nothing is stored, deleted or sent upstream.',
+  })
+  @ApiParam({
+    name: 'spaceId',
+    type: 'string',
+    description: 'Space UUID the Safe belongs to',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @ApiParam({
+    name: 'chainId',
+    type: 'string',
+    description: 'Chain ID where the Safe is deployed',
+    example: '11155111',
+  })
+  @ApiParam({
+    name: 'safeAddress',
+    type: 'string',
+    description: 'Safe contract address, must be registered to the Space',
+  })
+  @ApiParam({
+    name: 'root',
+    type: 'string',
+    description: 'The stored configuration root, a 32-byte hex',
+  })
+  @ApiOkResponse({ type: PolicyConfigurationRequestDto })
+  @ApiBadRequestResponse({ description: 'Invalid space identifier' })
+  @ApiUnprocessableEntityResponse({
+    description: 'Invalid chain ID, Safe address or root',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Access forbidden - authentication missing or invalid, user is not a member of this space, or the Safe is not in it',
+  })
+  @ApiNotFoundResponse({
+    description:
+      'No configuration request is stored for this root, for this Safe in this Space',
+  })
+  @Get('requests/:root')
+  public async getConfigurationRequest(
+    @Param('spaceId', SpaceIdPipe) spaceId: number,
+    @Param('chainId', new ValidationPipe(ChainIdSchema)) chainId: string,
+    @Param('safeAddress', new ValidationPipe(AddressSchema))
+    safeAddress: Address,
+    @Param('root', new ValidationPipe(PolicyConfigurationRootSchema)) root: Hex,
+    @Auth() authPayload: AuthPayload,
+  ): Promise<PolicyConfigurationRequestDto> {
+    return await this.configurationRequestsService.get({
+      spaceId,
+      safe: { chainId, address: safeAddress },
+      authPayload,
+      root,
+    });
+  }
+
+  @ApiOperation({
     summary: 'Delete a stored configuration request',
     description:
-      'Deletes the configurations stored behind a root, in any state. A root already requested on-chain stays there until invalidated.',
+      'Deletes the configurations stored behind a root that nothing can still apply: never requested, its request transaction rejected or replaced, or expired or invalidated on-chain.',
   })
   @ApiParam({
     name: 'spaceId',
@@ -157,6 +218,11 @@ export class PoliciesController {
   })
   @ApiNotFoundResponse({
     description: 'No configuration request is stored for this root',
+  })
+  @ApiConflictResponse({
+    type: PolicyConfigurationRequestErrorResponse,
+    description:
+      "The root is pending or applied on the policy guard (`ROOT_ON_CHAIN`), or requested by a transaction in the Safe's queue (`ROOT_QUEUED`)",
   })
   @Delete('requests/:root')
   @HttpCode(HttpStatus.NO_CONTENT)

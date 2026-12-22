@@ -10,6 +10,7 @@ import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entit
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { CreateDelegateDto } from '#/modules/delegate/routes/entities/create-delegate.dto.entity';
 import type { GetDelegateDto } from '#/modules/delegate/routes/entities/get-delegate.dto.entity';
+import { DelegatorVerifierHelper } from '#/modules/delegate/routes/helpers/delegator-verifier.helper';
 import type { DeleteDelegateV3Dto } from '#/modules/delegate/routes/v3/entities/delete-delegate.v3.dto.entity';
 import type { UpdateDelegateV3Dto } from '#/modules/delegate/routes/v3/entities/update-delegate.v3.dto.entity';
 import {
@@ -22,6 +23,7 @@ export class DelegatesV3Service {
   constructor(
     @Inject(IDelegatesV3Repository)
     private readonly repository: IDelegatesV3Repository,
+    private readonly delegatorVerifier: DelegatorVerifierHelper,
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
   ) {}
@@ -62,6 +64,11 @@ export class DelegatesV3Service {
   }): Promise<void> {
     const { safe, delegate, delegator, signature, label } =
       args.createDelegateDto;
+    await this.delegatorVerifier.assertDelegatorOwnsSafe({
+      chainId: args.chainId,
+      safeAddress: safe,
+      delegator,
+    });
     await this.repository.postDelegate({
       chainId: args.chainId,
       safeAddress: safe,
@@ -78,6 +85,11 @@ export class DelegatesV3Service {
   }): Promise<void> {
     const { safe, delegate, delegator, signature, label } =
       args.updateDelegateV3Dto;
+    await this.delegatorVerifier.assertDelegatorOwnsSafe({
+      chainId: args.chainId,
+      safeAddress: safe,
+      delegator,
+    });
     await this.repository.updateDelegate({
       chainId: args.chainId,
       safeAddress: safe,

@@ -18,7 +18,6 @@ import { PaginationData } from '#/routes/common/pagination/pagination.data';
 
 @Injectable()
 export class ContractsRepository implements IContractsRepository {
-  private readonly isTrustedForDelegateCallContractsListEnabled: boolean;
   private readonly maxSequentialPages: number;
 
   constructor(
@@ -28,10 +27,6 @@ export class ContractsRepository implements IContractsRepository {
     private readonly configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
   ) {
-    this.isTrustedForDelegateCallContractsListEnabled =
-      this.configurationService.getOrThrow(
-        'features.trustedForDelegateCallContractsList',
-      );
     this.maxSequentialPages = this.configurationService.getOrThrow<number>(
       'contracts.trustedForDelegateCall.maxSequentialPages',
     );
@@ -57,15 +52,14 @@ export class ContractsRepository implements IContractsRepository {
     chainId: string;
     contractAddress: Address;
   }): Promise<boolean> {
-    return this.isTrustedForDelegateCallContractsListEnabled
-      ? await this.isIncludedInTrustedForDelegateCallContractsList({
-          chainId: args.chainId,
-          contractAddress: args.contractAddress,
-        })
-      : await this.isTrustedForDelegateCallContract({
-          chainId: args.chainId,
-          contractAddress: args.contractAddress,
-        });
+    const trustedContracts = await this.getTrustedForDelegateCallContracts(
+      args.chainId,
+    );
+    return trustedContracts.some(
+      (contract) =>
+        isAddressEqual(contract.address, args.contractAddress) &&
+        contract.trustedForDelegateCall,
+    );
   }
 
   private async getTrustedForDelegateCallContracts(
@@ -105,30 +99,5 @@ export class ContractsRepository implements IContractsRepository {
     }
 
     return contracts;
-  }
-
-  private async isIncludedInTrustedForDelegateCallContractsList(args: {
-    chainId: string;
-    contractAddress: Address;
-  }): Promise<boolean> {
-    const trustedContracts = await this.getTrustedForDelegateCallContracts(
-      args.chainId,
-    );
-    return trustedContracts.some(
-      (contract) =>
-        isAddressEqual(contract.address, args.contractAddress) &&
-        contract.trustedForDelegateCall,
-    );
-  }
-
-  private async isTrustedForDelegateCallContract(args: {
-    chainId: string;
-    contractAddress: Address;
-  }): Promise<boolean> {
-    const contract = await this.getContract({
-      chainId: args.chainId,
-      contractAddress: args.contractAddress,
-    });
-    return contract.trustedForDelegateCall;
   }
 }

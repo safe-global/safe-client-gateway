@@ -32,6 +32,7 @@ import { validateSurveyAnswer } from '#/modules/surveys/domain/survey-answer.uti
 import { ISurveysRepository } from '#/modules/surveys/domain/surveys.repository.interface';
 import type { InviteUserInput } from '#/modules/users/domain/entities/invite-user.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
+import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 
 /**
@@ -206,17 +207,19 @@ export class SpaceSetupApplyService implements ISpaceSetupApplier {
   }): Promise<void> {
     for (const invite of args.invites) {
       try {
-        // Refused, not renewed: a pending invite is one an earlier apply sent.
+        // Refused: a pending invite is one an earlier apply sent, and a declined invitee stays declined.
         await this.membersService.inviteAs({
           spaceId: args.spaceId,
           actorUserId: args.creatorId,
           users: [invite],
-          onPendingInvite: 'refuse',
+          onExistingInvite: 'refuse',
         });
       } catch (error) {
-        // Already a member, or already invited.
+        // Already a member, already invited, or over the invitation email limit.
         this.skipOrRethrow(error, {
-          isSkippable: error instanceof UniqueConstraintError,
+          isSkippable:
+            error instanceof UniqueConstraintError ||
+            error instanceof InviteEmailLimitExceededError,
           what: `a ${invite.type} invite`,
           spaceId: args.spaceId,
         });

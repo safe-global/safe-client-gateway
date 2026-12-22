@@ -31,7 +31,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
   let repository: SafePolicyGuardConfigurationRequestsRepository;
   let dbRepository: Repository<PolicyConfigurationRequest>;
 
-  const retentionDays = 60;
   /** A real Space per test: `space_id` is a foreign key to `spaces`. */
   let spaceId: number;
   const testDatabaseName = faker.string.alpha({ length: 10, casing: 'lower' });
@@ -116,9 +115,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         if (key === 'db.migrator.retryAfterMs') {
           return testConfiguration.db.migrator.retryAfterMs;
         }
-        if (key === 'policies.configurationRequestRetentionDays') {
-          return retentionDays;
-        }
       }),
     } as MockedObject<ConfigService>;
 
@@ -137,7 +133,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     encryptionService = createMockSpaceEncryptionService();
     repository = new SafePolicyGuardConfigurationRequestsRepository(
       postgresDatabaseService,
-      mockConfigService,
       encryptionService,
     );
     spaceId = await insertSpace();
@@ -257,35 +252,6 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       await repository.create({ ...request, chainId: '1' });
 
       await expect(dbRepository.count()).resolves.toBe(2);
-    });
-  });
-
-  describe('prune', () => {
-    it('should delete only the requests older than the retention', async () => {
-      const expired = storableRequest();
-      // `created_at` is not insertable through the entity.
-      await postgresDatabaseService
-        .getDataSource()
-        .query(
-          `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "root", "configurations", "created_by", "created_at") VALUES ($1, $2, $3, $4, $5, $6, NOW() - make_interval(days => $7))`,
-          [
-            expired.spaceId,
-            expired.chainId,
-            expired.safeAddress,
-            expired.root,
-            JSON.stringify(expired.configurations),
-            expired.createdBy,
-            retentionDays + 1,
-          ],
-        );
-      const recent = storableRequest();
-      await repository.create(recent);
-
-      await repository.prune();
-
-      await expect(dbRepository.find()).resolves.toEqual([
-        expect.objectContaining({ root: recent.root }),
-      ]);
     });
   });
 
@@ -458,6 +424,108 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
           safe: { chainId: request.chainId, address: request.safeAddress },
         }),
       ).resolves.toStrictEqual([request.root]);
+    });
+  });
+
+  describe('findByRoot', () => {
+    it('should return the configurations stored under the root of the Safe only', async () => {
+      const request = storableRequest();
+      const otherRoot = storableRequest({ safeAddress: request.safeAddress });
+      for (const stored of [request, otherRoot, storableRequest()]) {
+        await repository.create(stored);
+      }
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toStrictEqual({
+        chainId: request.chainId,
+        safeAddress: request.safeAddress,
+        root: request.root,
+        configurations: request.configurations,
+        createdAt: expect.any(Date),
+      });
+    });
+
+    it('should return null for a root that is not stored', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: storableRequest().root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return the root of the Safe in another Space', async () => {
+      const request = storableRequest({ spaceId: await insertSpace() });
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return the root of another Safe', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: {
+            chainId: request.chainId,
+            address: getAddress(faker.finance.ethereumAddress()),
+          },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should not return a Safe of the same address on another chain', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: '1', address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('should match the Safe by its blind index and report the plaintext address when encryption is enabled', async () => {
+      const request = storableRequest();
+      encryptionService.safeAddressIndex.mockReturnValue(
+        faker.string.hexadecimal({ length: 64 }),
+      );
+      encryptionService.encryptSafeAddress.mockResolvedValue(
+        `kms:v1:${faker.string.alphanumeric(32)}`,
+      );
+      await repository.create(request);
+
+      await expect(
+        repository.findByRoot({
+          spaceId,
+          safe: { chainId: request.chainId, address: request.safeAddress },
+          root: request.root,
+        }),
+      ).resolves.toMatchObject({
+        safeAddress: request.safeAddress,
+        root: request.root,
+        configurations: request.configurations,
+      });
     });
   });
 

@@ -18,11 +18,6 @@ import {
 } from '#/domain/common/utils/deployments';
 import type { ILoggingService } from '#/logging/logging.interface';
 import {
-  execTransactionFromModuleEncoder,
-  executeNextTxEncoder,
-} from '#/modules/alerts/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
-import { DelayModifierDecoder } from '#/modules/alerts/domain/contracts/decoders/delay-modifier-decoder.helper';
-import {
   multiSendEncoder,
   multiSendTransactionsEncoder,
 } from '#/modules/contracts/domain/__tests__/encoders/multi-send-encoder.builder';
@@ -36,11 +31,18 @@ import {
 } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
 import { SafeDecoder } from '#/modules/contracts/domain/decoders/safe-decoder.helper';
+import { setModuleGuardEncoder } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
+import { SafeGuardManagerDecoder } from '#/modules/policies/domain/contracts/decoders/safe-guard-manager-decoder.helper';
+import {
+  execTransactionFromModuleEncoder,
+  executeNextTxEncoder,
+} from '#/modules/relay/domain/contracts/__tests__/encoders/delay-modifier-encoder.builder';
 import {
   erc20TransferEncoder,
   erc20TransferFromEncoder,
 } from '#/modules/relay/domain/contracts/__tests__/encoders/erc20-encoder.builder';
 import { createProxyWithNonceEncoder } from '#/modules/relay/domain/contracts/__tests__/encoders/proxy-factory-encoder.builder';
+import { DelayModifierDecoder } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import { Erc20Decoder } from '#/modules/relay/domain/contracts/decoders/erc-20-decoder.helper';
 import { ProxyFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/proxy-factory-decoder.helper';
 import { SignerFactoryDecoder } from '#/modules/relay/domain/contracts/decoders/signer-factory-decoder.helper';
@@ -93,6 +95,7 @@ describe('RelayTransactionHelper', () => {
       new ProxyFactoryDecoder(),
       new DelayModifierDecoder(),
       new SignerFactoryDecoder(),
+      new SafeGuardManagerDecoder(),
     );
   });
 
@@ -254,6 +257,45 @@ describe('RelayTransactionHelper', () => {
         ).toBe(true);
       },
     );
+
+    it('should, when the Safe removes its own module guard, return true', () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const data = execTransactionEncoder()
+        .with('to', safeAddress)
+        .with('value', BigInt(0))
+        .with(
+          'data',
+          setModuleGuardEncoder().with('moduleGuard', zeroAddress).encode(),
+        )
+        .encode();
+
+      expect(helper.isValidExecTransactionCall({ to: safeAddress, data })).toBe(
+        true,
+      );
+    });
+
+    it('should, when a setModuleGuard call to the Safe itself is cut short, return false and log that it does not decode', () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const truncated = slice(
+        setModuleGuardEncoder().encode(),
+        0,
+        faker.number.int({ min: 4, max: 35 }),
+      );
+      const data = execTransactionEncoder()
+        .with('to', safeAddress)
+        .with('value', BigInt(0))
+        .with('data', truncated)
+        .encode();
+
+      expect(helper.isValidExecTransactionCall({ to: safeAddress, data })).toBe(
+        false,
+      );
+      expect(mockLoggingService.debug).toHaveBeenCalledWith({
+        type: LogType.TxRelayEligibility,
+        message: 'setModuleGuard call does not decode',
+        error: expect.any(String),
+      });
+    });
 
     it('should return false for non-execTransaction calldata', () => {
       const safeAddress = getAddress(faker.finance.ethereumAddress());

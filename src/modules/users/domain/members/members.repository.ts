@@ -37,8 +37,8 @@ import type { Member } from '#/modules/users/domain/entities/member.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import type {
+  ExistingInvitePolicy,
   IMembersRepository,
-  PendingInvitePolicy,
 } from '#/modules/users/domain/members/members.repository.interface';
 import {
   activeOrPendingMemberWhere,
@@ -223,7 +223,7 @@ export class MembersRepository implements IMembersRepository {
     spaceId: Space['id'];
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
-    onPendingInvite?: PendingInvitePolicy;
+    onExistingInvite?: ExistingInvitePolicy;
   }): Promise<Array<Invitation>> {
     const userId = args.actorUserId;
 
@@ -304,7 +304,7 @@ export class MembersRepository implements IMembersRepository {
           userToInvite,
           invitedBy: userId,
           inviteExpiresAt: args.inviteExpiresAt,
-          onPendingInvite: args.onPendingInvite ?? 'renew',
+          onExistingInvite: args.onExistingInvite ?? 'renew',
         });
 
         await this.spaceAuditRepository.record(entityManager, {
@@ -334,7 +334,7 @@ export class MembersRepository implements IMembersRepository {
     return invitations;
   }
 
-  /** @returns `reinvite: true` when an existing `INVITED` member was updated. */
+  /** @returns `reinvite: true` when an existing `INVITED` or `DECLINED` member was turned into a fresh invite. */
   private async insertOrUpdateInvite(args: {
     entityManager: EntityManager;
     space: Space;
@@ -342,7 +342,7 @@ export class MembersRepository implements IMembersRepository {
     userToInvite: InviteUserInput;
     invitedBy: number | null;
     inviteExpiresAt: Date;
-    onPendingInvite: PendingInvitePolicy;
+    onExistingInvite: ExistingInvitePolicy;
   }): Promise<{ reinvite: boolean }> {
     const {
       entityManager,
@@ -357,6 +357,12 @@ export class MembersRepository implements IMembersRepository {
       space.id,
       name,
     );
+    const inviteData = {
+      name: encryptedName,
+      role,
+      invitedBy,
+      inviteExpiresAt,
+    };
 
     const duplicateInviteError = (): UniqueConstraintError =>
       new UniqueConstraintError(
@@ -377,11 +383,8 @@ export class MembersRepository implements IMembersRepository {
         await entityManager.insert(DbMember, {
           user: { id: userId },
           space,
-          name: encryptedName,
-          role,
+          ...inviteData,
           status: 'INVITED',
-          invitedBy,
-          inviteExpiresAt,
         });
       } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -392,17 +395,25 @@ export class MembersRepository implements IMembersRepository {
       return { reinvite: false };
     }
 
-    if (
-      existingMember.status === 'INVITED' &&
-      args.onPendingInvite === 'renew'
-    ) {
-      await entityManager.update(DbMember, existingMember.id, {
-        name: encryptedName,
-        role,
-        invitedBy,
-        inviteExpiresAt,
-      });
+    if (args.onExistingInvite !== 'renew') {
+      throw duplicateInviteError();
+    }
+
+    if (existingMember.status === 'INVITED') {
+      await entityManager.update(DbMember, existingMember.id, inviteData);
       return { reinvite: true };
+    }
+
+    if (existingMember.status === 'DECLINED') {
+      // Guarded on the status so that only one concurrent re-invite wins the row.
+      const { affected } = await entityManager.update(
+        DbMember,
+        { id: existingMember.id, status: 'DECLINED' },
+        { ...inviteData, status: 'INVITED' },
+      );
+      if (affected) {
+        return { reinvite: true };
+      }
     }
 
     throw duplicateInviteError();

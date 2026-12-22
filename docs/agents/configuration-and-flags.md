@@ -14,7 +14,7 @@ This guide sets the rules for adding, reading, and retiring configuration in CGW
 
 **Canonical example:** `configuration.ts` maps close to 280 variables this way, from `AMQP_URL` (`amqp.url`) to `CAPTCHA_SECRET_KEY` (`captcha.secretKey` — also `docs/agents/security.md`'s example for the schema half of this same pattern).
 
-Two exceptions predate this guide and are not a template for new config. Three `@Cron(..., { disabled: process.env.NODE_ENV === 'test' })` sites gate a job off during test runs rather than read a configuration value — `src/modules/hooks/domain/helpers/event-cache.helper.ts`'s `logUnsupportedEvents`/`clearSupportedChainsMemo` and `src/domain/common/entities/safe-signature.ts`'s `clearSignatureMemo` — already covered by `docs/agents/caching-and-performance.md`'s cron-clearing rule. And the alerts module keeps its own `registerAs` factories (`src/modules/alerts/datasources/configuration/alerts-api.configuration.ts`, `src/modules/alerts/routes/configuration/alerts.configuration.ts`), each validated by a local Zod schema instead of `RootConfigurationSchema`; new config extends the central registry rather than adding a third.
+One exception predates this guide and is not a template for new config: three `@Cron(..., { disabled: process.env.NODE_ENV === 'test' })` sites gate a job off during test runs rather than read a configuration value — `src/modules/hooks/domain/helpers/event-cache.helper.ts`'s `logUnsupportedEvents`/`clearSupportedChainsMemo` and `src/domain/common/entities/safe-signature.ts`'s `clearSignatureMemo` — already covered by `docs/agents/caching-and-performance.md`'s cron-clearing rule.
 
 ### Read pattern
 
@@ -54,7 +54,7 @@ An entry that lingers in `.env.sample.json` after its variable leaves the code o
 
 **Canonical example:** `FF_DEBUG_LOGS`/`FF_CONFIG_HOOKS_DEBUG_LOGS` map to `features.debugLogs`/`features.configHooksDebugLogs`, both read via `getOrThrow<boolean>` into `private readonly` fields in `src/datasources/cache/cache.first.data.source.ts`'s constructor — the read-pattern rule above, namespaced under `features`.
 
-The owner-plus-condition comment applies to flags added from this guide onward. The live example is `mfaStepUp` in `src/config/entities/configuration.ts`, which names Workspace 2FA (WA-2725) as owner and the wallet-monorepo client work (WA-2726) shipping as the condition for removing both the flag and the branch it gates. Copy that shape. The older entry for `FF_TRUSTED_FOR_DELEGATE_CALL_CONTRACTS_LIST`, commented `// TODO: Remove this feature flag once the feature is established.`, states a condition with no owner attached and predates the rule — do not imitate it.
+The owner-plus-condition comment applies to flags added from this guide onward. The live example is `mfaStepUp` in `src/config/entities/configuration.ts`, which names Workspace 2FA (WA-2725) as owner and the wallet-monorepo client work (WA-2726) shipping as the condition for removing both the flag and the branch it gates. Copy that shape.
 
 ### Config Service flags
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import {
-  BadRequestException,
   ConflictException,
   HttpStatus,
   NotFoundException,
@@ -266,7 +265,7 @@ describe('SpaceSetupService', () => {
         .build();
 
       await expect(target.create({ authPayload, body })).rejects.toThrow(
-        BadRequestException,
+        HttpExceptionNoLog,
       );
       expect(spacesRepository.create).not.toHaveBeenCalled();
     });

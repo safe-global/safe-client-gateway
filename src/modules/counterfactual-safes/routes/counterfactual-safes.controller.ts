@@ -12,13 +12,16 @@ import {
 } from '@nestjs/common';
 import {
   ApiBody,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
@@ -48,7 +51,7 @@ export class CounterfactualSafesController {
   @ApiOperation({
     summary: 'Save counterfactual Safe creation parameters',
     description:
-      'Stores the CREATE2 deployment parameters for one or more counterfactual (undeployed) Safes. These parameters are needed to deploy the Safe later.',
+      'Stores the CREATE2 deployment parameters for one or more counterfactual (undeployed) Safes. These parameters are needed to deploy the Safe later. Each address must be the one the official Safe proxy factory deploys the parameters to.',
   })
   @ApiBody({
     type: CreateCounterfactualSafesDto,
@@ -59,6 +62,20 @@ export class CounterfactualSafesController {
   })
   @ApiUnauthorizedResponse({
     description: 'Authentication required',
+  })
+  @ApiConflictResponse({
+    description:
+      'A Safe is already deployed, or is stored with other creation parameters',
+  })
+  @ApiNotFoundResponse({
+    description: 'Chain not found',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'Invalid parameters, contracts that are not official Safe deployments of a supported version, or an address that does not match the creation parameters',
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Could not check whether the Safes are deployed',
   })
   @Post()
   public async create(

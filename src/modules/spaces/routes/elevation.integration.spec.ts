@@ -288,7 +288,7 @@ const UNGATED_ROUTES: Array<Route> = [
       `/v1/spaces/${id}/chains/11155111/safes/${getAddress(faker.finance.ethereumAddress())}/policies/requests`,
     body: {},
   },
-  // Deleting one only removes the stored proposal; nothing changes on-chain.
+  // Deleting one only removes a stored proposal no root on-chain or queued transaction can still apply.
   {
     name: 'DELETE /v1/spaces/:spaceId/chains/:chainId/safes/:safeAddress/policies/requests/:root',
     method: 'delete',
@@ -381,8 +381,6 @@ describe('Workspace step-up elevation (ElevationGuard)', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         // Explicit rather than inherited: with the flag off the guard admits
         // everything, and every assertion below would pass vacuously.
         mfaStepUp: true,

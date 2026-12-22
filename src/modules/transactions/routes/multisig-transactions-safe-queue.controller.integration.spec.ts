@@ -42,19 +42,8 @@ describe('Multisig transactions - Safe queue service', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    const testConfiguration: typeof configuration = () => {
-      const cfg = configuration();
-      return {
-        ...cfg,
-        features: {
-          ...cfg.features,
-          ethSign: true,
-        },
-      };
-    };
-
     const moduleFixture: TestingModule = await createTestModule({
-      config: testConfiguration,
+      config: configuration,
       providers: [
         {
           provide: APP_FILTER,

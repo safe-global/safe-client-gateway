@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { randomBytes } from 'node:crypto';
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { IConfigurationService } from '#/config/configuration.service.interface';
+import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import { getSecondsUntil } from '#/domain/common/utils/time';
 import {
   type ILoggingService,
@@ -13,14 +19,14 @@ import {
   AuthMethod,
   type AuthPayload,
 } from '#/modules/auth/domain/entities/auth-payload.entity';
+import {
+  type OidcState,
+  OidcStateSchema,
+} from '#/modules/auth/domain/entities/oidc-state.entity';
 import { TOTP_AUTHENTICATION_METHOD_TYPE } from '#/modules/auth/oidc/auth0/datasources/entities/auth0-authentication-method.entity';
 import { IAuth0Repository } from '#/modules/auth/oidc/auth0/domain/auth0.repository.interface';
 import type { Authenticator } from '#/modules/auth/oidc/routes/entities/authenticator.entity';
 import type { OidcConnection } from '#/modules/auth/oidc/routes/entities/oidc-connection.entity';
-import {
-  type OidcState,
-  OidcStateSchema,
-} from '#/modules/auth/oidc/routes/entities/oidc-state.entity';
 import {
   getRedirectConfig,
   type RedirectConfig,
@@ -65,24 +71,6 @@ export class OidcAuthService {
     this.stateTtlMs =
       this.configurationService.getOrThrow<number>('auth.stateTtlMs');
     this.redirectConfig = getRedirectConfig(this.configurationService);
-  }
-
-  /**
-   * Whether the given state payload marks an authenticator-enrollment
-   * round-trip.
-   */
-  public isEnrollmentState(state: string): boolean {
-    return this.decodeState(state).enroll === true;
-  }
-
-  /**
-   * Whether the given state payload marks a step-up (elevation) round-trip.
-   *
-   * Callers must only pass a state that has already been matched against the
-   * state cookie, otherwise the flag is attacker-controlled.
-   */
-  public isElevationState(state: string): boolean {
-    return this.decodeState(state).elevate === true;
   }
 
   /**
@@ -338,8 +326,8 @@ export class OidcAuthService {
   /**
    * Builds the OIDC authorization request.
    *
-   * Generates a CSRF token and encodes it — together with the optional
-   * redirect URL — as a base64url JSON payload in the OAuth {@link https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1 state} parameter.
+   * Generates a CSRF token and signs it — together with the optional
+   * redirect URL — into a short-lived token sent as the OAuth {@link https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1 state} parameter.
    * Also generates a PKCE ({@link https://datatracker.ietf.org/doc/html/rfc7636 RFC 7636})
    * code verifier; only its S256 challenge is sent to the provider. The
    * caller must keep the verifier server-side (the HttpOnly state cookie)
@@ -356,9 +344,10 @@ export class OidcAuthService {
    * @param options.elevate - When true, requests step-up authentication: the
    *   provider re-challenges a second factor even though the session is
    *   already established, and the callback elevates the session.
-   * @returns The OIDC authorization URL, the encoded state, the PKCE code
+   * @returns The OIDC authorization URL, the signed state, the PKCE code
    *   verifier, and the state TTL.
-   * @throws {BadRequestException} If {@link redirectUrl} is not same-origin.
+   * @throws {HttpExceptionNoLog} 400 if {@link redirectUrl} is not same-origin,
+   *   or is too long once resolved against the post-login URI.
    */
   public createOidcAuthorizationRequest(
     redirectUrl?: string,
@@ -377,19 +366,20 @@ export class OidcAuthService {
     codeVerifier: string;
     stateMaxAge: number;
   } {
-    const resolvedRedirectUrl = redirectUrl
-      ? resolveAndValidateRedirectUrl(this.redirectConfig, redirectUrl)
-      : undefined;
+    const resolvedRedirectUrl = this.resolveStateRedirectUrl(redirectUrl);
 
-    const statePayload = {
-      csrf: randomBytes(32).toString('hex'),
-      redirectUrl: resolvedRedirectUrl,
-      enroll: enroll || undefined,
-      elevate: elevate || undefined,
-    };
-
-    const state = Buffer.from(JSON.stringify(statePayload)).toString(
-      'base64url',
+    const issuedAt = new Date();
+    const state = this.authRepository.signOidcState(
+      {
+        csrf: randomBytes(32).toString('hex'),
+        redirectUrl: resolvedRedirectUrl,
+        enroll: enroll || undefined,
+        elevate: elevate || undefined,
+      },
+      {
+        iat: issuedAt,
+        exp: new Date(issuedAt.getTime() + this.stateTtlMs),
+      },
     );
     const { codeVerifier, codeChallenge } = createPkcePair();
 
@@ -405,23 +395,72 @@ export class OidcAuthService {
     };
   }
 
-  public getPostLoginRedirectUri(state?: string): string {
+  private resolveStateRedirectUrl(redirectUrl?: string): string | undefined {
+    if (!redirectUrl) {
+      return undefined;
+    }
+
+    const resolvedRedirectUrl = resolveAndValidateRedirectUrl(
+      this.redirectConfig,
+      redirectUrl,
+    );
+    // Resolving a relative path prepends the origin, which can exceed the limit.
+    if (
+      !OidcStateSchema.shape.redirectUrl.safeParse(resolvedRedirectUrl).success
+    ) {
+      throw new HttpExceptionNoLog(
+        'redirect_url exceeds max length',
+        HttpStatus.BAD_REQUEST,
+        'Bad Request',
+      );
+    }
+    return resolvedRedirectUrl;
+  }
+
+  /**
+   * Verifies an OAuth state token issued by
+   * {@link createOidcAuthorizationRequest}.
+   *
+   * @returns The state, or `undefined` when it is missing, malformed,
+   *   tampered with or expired. Never throws, so a bad state can always be
+   *   answered with a redirect.
+   */
+  public verifyState(state?: string): OidcState | undefined {
     if (!state) {
+      return undefined;
+    }
+
+    try {
+      return this.authRepository.verifyOidcState(state);
+    } catch (err) {
+      // Only the error message is logged, never the state token.
+      this.loggingService.debug(
+        `Auth callback: invalid state: ${asError(err).message}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * The post-login destination for a verified state: its `redirectUrl` when
+   * it is still an allowed destination, otherwise the configured default.
+   * Never throws.
+   */
+  public getPostLoginRedirectUri(state?: OidcState): string {
+    if (!state?.redirectUrl) {
       return this.redirectConfig.postLoginRedirectUri;
     }
 
-    return (
-      this.decodeState(state).redirectUrl ||
-      this.redirectConfig.postLoginRedirectUri
-    );
-  }
-
-  private decodeState(state: string): OidcState {
     try {
-      const json = Buffer.from(state, 'base64url').toString('utf-8');
-      return OidcStateSchema.parse(JSON.parse(json));
-    } catch {
-      throw new UnauthorizedException('Invalid OAuth state');
+      return resolveAndValidateRedirectUrl(
+        this.redirectConfig,
+        state.redirectUrl,
+      );
+    } catch (err) {
+      this.loggingService.warn(
+        `Auth callback: redirect URL in state rejected: ${asError(err).message}`,
+      );
+      return this.redirectConfig.postLoginRedirectUri;
     }
   }
 }

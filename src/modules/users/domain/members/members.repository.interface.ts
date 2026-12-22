@@ -16,7 +16,7 @@ import type { User } from '#/modules/users/domain/entities/user.entity';
 
 export const IMembersRepository = Symbol('IMembersRepository');
 
-export type PendingInvitePolicy = 'renew' | 'refuse';
+export type ExistingInvitePolicy = 'renew' | 'refuse';
 
 export interface IMembersRepository {
   findOneOrFail(
@@ -37,19 +37,20 @@ export interface IMembersRepository {
 
   /**
    * Invites users to a space until the provided expiry date.
-   * Existing invited members are renewed: the stored invite data is
-   * overwritten with the new invite, including a refreshed expiry. This
-   * doubles as resending a (lapsed) invite.
-   * Active and declined members cannot be (re-)invited.
+   * Existing invited and declined members are re-invited: the stored invite
+   * data is overwritten with the new invite, including a refreshed expiry,
+   * and the member is pending again. This doubles as resending a (lapsed)
+   * invite. Active members cannot be re-invited.
    */
   inviteUsers(args: {
     /** Recorded as the inviter; authorized by the caller. */
     actorUserId: User['id'];
     spaceId: Space['id'];
+    /** One invitation is returned per user, in this order. */
     users: Array<InviteUserInput>;
     inviteExpiresAt: Date;
-    /** `refuse` answers a pending invite as a duplicate instead of renewing it. Default `renew`. */
-    onPendingInvite?: PendingInvitePolicy;
+    /** `refuse` answers a pending or declined invite as a duplicate instead of re-inviting. Default `renew`. */
+    onExistingInvite?: ExistingInvitePolicy;
   }): Promise<Array<Invitation>>;
 
   /**

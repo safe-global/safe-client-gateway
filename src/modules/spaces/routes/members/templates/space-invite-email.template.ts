@@ -16,24 +16,34 @@ export const SPACE_INVITE_EMAIL_LOGO_URL =
 
 export const SPACE_INVITE_PATH = '/welcome/spaces';
 
+// U+200A HAIR SPACE: whitespace to a link detector, barely visible to a reader.
+const LINK_BREAK = '\u200A';
+
 type SpaceInviteEmailTemplateArgs = {
-  name: string;
   email: string;
   workspaceName: string;
   actionUrl: string;
 };
 
+/** The Workspace name as text: a domain-like name is not turned into a link. */
+function toUnlinkableText(workspaceName: string): string {
+  return workspaceName.replaceAll('.', `.${LINK_BREAK}`);
+}
+
 function getSpaceInviteEmailCopy(args: SpaceInviteEmailTemplateArgs): {
+  workspaceName: string;
   preheader: string;
   headline: string;
   body: string;
   footerDisclosure: string;
   fallback: string;
 } {
+  const workspaceName = toUnlinkableText(args.workspaceName);
   return {
-    preheader: `You've been invited to ${args.workspaceName} on Safe{Wallet}`,
-    headline: `You've been invited to ${args.workspaceName}`,
-    body: `Hi ${args.name}, you've been added to the ${args.workspaceName} workspace on Safe{Wallet}. Accept the invite to collaborate and view Safe Accounts with your team.`,
+    workspaceName,
+    preheader: `You've been invited to ${workspaceName} on Safe{Wallet}`,
+    headline: `You've been invited to ${workspaceName}`,
+    body: `Hi there, you've been added to the ${workspaceName} workspace on Safe{Wallet}. Accept the invite to collaborate and view Safe Accounts with your team.`,
     footerDisclosure: `This invite was sent to ${args.email}. If unexpected, you can ignore it.`,
     fallback: 'Button not working? Open the invite in your browser',
   };
@@ -42,7 +52,6 @@ function getSpaceInviteEmailCopy(args: SpaceInviteEmailTemplateArgs): {
 /**
  * Renders the HTML body for a space invite email.
  *
- * @param args.name - Invitee display name.
  * @param args.email - Invitee email address.
  * @param args.workspaceName - Workspace name shown in the email.
  * @param args.actionUrl - URL opened by the invite CTA.
@@ -52,8 +61,7 @@ export function renderSpaceInviteEmailHtml(
 ): string {
   const copy = getSpaceInviteEmailCopy(args);
   const html = {
-    name: sanitizeHtml(args.name, ESCAPE_OPTIONS),
-    workspaceName: sanitizeHtml(args.workspaceName, ESCAPE_OPTIONS),
+    workspaceName: sanitizeHtml(copy.workspaceName, ESCAPE_OPTIONS),
     actionUrl: sanitizeHtml(args.actionUrl, ESCAPE_OPTIONS),
     preheader: sanitizeHtml(copy.preheader, ESCAPE_OPTIONS),
     headline: sanitizeHtml(copy.headline, ESCAPE_OPTIONS),
@@ -98,7 +106,7 @@ export function renderSpaceInviteEmailHtml(
     `                  <td align="center" style="font-family:'DM Sans', Helvetica, Arial, sans-serif; font-size:24px; line-height:120%; font-weight:700; color:#1A1A1A; padding-bottom:16px;">${html.headline}</td>`,
     '                </tr>',
     '                <tr>',
-    `                  <td align="center" style="font-family:'DM Sans', Helvetica, Arial, sans-serif; font-size:16px; line-height:24px; color:#636669; padding-bottom:32px;">Hi ${html.name}, you've been added to the <strong style="font-weight:500; color:#1A1A1A;">${html.workspaceName}</strong> workspace on Safe&#123;Wallet&#125;. Accept the invite to collaborate and view Safe Accounts with your team.</td>`,
+    `                  <td align="center" style="font-family:'DM Sans', Helvetica, Arial, sans-serif; font-size:16px; line-height:24px; color:#636669; padding-bottom:32px;">Hi there, you've been added to the <strong style="font-weight:500; color:#1A1A1A;">${html.workspaceName}</strong> workspace on Safe&#123;Wallet&#125;. Accept the invite to collaborate and view Safe Accounts with your team.</td>`,
     '                </tr>',
     '                <tr>',
     '                  <td align="center" style="padding-bottom:8px;">',
@@ -147,7 +155,6 @@ export function renderSpaceInviteEmailHtml(
 /**
  * Renders the plain-text body for a space invite email.
  *
- * @param args.name - Invitee display name.
  * @param args.email - Invitee email address.
  * @param args.workspaceName - Workspace name shown in the email.
  * @param args.actionUrl - URL opened by the invite CTA.

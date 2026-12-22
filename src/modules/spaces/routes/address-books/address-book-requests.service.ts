@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
@@ -10,6 +11,7 @@ import { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-boo
 import { IAddressBookRequestsRepository } from '#/modules/spaces/domain/address-books/address-book-requests.repository.interface';
 import type { AddressBookItem } from '#/modules/spaces/domain/address-books/entities/address-book-item.entity';
 import type { AddressBookRequest } from '#/modules/spaces/domain/address-books/entities/address-book-request.entity';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import {
   assertAdmin,
   assertMember,
@@ -19,6 +21,7 @@ import {
   AddressBookRequestItemDto,
   AddressBookRequestsDto,
 } from '#/modules/spaces/routes/address-books/entities/address-book-request.dto.entity';
+import type { User } from '#/modules/users/domain/entities/user.entity';
 import { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { UserIdentityResolverService } from '#/modules/users/domain/user-identity-resolver/user-identity-resolver.service';
 
@@ -110,32 +113,16 @@ export class AddressBookRequestsService {
       spaceId,
     });
 
-    await this.postgresDatabaseService.transaction(async (entityManager) => {
-      const claimed = await this.requestsRepository.transitionFromPending({
-        id: requestId,
-        spaceId,
-        toStatus: 'APPROVED',
-        reviewedBy: userId,
-        entityManager,
-      });
-      if (!claimed) {
-        throw new BadRequestException('Only pending requests can be approved.');
+    try {
+      await this.postgresDatabaseService.transaction((entityManager) =>
+        this.claimAndAddContact({ request, userId, spaceId, entityManager }),
+      );
+    } catch (error) {
+      if (error instanceof AddressBookItemConflictError) {
+        throw AddressBookItemConflictError.duringApproval();
       }
-
-      await this.spaceAddressBookRepository.upsertMany({
-        userId,
-        spaceId,
-        addressBookItems: [
-          {
-            name: request.name,
-            address: request.address,
-            chainIds: request.chainIds,
-          },
-        ],
-        createdByOverride: request.requestedBy.id,
-        entityManager,
-      });
-    });
+      throw error;
+    }
   }
 
   public async reject(
@@ -154,6 +141,38 @@ export class AddressBookRequestsService {
     if (!rejected) {
       throw new BadRequestException('Only pending requests can be rejected.');
     }
+  }
+
+  private async claimAndAddContact(args: {
+    request: AddressBookRequest;
+    userId: User['id'];
+    spaceId: Space['id'];
+    entityManager: EntityManager;
+  }): Promise<void> {
+    const claimed = await this.requestsRepository.transitionFromPending({
+      id: args.request.id,
+      spaceId: args.spaceId,
+      toStatus: 'APPROVED',
+      reviewedBy: args.userId,
+      entityManager: args.entityManager,
+    });
+    if (!claimed) {
+      throw new BadRequestException('Only pending requests can be approved.');
+    }
+
+    await this.spaceAddressBookRepository.upsertMany({
+      userId: args.userId,
+      spaceId: args.spaceId,
+      addressBookItems: [
+        {
+          name: args.request.name,
+          address: args.request.address,
+          chainIds: args.request.chainIds,
+        },
+      ],
+      createdByOverride: args.request.requestedBy.id,
+      entityManager: args.entityManager,
+    });
   }
 
   private async mapRequests(

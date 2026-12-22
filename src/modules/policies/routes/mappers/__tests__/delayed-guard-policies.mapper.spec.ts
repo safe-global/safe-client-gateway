@@ -9,12 +9,14 @@ import {
   multiSendTransactionsEncoder,
 } from '#/modules/contracts/domain/__tests__/encoders/multi-send-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   applyConfigurationEncoder,
   invalidateRootEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { safePolicyGuardConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/safe-policy-guard-configuration.builder';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
@@ -44,14 +46,17 @@ const mockLoggingService = {
 const SEPOLIA_CHAIN_ID = '11155111';
 
 // Policy contracts of the policy-engine deployment CGW recognises.
-const COSIGNER_POLICY = getAddress(
-  '0x65Bc0DADF4173C6d7125300cad9360339B3Ee478',
+const COSIGNER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Cosigner,
 );
-const ERC20_TRANSFER_POLICY = getAddress(
-  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Erc20Transfer,
 );
-const MULTISEND_POLICY = getAddress(
-  '0xF933Ec646F9cd6Dd27Ae2f808D133D3f5847210c',
+const MULTISEND_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.MultiSend,
 );
 
 function randomSepoliaMultiSendAddress(): Address {
@@ -237,7 +242,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           safe,
           guard: null,
           root: draft.root,
-          configurations: draft.configurations,
+          configurations: withNullTokenMetadata(draft.configurations),
           requestedAt: null,
           readyAt: null,
           expiresAt: null,
@@ -261,7 +266,7 @@ describe('DelayedGuardPoliciesMapper', () => {
           safe,
           guard,
           root: draft.root,
-          configurations: draft.configurations,
+          configurations: withNullTokenMetadata(draft.configurations),
           requestedAt: null,
           readyAt: null,
           expiresAt: null,
@@ -326,7 +331,7 @@ describe('DelayedGuardPoliciesMapper', () => {
       expect(item).toStrictEqual(
         expect.objectContaining({
           status: 'application-in-signing',
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           transaction: expect.objectContaining({
             safeTxHash: transaction.safeTxHash,
             confirmations: 1,
@@ -1185,7 +1190,7 @@ describe('DelayedGuardPoliciesMapper', () => {
         expect.objectContaining({
           status: 'pending-application',
           guard,
-          configurations: config,
+          configurations: withNullTokenMetadata(config),
           createdAt: unixSeconds(configuration.createdAt),
         }),
       ]);

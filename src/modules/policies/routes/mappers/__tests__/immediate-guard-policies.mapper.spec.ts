@@ -10,11 +10,13 @@ import {
 } from '#/modules/contracts/domain/__tests__/encoders/multi-send-encoder.builder';
 import { setGuardEncoder } from '#/modules/contracts/domain/__tests__/encoders/safe-encoder.builder';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
+import { getPolicyContractOfType } from '#/modules/policies/domain/__tests__/policy-deployments.helper';
 import {
   configureImmediatelyEncoder,
   requestConfigurationEncoder,
 } from '#/modules/policies/domain/contracts/__tests__/encoders/safe-policy-guard-encoder.builder';
 import { SafePolicyGuardDecoder } from '#/modules/policies/domain/contracts/decoders/safe-policy-guard-decoder.helper';
+import { withNullTokenMetadata } from '#/modules/policies/domain/entities/__tests__/pending-policy.builder';
 import { policyConfigurationBuilder } from '#/modules/policies/domain/entities/__tests__/policy-configuration.builder';
 import { policyIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
@@ -36,11 +38,13 @@ const mockLoggingService = {
 const SEPOLIA_CHAIN_ID = '11155111';
 
 // Policy contracts of the policy-engine deployment CGW recognises.
-const COSIGNER_POLICY = getAddress(
-  '0x65Bc0DADF4173C6d7125300cad9360339B3Ee478',
+const COSIGNER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Cosigner,
 );
-const ERC20_TRANSFER_POLICY = getAddress(
-  '0x25DDa3b8974a10E93ca188F9C149A42F938Bd187',
+const ERC20_TRANSFER_POLICY = getPolicyContractOfType(
+  SEPOLIA_CHAIN_ID,
+  PolicyType.Erc20Transfer,
 );
 
 describe('ImmediateGuardPoliciesMapper', () => {
@@ -119,7 +123,9 @@ describe('ImmediateGuardPoliciesMapper', () => {
         status: 'in-signing',
         safe,
         guard,
-        configurations: configureImmediately.build().configurations,
+        configurations: withNullTokenMetadata(
+          configureImmediately.build().configurations,
+        ),
         transaction: {
           safeTxHash: transaction.safeTxHash,
           nonce: transaction.nonce,
@@ -177,7 +183,9 @@ describe('ImmediateGuardPoliciesMapper', () => {
       expect.objectContaining({
         kind: 'immediate-guard-policies',
         guard,
-        configurations: configureImmediately.build().configurations,
+        configurations: withNullTokenMetadata(
+          configureImmediately.build().configurations,
+        ),
       }),
     ]);
   });

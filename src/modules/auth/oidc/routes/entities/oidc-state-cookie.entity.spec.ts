@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
+import { oidcStateBuilder } from '#/modules/auth/domain/entities/__tests__/oidc-state.builder';
 import {
   OidcStateCookieSchema,
   parseOidcStateCookie,
@@ -8,15 +9,9 @@ import {
 import { createPkcePair } from '#/modules/auth/utils/pkce.utils';
 
 function fakeState(): string {
-  return Buffer.from(
-    JSON.stringify({
-      csrf: faker.string.hexadecimal({
-        length: 64,
-        casing: 'lower',
-        prefix: '',
-      }),
-    }),
-  ).toString('base64url');
+  return Array.from({ length: 3 }, () =>
+    faker.string.alphanumeric({ length: { min: 16, max: 64 } }),
+  ).join('.');
 }
 
 function fakeCodeVerifier(): string {
@@ -78,9 +73,21 @@ describe('OidcStateCookieSchema', () => {
     },
   );
 
-  it('should reject a cookie with more than one separator', () => {
+  it('should reject a cookie with more than one state', () => {
     const result = OidcStateCookieSchema.safeParse(
       `${fakeState()}.${fakeState()}.${fakeCodeVerifier()}`,
+    );
+
+    expect(result.success).toBe(false);
+  });
+
+  it('should reject a cookie whose state is not a signed token', () => {
+    const unsignedState = Buffer.from(
+      JSON.stringify(oidcStateBuilder().build()),
+    ).toString('base64url');
+
+    const result = OidcStateCookieSchema.safeParse(
+      `${unsignedState}.${fakeCodeVerifier()}`,
     );
 
     expect(result.success).toBe(false);

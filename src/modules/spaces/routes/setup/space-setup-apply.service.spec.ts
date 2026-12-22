@@ -6,6 +6,7 @@ import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-er
 import type { ILoggingService } from '#/logging/logging.interface';
 import { QuotaExceededError } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import type { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import type { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
 import {
   contactFor,
@@ -28,6 +29,7 @@ import type { SurveyPage } from '#/modules/surveys/domain/entities/survey.entity
 import type { ISurveysRepository } from '#/modules/surveys/domain/surveys.repository.interface';
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
+import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
@@ -271,6 +273,31 @@ describe('SpaceSetupApplyService', () => {
     expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
   });
 
+  it('leaves the setup claimed when a contact for the Safe was saved at the same time', async () => {
+    const safe = spaceSetupSafeBuilder().build();
+    const spaceId = claimed({
+      safes: [safe],
+      addressBookItems: [contactFor(safe)],
+    });
+    const conflict = new AddressBookItemConflictError();
+    spaceSafesService.addSafes.mockRejectedValue(conflict);
+
+    await expect(target.apply(spaceId)).rejects.toBe(conflict);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
+  it('leaves the setup claimed when another contact was saved at the same time', async () => {
+    const spaceId = claimed({
+      safes: [],
+      addressBookItems: [contactFor(spaceSetupSafeBuilder().build())],
+    });
+    const conflict = new AddressBookItemConflictError();
+    addressBookItemsRepository.upsertMany.mockRejectedValue(conflict);
+
+    await expect(target.apply(spaceId)).rejects.toBe(conflict);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
   it('does not add a Safe the Workspace already holds', async () => {
     const spaceId = claimed({ safes: [spaceSetupSafeBuilder().build()] });
     spaceSafesRepository.existsInSpace.mockResolvedValue(true);
@@ -326,7 +353,7 @@ describe('SpaceSetupApplyService', () => {
         spaceId,
         actorUserId: creatorId,
         users: [invite],
-        onPendingInvite: 'refuse',
+        onExistingInvite: 'refuse',
       });
     }
   });
@@ -339,6 +366,25 @@ describe('SpaceSetupApplyService', () => {
     const spaceId = claimed({ invites });
     membersService.inviteAs.mockRejectedValueOnce(
       new UniqueConstraintError(faker.lorem.sentence()),
+    );
+
+    await target.apply(spaceId);
+
+    expect(membersService.inviteAs).toHaveBeenCalledTimes(2);
+    expect(spaceSetupsRepository.markApplied).toHaveBeenCalledWith({
+      spaceId,
+      claimId: expect.any(String),
+    });
+  });
+
+  it('skips an invitee over the invitation email limit, and applies the rest', async () => {
+    const invites = [
+      emailInviteUserDtoBuilder().build(),
+      walletInviteUserDtoBuilder().build(),
+    ];
+    const spaceId = claimed({ invites });
+    membersService.inviteAs.mockRejectedValueOnce(
+      new InviteEmailLimitExceededError(),
     );
 
     await target.apply(spaceId);

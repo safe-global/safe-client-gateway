@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { Address } from 'viem';
-import { IConfigurationService } from '#/config/configuration.service.interface';
 import {
   type ILoggingService,
   LoggingService,
@@ -50,8 +49,6 @@ import type { AddressLookups } from '#/routes/common/address-info/address-lookup
 
 @Injectable()
 export class MultisigTransactionInfoMapper {
-  private readonly isVaultTransactionsMappingEnabled: boolean;
-  private readonly isLifiTransactionsMappingEnabled: boolean;
   private readonly TRANSFER_METHOD = 'transfer';
   private readonly TRANSFER_FROM_METHOD = 'transferFrom';
   private readonly SAFE_TRANSFER_FROM_METHOD = 'safeTransferFrom';
@@ -69,8 +66,6 @@ export class MultisigTransactionInfoMapper {
 
   constructor(
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
-    @Inject(IConfigurationService)
-    private readonly configurationService: IConfigurationService,
     private readonly bridgeTransactionMapper: BridgeTransactionMapper,
     private readonly dataDecodedParamHelper: DataDecodedParamHelper,
     private readonly customTransactionMapper: CustomTransactionMapper,
@@ -88,12 +83,7 @@ export class MultisigTransactionInfoMapper {
     private readonly kilnVaultHelper: KilnVaultHelper,
     private readonly nativeStakingMapper: NativeStakingMapper,
     private readonly vaultTransactionMapper: VaultTransactionMapper,
-  ) {
-    this.isVaultTransactionsMappingEnabled =
-      this.configurationService.getOrThrow('features.vaultTransactionsMapping');
-    this.isLifiTransactionsMappingEnabled =
-      this.configurationService.getOrThrow('features.lifiTransactionsMapping');
-  }
+  ) {}
 
   /**
    * @param queuedSafe - the Safe of a queued transaction or a preview, else
@@ -121,31 +111,29 @@ export class MultisigTransactionInfoMapper {
         addressLookups,
       );
 
-    if (this.isLifiTransactionsMappingEnabled) {
-      try {
-        const swap = await this.mapSwap({
-          addressLookups,
-          chainId,
-          transaction,
-        });
-        if (swap) {
-          return swap;
-        }
+    try {
+      const swap = await this.mapSwap({
+        addressLookups,
+        chainId,
+        transaction,
+      });
+      if (swap) {
+        return swap;
+      }
 
-        const swapAndBridge = await this.mapSwapAndBridge({
-          addressLookups,
-          chainId,
-          transaction,
-        });
-        if (swapAndBridge) {
-          return swapAndBridge;
-        }
-      } catch (error: unknown) {
-        if (error instanceof NotFoundException) {
-          this.loggingService.warn(error);
-        } else {
-          this.loggingService.error(error);
-        }
+      const swapAndBridge = await this.mapSwapAndBridge({
+        addressLookups,
+        chainId,
+        transaction,
+      });
+      if (swapAndBridge) {
+        return swapAndBridge;
+      }
+    } catch (error: unknown) {
+      if (error instanceof NotFoundException) {
+        this.loggingService.warn(error);
+      } else {
+        this.loggingService.error(error);
       }
     }
 
@@ -189,24 +177,22 @@ export class MultisigTransactionInfoMapper {
       return nativeStakingWithdraw;
     }
 
-    if (this.isVaultTransactionsMappingEnabled) {
-      const vaultDeposit = await this.mapVaultDeposit({
-        chainId,
-        transaction,
-      });
-      // If the transaction is a vault deposit, we return it immediately
-      if (vaultDeposit) {
-        return vaultDeposit;
-      }
+    const vaultDeposit = await this.mapVaultDeposit({
+      chainId,
+      transaction,
+    });
+    // If the transaction is a vault deposit, we return it immediately
+    if (vaultDeposit) {
+      return vaultDeposit;
+    }
 
-      const vaultRedeem = await this.mapVaultRedeem({
-        chainId,
-        transaction,
-      });
-      // If the transaction is a vault redeem, we return it immediately
-      if (vaultRedeem) {
-        return vaultRedeem;
-      }
+    const vaultRedeem = await this.mapVaultRedeem({
+      chainId,
+      transaction,
+    });
+    // If the transaction is a vault redeem, we return it immediately
+    if (vaultRedeem) {
+      return vaultRedeem;
     }
 
     if (this.isCustomTransaction(value, dataSize, transaction.operation)) {

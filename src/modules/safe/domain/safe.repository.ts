@@ -67,7 +67,6 @@ import { PaginationData } from '#/routes/common/pagination/pagination.data';
 @Injectable()
 export class SafeRepository implements ISafeRepository {
   private readonly maxSequentialPages: number;
-  private readonly spaceTransactionQueueEnabled: boolean;
 
   constructor(
     @Inject(ITransactionApiManager)
@@ -86,9 +85,6 @@ export class SafeRepository implements ISafeRepository {
     this.maxSequentialPages = this.configurationService.getOrThrow<number>(
       'safeConfig.safes.maxSequentialPages',
     );
-    // The same condition `AppModule` serves the Space queue under.
-    this.spaceTransactionQueueEnabled =
-      this.configurationService.getOrThrow<boolean>('features.users');
   }
 
   async getSafe(args: { chainId: string; address: Address }): Promise<Safe> {
@@ -749,10 +745,6 @@ export class SafeRepository implements ISafeRepository {
     chainId: string;
     address: Address;
   }): Promise<void> {
-    // Finding the Spaces costs a query, so skip it while the queue is not served.
-    if (!this.spaceTransactionQueueEnabled) {
-      return;
-    }
     const spaceIds = await this.spaceSafesRepository.findSpaceIdsBySafe({
       chainId: args.chainId,
       address: args.address,

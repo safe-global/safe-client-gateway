@@ -16,11 +16,13 @@ import {
 import { type Address, isAddressEqual } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
 import { AddressBookItem as DbAddressBookItem } from '#/modules/spaces/datasources/address-books/entities/address-book-item.entity.db';
 import { Space as DbSpace } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
 import type { AddressBookDbItem } from '#/modules/spaces/domain/address-books/entities/address-book-item.db.entity';
 import { AddressBookItem } from '#/modules/spaces/domain/address-books/entities/address-book-item.entity';
+import { AddressBookItemConflictError } from '#/modules/spaces/domain/address-books/errors/address-book-item-conflict.error';
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import { Space } from '#/modules/spaces/domain/entities/space.entity';
@@ -348,17 +350,24 @@ export class AddressBookItemsRepository implements IAddressBookItemsRepository {
         }),
       ),
     );
-    await repository.insert(
-      args.addressBookItems.map((addressBookItem, index) => ({
-        space: args.space,
-        address: encrypted[index].address as AddressBookItem['address'],
-        addressIndex: encrypted[index].addressIndex,
-        name: encrypted[index].name,
-        chainIds: addressBookItem.chainIds,
-        createdBy: args.createdByOverride ?? args.userId,
-        lastUpdatedBy: args.userId,
-      })),
-    );
+    try {
+      await repository.insert(
+        args.addressBookItems.map((addressBookItem, index) => ({
+          space: args.space,
+          address: encrypted[index].address as AddressBookItem['address'],
+          addressIndex: encrypted[index].addressIndex,
+          name: encrypted[index].name,
+          chainIds: addressBookItem.chainIds,
+          createdBy: args.createdByOverride ?? args.userId,
+          lastUpdatedBy: args.userId,
+        })),
+      );
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        throw new AddressBookItemConflictError();
+      }
+      throw err;
+    }
     return args.addressBookItems.map((item) => ({
       address: item.address,
       name: item.name,

@@ -102,8 +102,6 @@ describe('Workspace setup', () => {
       },
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: true,
       },
       entitlements: {

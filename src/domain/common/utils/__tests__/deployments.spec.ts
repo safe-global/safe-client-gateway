@@ -6,12 +6,18 @@ import {
   getAllowanceModuleAbi,
   getAllowanceModuleDeployments,
   getExtensibleFallbackHandlerVersions,
+  getFallbackHandlerVersionDeployments,
   getFallbackHandlerVersions,
   getMultiSendCallOnlyDeployments,
   getMultiSendDeployments,
+  getProxyFactoryDeployments,
+  getProxyFactoryVersionDeployments,
+  getSafeL2SingletonVersionDeployments,
   getSafeL2SingletonVersions,
   getSafeMigrationVersions,
+  getSafeSingletonVersionDeployments,
   getSafeSingletonVersions,
+  getSafeToL2SetupVersionDeployments,
   getSafeToL2SetupVersions,
   getTokenCallbackHandlerVersions,
   isExtensibleFallbackHandlerDeployed,
@@ -149,6 +155,99 @@ describe('deployments', () => {
           address: EXTENSIBLE_FALLBACK_HANDLER_150,
         }),
       ).toBe(false);
+    });
+  });
+
+  describe('getProxyFactoryVersionDeployments', () => {
+    it('should return the addresses of the requested deployment types', () => {
+      expect(
+        getProxyFactoryVersionDeployments({
+          version: '1.3.0',
+          deploymentTypes: ['canonical', 'eip155', 'zksync'],
+        }),
+      ).toEqual([
+        getAddress('0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2'),
+        getAddress('0xC22834581EbC8527d974F8a1c97E1bEA4EF910BC'),
+        getAddress('0xDAec33641865E4651fB43181C6DB6f7232Ee91c2'),
+      ]);
+      expect(
+        getProxyFactoryVersionDeployments({
+          version: '1.3.0',
+          deploymentTypes: ['zksync'],
+        }),
+      ).toEqual([getAddress('0xDAec33641865E4651fB43181C6DB6f7232Ee91c2')]);
+    });
+
+    it('should include every address listed for a chain', () => {
+      const SEPOLIA_CHAIN_ID = '11155111';
+
+      for (const version of ['1.3.0', '1.4.1', '1.5.0']) {
+        expect(
+          getProxyFactoryVersionDeployments({
+            version,
+            deploymentTypes: ['canonical', 'eip155'],
+          }),
+        ).toEqual(
+          expect.arrayContaining(
+            getProxyFactoryDeployments({ chainId: SEPOLIA_CHAIN_ID, version }),
+          ),
+        );
+      }
+    });
+
+    it('should skip deployment types the version does not have', () => {
+      expect(
+        getProxyFactoryVersionDeployments({
+          version: '1.5.0',
+          deploymentTypes: ['zksync'],
+        }),
+      ).toEqual([]);
+    });
+
+    it('should return nothing for an unknown version', () => {
+      expect(
+        getProxyFactoryVersionDeployments({
+          version: '0.0.1',
+          deploymentTypes: ['canonical'],
+        }),
+      ).toEqual([]);
+    });
+  });
+
+  describe.each([
+    {
+      name: 'getSafeSingletonVersionDeployments',
+      getVersionDeployments: getSafeSingletonVersionDeployments,
+    },
+    {
+      name: 'getSafeL2SingletonVersionDeployments',
+      getVersionDeployments: getSafeL2SingletonVersionDeployments,
+    },
+    {
+      name: 'getFallbackHandlerVersionDeployments',
+      getVersionDeployments: getFallbackHandlerVersionDeployments,
+    },
+    {
+      name: 'getSafeToL2SetupVersionDeployments',
+      getVersionDeployments: getSafeToL2SetupVersionDeployments,
+    },
+  ])('$name', ({ getVersionDeployments }) => {
+    it('should return one address per deployment type of the version', () => {
+      expect(
+        getVersionDeployments({
+          version: '1.4.1',
+          deploymentTypes: ['canonical', 'zksync'],
+        }),
+      ).toHaveLength(2);
+    });
+
+    it('should return nothing for an unknown version', () => {
+      expect(
+        getVersionDeployments({
+          version: '0.0.1',
+          deploymentTypes: ['canonical'],
+        }),
+      ).toEqual([]);
     });
   });
 

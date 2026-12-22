@@ -13,9 +13,8 @@ import { SpaceEncryptionService } from '#/modules/spaces/domain/space-encryption
 /**
  * Standalone module for {@link ISpaceSafesRepository} so that the cache
  * invalidation of hook events can find the spaces holding a Safe without
- * importing {@link SpacesModule}, which registers its controllers and is only
- * loaded with `features.users` on. Mirrors the {@link UsersRepositoryModule}
- * pattern.
+ * importing {@link SpacesModule}, which registers its controllers. Mirrors the
+ * {@link UsersRepositoryModule} pattern.
  */
 @Module({
   imports: [

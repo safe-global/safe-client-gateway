@@ -400,6 +400,7 @@ describe('Preview transaction - Transactions Controller', () => {
       ])
       .build();
     const contractResponse = contractBuilder()
+      .with('address', previewTransactionDto.to)
       .with('trustedForDelegateCall', true)
       .build();
     const contractPageResponse = pageBuilder()
@@ -408,7 +409,7 @@ describe('Preview transaction - Transactions Controller', () => {
     networkService.get.mockImplementation(({ url }) => {
       const getChainUrl = `${safeConfigUrl}/api/v1/chains/${chainId}`;
       const getSafeUrl = `${chainResponse.transactionService}/api/v1/safes/${safeAddress}/`;
-      const getContractUrlPattern = `${dataDecoderUrl}/api/v1/contracts/`;
+      const getContractUrlPattern = `${dataDecoderUrl}/api/v1/contracts`;
       if (url === getChainUrl) {
         return Promise.resolve({ data: rawify(chainResponse), status: 200 });
       }

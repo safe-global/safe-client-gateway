@@ -64,8 +64,6 @@ describe('BillingController', () => {
       ...defaultConfiguration,
       features: {
         ...defaultConfiguration.features,
-        auth: true,
-        users: true,
         billingService: true,
       },
       entitlements: {

@@ -14,7 +14,7 @@ import { MonthEndCaptureService } from '#/modules/month-end-balances/domain/capt
 import { MONTH_END_CAPTURE_QUEUE } from '#/modules/month-end-balances/domain/capture/month-end-capture-job.entity';
 import { MonthEndBalancesModule } from '#/modules/month-end-balances/month-end-balances.module';
 
-// The monthly capture job; loaded under FF_MONTH_END_CAPTURE and FF_USERS.
+// The monthly capture job; loaded under FF_MONTH_END_CAPTURE.
 @Module({
   imports: [
     BullModule.registerQueueAsync({

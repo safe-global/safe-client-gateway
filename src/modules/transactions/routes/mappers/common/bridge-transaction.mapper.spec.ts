@@ -6,6 +6,7 @@ import { getAddress } from 'viem';
 import type { Mocked } from 'vitest';
 import type { IBridgeRepository } from '#/modules/bridge/domain/bridge.repository.interface';
 import type { LiFiDecoder } from '#/modules/bridge/domain/contracts/decoders/lifi-decoder.helper';
+import { successStatusDataBuilder } from '#/modules/bridge/domain/entities/__tests__/bridge-status.builder';
 import type { BridgeStatus } from '#/modules/bridge/domain/entities/bridge-status.entity';
 import type { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { ITokenRepository } from '#/modules/tokens/domain/token.repository.interface';
@@ -38,6 +39,7 @@ describe('BridgeTransactionMapper (Unit)', () => {
 
     addressLookups = {
       getOrDefault: vi.fn(),
+      forChain: vi.fn().mockReturnThis(),
     } as unknown as Mocked<AddressLookups>;
 
     bridgeRepository = {
@@ -60,37 +62,59 @@ describe('BridgeTransactionMapper (Unit)', () => {
   });
 
   describe('mapSwap', () => {
-    it('should return a SwapTransactionInfo', async () => {
-      const data = faker.string.hexadecimal({ length: 40 }) as Hex;
-      const decoded = {
-        transactionId: faker.string.hexadecimal({
-          length: 64,
-        }) as Hex,
-        toAddress: faker.string.hexadecimal({ length: 40 }) as Address,
-        fromToken: faker.string.hexadecimal({ length: 40 }) as Address,
-        toToken: faker.string.hexadecimal({ length: 40 }) as Address,
-        fromAmount: BigInt(1000000),
-        toAmount: BigInt(1000000),
-        fees: {
-          tokenAddress: faker.finance.ethereumAddress() as Address,
-          integratorFee: BigInt(100),
-          lifiFee: BigInt(200),
-          integratorAddress: faker.finance.ethereumAddress() as Address,
-        },
-      };
-      liFiDecoder.decodeSwap.mockReturnValue(decoded);
+    it.each([false, true])(
+      'maps the decoded swap recipient, never the LI.FI-reported one (executed: %s)',
+      async (executed) => {
+        const data = faker.string.hexadecimal({ length: 40 }) as Hex;
+        const decoded = {
+          transactionId: faker.string.hexadecimal({
+            length: 64,
+          }) as Hex,
+          toAddress: faker.string.hexadecimal({ length: 40 }) as Address,
+          fromToken: faker.string.hexadecimal({ length: 40 }) as Address,
+          toToken: faker.string.hexadecimal({ length: 40 }) as Address,
+          fromAmount: BigInt(1000000),
+          toAmount: BigInt(1000000),
+          fees: {
+            tokenAddress: faker.finance.ethereumAddress() as Address,
+            integratorFee: BigInt(100),
+            lifiFee: BigInt(200),
+            integratorAddress: faker.finance.ethereumAddress() as Address,
+          },
+        };
+        liFiDecoder.decodeSwap.mockReturnValue(decoded);
 
-      const result = await mapper.mapSwap({
-        addressLookups,
-        data,
-        chainId: faker.string.numeric(),
-        executionDate: null,
-        safeAddress: faker.finance.ethereumAddress() as Address,
-      });
+        const status = successStatusDataBuilder()
+          .with('transactionId', decoded.transactionId)
+          .build();
+        bridgeRepository.getStatus.mockResolvedValue(status);
 
-      expect(result).toBeInstanceOf(SwapTransactionInfo);
-      expect(liFiDecoder.decodeSwap).toHaveBeenCalledWith(data);
-    });
+        addressLookups.getOrDefault.mockImplementation(async (value) => ({
+          value,
+          name: null,
+          logoUri: null,
+        }));
+        const result = await mapper.mapSwap({
+          addressLookups,
+          data,
+          chainId: faker.string.numeric(),
+          executionDate: executed ? new Date() : null,
+          safeAddress: faker.finance.ethereumAddress() as Address,
+        });
+
+        expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(
+          executed ? 1 : 0,
+        );
+        expect(status.toAddress).not.toBe(decoded.toAddress);
+        expect(addressLookups.getOrDefault).toHaveBeenCalledWith(
+          decoded.toAddress,
+          ['CONTRACT'],
+        );
+        expect(result.recipient.value).toBe(decoded.toAddress);
+        expect(result).toBeInstanceOf(SwapTransactionInfo);
+        expect(liFiDecoder.decodeSwap).toHaveBeenCalledWith(data);
+      },
+    );
   });
 
   describe('mapSwapAndBridge', () => {
@@ -154,6 +178,11 @@ describe('BridgeTransactionMapper (Unit)', () => {
         safeAddress,
       });
 
+      expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
+      expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(0);
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fees: {
           integratorFee: decoded.fees.integratorFee.toString(),
@@ -212,7 +241,7 @@ describe('BridgeTransactionMapper (Unit)', () => {
       tokenRepository.getToken.mockResolvedValue(tokenInfo);
 
       const addressInfo = {
-        value: toAddress,
+        value: getAddress(faker.finance.ethereumAddress()),
         name: 'Test Address',
         logoUri: faker.image.url(),
       };
@@ -256,7 +285,7 @@ describe('BridgeTransactionMapper (Unit)', () => {
         },
         lifiExplorerLink: faker.internet.url(),
         fromAddress: faker.string.hexadecimal({ length: 40 }) as Address,
-        toAddress: faker.string.hexadecimal({ length: 40 }) as Address,
+        toAddress: addressInfo.value,
         metadata: {
           integrator: faker.string.alpha({ length: 10 }),
         },
@@ -272,6 +301,11 @@ describe('BridgeTransactionMapper (Unit)', () => {
         safeAddress,
       });
 
+      expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
+      expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(1);
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fromToken: new TokenInfo(tokenInfo),
         recipient: addressInfo,
@@ -363,6 +397,11 @@ describe('BridgeTransactionMapper (Unit)', () => {
         safeAddress,
       });
 
+      expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
+      expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(1);
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fromToken: new TokenInfo(tokenInfo),
         recipient: addressInfo,
@@ -417,7 +456,7 @@ describe('BridgeTransactionMapper (Unit)', () => {
       tokenRepository.getToken.mockResolvedValue(tokenInfo);
 
       const addressInfo = {
-        value: toAddress,
+        value: getAddress(faker.finance.ethereumAddress()),
         name: 'Test Address',
         logoUri: faker.image.url(),
       };
@@ -438,6 +477,11 @@ describe('BridgeTransactionMapper (Unit)', () => {
         safeAddress,
       });
 
+      expect(addressLookups.forChain).toHaveBeenCalledWith(toChain.toString());
+      expect(bridgeRepository.getStatus).toHaveBeenCalledTimes(1);
+      expect(addressLookups.getOrDefault).toHaveBeenCalledWith(toAddress, [
+        'CONTRACT',
+      ]);
       expect(result).toEqual({
         fromToken: new TokenInfo(tokenInfo),
         recipient: addressInfo,

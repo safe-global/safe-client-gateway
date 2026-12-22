@@ -5,65 +5,51 @@ import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { getAddress } from 'viem';
+import type { MockedObject } from 'vitest';
 import {
   initTestApplication,
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { checkGuardIsApplied } from '#/__tests__/util/check-guard';
+import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
+import {
+  type INetworkService,
+  NetworkService,
+} from '#/datasources/network/network.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthGuard } from '#/modules/auth/routes/guards/auth.guard';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
-import { counterfactualSafeBuilder } from '#/modules/counterfactual-safes/datasources/entities/__tests__/counterfactual-safe.entity.db.builder';
+import { mockSafeDeployments } from '#/modules/counterfactual-safes/routes/__tests__/safe-deployment.network.mock';
+import { createCounterfactualSafeDtoBuilder } from '#/modules/counterfactual-safes/routes/entities/__tests__/create-counterfactual-safe.dto.builder';
+import type { CreateCounterfactualSafeDto } from '#/modules/counterfactual-safes/routes/entities/create-counterfactual-safe.dto.entity';
 import { SpaceCounterfactualSafesController } from '#/modules/counterfactual-safes/routes/space-counterfactual-safes.controller';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
 
-function buildCounterfactualSafe(chainId?: string): Record<string, unknown> {
-  const cfSafe = counterfactualSafeBuilder()
+function buildCounterfactualSafe(
+  chainId?: string,
+): CreateCounterfactualSafeDto {
+  return createCounterfactualSafeDtoBuilder()
     .with('chainId', chainId ?? chainBuilder().build().chainId)
     .build();
-  return {
-    chainId: cfSafe.chainId,
-    address: cfSafe.address,
-    factoryAddress: cfSafe.factoryAddress,
-    masterCopy: cfSafe.masterCopy,
-    saltNonce: cfSafe.saltNonce,
-    safeVersion: cfSafe.safeVersion,
-    threshold: cfSafe.threshold,
-    owners: cfSafe.owners,
-    fallbackHandler: cfSafe.fallbackHandler,
-    to: cfSafe.setupTo,
-    data: cfSafe.setupData,
-    paymentToken: cfSafe.paymentToken,
-    payment: cfSafe.payment,
-    paymentReceiver: cfSafe.paymentReceiver,
-  };
 }
 
 describe('SpaceCounterfactualSafesController', () => {
   let app: INestApplication<Server>;
   let jwtService: IJwtService;
+  let networkService: MockedObject<INetworkService>;
+  let safeConfigUrl: string;
 
   beforeAll(async () => {
     vi.resetAllMocks();
 
-    const defaultConfiguration = configuration();
-    const testConfiguration = (): typeof defaultConfiguration => ({
-      ...defaultConfiguration,
-      features: {
-        ...defaultConfiguration.features,
-        auth: true,
-        users: true,
-      },
-    });
-
     const moduleFixture = await createTestModule({
-      config: testConfiguration,
+      config: configuration,
       overridePostgresV2: false,
       guards: [
         {
@@ -82,9 +68,17 @@ describe('SpaceCounterfactualSafesController', () => {
     });
 
     jwtService = moduleFixture.get<IJwtService>(IJwtService);
+    networkService = moduleFixture.get(NetworkService);
+    safeConfigUrl = moduleFixture
+      .get<IConfigurationService>(IConfigurationService)
+      .getOrThrow('safeConfig.baseUri');
 
     app = await new TestAppProvider().provide(moduleFixture);
     await initTestApplication(app);
+  });
+
+  beforeEach(() => {
+    mockSafeDeployments({ networkService, safeConfigUrl });
   });
 
   afterAll(async () => {

@@ -240,44 +240,25 @@ export default (): ReturnType<typeof configuration> => ({
     billing: faker.number.int(),
     entitlements: faker.number.int(),
     decodedData: faker.number.int(),
+    swaps: faker.number.int(),
     notFound: {
       default: faker.number.int(),
       contract: faker.number.int(),
       decodedData: faker.number.int(),
       token: faker.number.int(),
+      swaps: faker.number.int(),
     },
   },
   httpServer: { bodyLimit: '1mb', trustProxy: 'loopback, uniquelocal' },
   features: {
-    email: false,
-    sesEmail: false,
     zerion: false,
     zerionTestnets: false,
     zerionPositions: false,
     debugLogs: false,
     configHooksDebugLogs: false,
-    auth: false,
-    oidc_auth: false,
+    authService: false,
     billingService: false,
-    users: false,
-    hookHttpPostEvent: false,
-    improvedAddressPoisoning: false,
     ownersMaliciousFilter: false,
-    signatureVerification: {
-      api: true,
-      proposal: true,
-    },
-    hashVerification: {
-      api: true,
-      proposal: true,
-    },
-    messageVerification: true,
-    ethSign: true,
-    trustedDelegateCall: false,
-    trustedForDelegateCallContractsList: false,
-    filterValueParsing: false,
-    vaultTransactionsMapping: false,
-    lifiTransactionsMapping: false,
     cacheInFlightRequests: false,
     spaceAuditLog: true,
     mfaStepUp: true,
@@ -317,6 +298,18 @@ export default (): ReturnType<typeof configuration> => ({
   jwt: {
     issuer: process.env.JWT_TEST_ISSUER || 'dummy-issuer',
     secret: process.env.JWT_TEST_SECRET || 'dummy-secret',
+  },
+  authService: {
+    baseUri: faker.internet.url({ appendSlash: false }),
+    provision: {
+      kms: {
+        keyId: faker.string.uuid(),
+        webIdentityTokenFile: undefined,
+        connectionTimeoutMs: faker.number.int({ min: 1, max: 2_000 }),
+        requestTimeoutMs: faker.number.int({ min: 1, max: 5_000 }),
+      },
+      privateKey: undefined,
+    },
   },
   billing: {
     baseUri: faker.internet.url({ appendSlash: false }),
@@ -402,6 +395,12 @@ export default (): ReturnType<typeof configuration> => ({
     limit: faker.number.int({ min: 1 }),
     ttlSeconds: faker.number.int(),
     apiKey: faker.string.hexadecimal({ length: 32 }),
+    sponsorship: {
+      enabled: true,
+      chainCap: faker.number.int({ min: 1_000, max: 1_000_000 }),
+      chainCapWindowSeconds: faker.number.int({ min: 1 }),
+      chainCapWarningPercent: faker.number.int({ min: 1, max: 100 }),
+    },
     noFeeCampaign: {
       1: {
         startsAtTimeStamp: Date.now() / 1000 - 10_000,
@@ -487,7 +486,6 @@ export default (): ReturnType<typeof configuration> => ({
       min: 1,
       max: 100,
     }),
-    configurationRequestRetentionDays: faker.number.int({ min: 1, max: 60 }),
     indexerLagSeconds: faker.number.int({ min: 60, max: 600 }),
     indexer: {
       baseUri: faker.internet.url({ appendSlash: false }),
@@ -565,6 +563,12 @@ export default (): ReturnType<typeof configuration> => ({
     maxInvites: faker.number.int({ min: 5, max: 10 }),
     invite: {
       ttlMs: faker.number.int({ min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
+      emails: {
+        maxPerWorkspace: faker.number.int({ min: 100, max: 200 }),
+        cooldownSeconds: faker.number.int({ min: 30, max: 120 }),
+        maxPerInvitee: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
     },
     rateLimit: {
       creation: {
@@ -580,6 +584,10 @@ export default (): ReturnType<typeof configuration> => ({
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
       transactionNotes: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+      invites: {
         max: faker.number.int({ min: 100, max: 200 }),
         windowSeconds: faker.number.int({ min: 100, max: 200 }),
       },
@@ -626,6 +634,7 @@ export default (): ReturnType<typeof configuration> => ({
     restrictApps: false,
     allowedApps: [],
     maxNumberOfParts: faker.number.int(),
+    orderSettledAfterSeconds: faker.number.int(),
   },
   targetedMessaging: {
     fileStorage: {

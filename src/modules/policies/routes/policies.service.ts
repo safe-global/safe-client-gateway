@@ -17,14 +17,17 @@ import { asError } from '#/logging/utils';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { IChainsRepository } from '#/modules/chains/domain/chains.repository.interface';
 import type { Delegate } from '#/modules/delegate/domain/entities/delegate.entity';
+import { isDelegatedByOwner } from '#/modules/delegate/domain/utils/delegate.utils';
 import { IDelegatesV3Repository } from '#/modules/delegate/domain/v3/delegates.v3.repository.interface';
 import type { ActivePolicy } from '#/modules/policies/domain/entities/active-policy.entity';
+import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type {
   PendingDelayedGuardPolicies,
   PendingGuardPoliciesCancellation,
   PendingPolicy,
-  PendingQueuedPolicy,
+  PendingPolicyConfiguration,
 } from '#/modules/policies/domain/entities/pending-policy.entity';
+import type { PolicyConfiguration } from '#/modules/policies/domain/entities/policy-configuration.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type {
@@ -34,8 +37,10 @@ import type {
 import { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
 import { ISafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository.interface';
 import {
+  erc20TransferTokenReferences,
   GUARD_POLICY_TYPES,
   guardPolicyKindsOf,
+  withErc20TransferTokenMetadata,
 } from '#/modules/policies/domain/utils/policy.utils';
 import {
   type TokenMetadataKey,
@@ -58,6 +63,7 @@ import { PendingSpendingLimitMapper } from '#/modules/policies/routes/mappers/pe
 import { ProposerMapper } from '#/modules/policies/routes/mappers/proposer.mapper';
 import { SpendingLimitMapper } from '#/modules/policies/routes/mappers/spending-limit.mapper';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
+import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpaceSafesRepository } from '#/modules/spaces/domain/safes/space-safes.repository.interface';
@@ -73,6 +79,7 @@ export class PoliciesService {
    * queue to guard against an unbounded loop.
    */
   static readonly MAX_TRANSACTION_QUEUE_PAGES_TO_SCAN = 10;
+  static readonly MAX_DELEGATE_PAGES_TO_SCAN = 10;
 
   private readonly batchSize: number;
   private readonly guardPoliciesEnabled: boolean;
@@ -227,9 +234,7 @@ export class PoliciesService {
           guardPolicyKinds,
         })
       : null;
-    const enforcersPerSafe = indexerRequested
-      ? await this.enforcersPerSafe(safes)
-      : null;
+    const safeInfos = await this.safeInfoPerSafe(safes);
     // One token read serves the allowances and the ERC20 transfer allowlists.
     const tokenReferences: Array<TokenReference> = [
       ...(state && spendingLimitsRequested ? state.allowances : []),
@@ -247,14 +252,15 @@ export class PoliciesService {
         ? await this.getTokenMetadata(tokenReferences)
         : new Map<TokenMetadataKey, Token>();
     const delegatesPerSafe = proposersRequested
-      ? await this.delegatesPerSafe(safes)
+      ? await this.delegatesPerSafe(safes, safeInfos)
       : null;
 
     const policies: Array<ActivePolicy> = [];
 
     for (const [index, safe] of safes.entries()) {
-      // A Safe whose modules and guard could not be read is skipped.
-      const enforcers = enforcersPerSafe?.[index] ?? null;
+      // A Safe that could not be read is skipped.
+      const safeInfo = safeInfos[index];
+      const enforcers = safeInfo ? this.enforcers(safeInfo) : null;
 
       if (state && enforcers && spendingLimitsRequested) {
         policies.push(
@@ -486,23 +492,100 @@ export class PoliciesService {
       });
     }
 
-    // Only queued spending-limit changes carry tokens; guard items pass through
-    // unchanged and keep their position.
-    const queued = policies.filter(
-      (policy): policy is PendingQueuedPolicy =>
-        policy.kind === 'queued-transaction',
+    return await this.attachTokenMetadata(
+      policies,
+      read.guardConfigurations?.guardEnforcedPolicies ?? [],
     );
+  }
+
+  /**
+   * {@link policies}, with the metadata of the tokens of queued spending-limit
+   * changes and of ERC20 transfer allowlists, read at once. Other items pass
+   * through unchanged and keep their position.
+   *
+   * @param guardEnforcedPolicies The guard policy bindings of the Safes, which
+   * type a configuration that removes a policy.
+   */
+  private async attachTokenMetadata(
+    policies: ReadonlyArray<PendingPolicy>,
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>,
+  ): Promise<Array<PendingPolicy>> {
     const tokenMetadata = await this.getTokenMetadata(
-      this.pendingSpendingLimitMapper.getTokenReferences(queued),
+      policies.flatMap((policy) =>
+        this.pendingTokenReferences(policy, guardEnforcedPolicies),
+      ),
     );
+
     return policies.map((policy) =>
-      policy.kind === 'queued-transaction'
-        ? this.pendingSpendingLimitMapper.attachTokenMetadata(
-            [policy],
-            tokenMetadata,
-          )[0]
-        : policy,
+      this.withPendingTokenMetadata({
+        policy,
+        guardEnforcedPolicies,
+        tokenMetadata,
+      }),
     );
+  }
+
+  /** The tokens a pending item names. */
+  private pendingTokenReferences(
+    policy: PendingPolicy,
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>,
+  ): Array<TokenReference> {
+    switch (policy.kind) {
+      case 'queued-transaction':
+        return this.pendingSpendingLimitMapper.getTokenReferences([policy]);
+      case 'immediate-guard-policies':
+      case 'delayed-guard-policies':
+        return erc20TransferTokenReferences({
+          chainId: policy.safe.chainId,
+          configurations: policy.configurations ?? [],
+          guardEnforcedPolicies: guardEnforcedPolicies.filter((binding) =>
+            this.isScopedToSafe(binding, policy.safe),
+          ),
+        });
+      default:
+        return [];
+    }
+  }
+
+  /** {@link args.policy}, with the metadata of the tokens it names. */
+  private withPendingTokenMetadata(args: {
+    policy: PendingPolicy;
+    guardEnforcedPolicies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicy>;
+    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>;
+  }): PendingPolicy {
+    const { policy, tokenMetadata } = args;
+    const withMetadata = (
+      configurations: ReadonlyArray<PolicyConfiguration>,
+    ): Array<PendingPolicyConfiguration> =>
+      withErc20TransferTokenMetadata({
+        chainId: policy.safe.chainId,
+        configurations,
+        guardEnforcedPolicies: args.guardEnforcedPolicies.filter((binding) =>
+          this.isScopedToSafe(binding, policy.safe),
+        ),
+        tokenMetadata,
+      });
+
+    switch (policy.kind) {
+      case 'queued-transaction':
+        return this.pendingSpendingLimitMapper.attachTokenMetadata(
+          [policy],
+          tokenMetadata,
+        )[0];
+      case 'immediate-guard-policies':
+        return {
+          ...policy,
+          configurations: withMetadata(policy.configurations),
+        };
+      case 'delayed-guard-policies':
+        return {
+          ...policy,
+          configurations:
+            policy.configurations && withMetadata(policy.configurations),
+        };
+      default:
+        return policy;
+    }
   }
 
   /**
@@ -679,19 +762,57 @@ export class PoliciesService {
   }
 
   /**
+   * Every Safe of {@link safes}, index-aligned with it.
+   *
+   * Concurrency is capped at `policies.batchSize`. A Safe that could not be
+   * read is reported as `null` rather than failing the whole request - the
+   * caller skips just that Safe's policies instead.
+   */
+  private async safeInfoPerSafe(
+    safes: ReadonlyArray<SafeRef>,
+  ): Promise<Array<Safe | null>> {
+    const settled = await batched(safes, this.batchSize, (safe) =>
+      this.safeRepository.getSafe({
+        chainId: safe.chainId,
+        address: safe.address,
+      }),
+    );
+
+    return settled.map((result, index) => {
+      if (result.status === 'fulfilled') {
+        return result.value;
+      }
+
+      const safe = safes[index];
+      this.loggingService.warn({
+        message: 'Could not read a Safe',
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+        error: asError(result.reason).message,
+      });
+      return null;
+    });
+  }
+
+  /**
    * The delegates of every Safe of {@link safes}, index-aligned with it.
    *
-   * The Safes are independent reads, so they go out concurrently rather than
-   * one at a time. Concurrency is capped at `policies.batchSize`. A Safe
-   * whose delegates could not be read is reported as `null` rather than
-   * failing the whole request - the caller skips just that Safe's proposer
-   * policy instead.
+   * Concurrency is capped at `policies.batchSize`. A Safe that could not be
+   * read, or whose delegates could not be read, is reported as `null` rather
+   * than failing the whole request - the caller skips just that Safe's
+   * proposer policy instead.
    */
   private async delegatesPerSafe(
     safes: ReadonlyArray<SafeRef>,
+    safeInfos: ReadonlyArray<Safe | null>,
   ): Promise<Array<Array<Delegate> | null>> {
-    const settled = await batched(safes, this.batchSize, (safe) =>
-      this.delegates(safe),
+    const settled = await batched(
+      [...safes.entries()],
+      this.batchSize,
+      ([index, safe]) => {
+        const owners = safeInfos[index]?.owners;
+        return owners ? this.delegates(safe, owners) : Promise.resolve(null);
+      },
     );
 
     return settled.map((result, index) => {
@@ -711,68 +832,58 @@ export class PoliciesService {
   }
 
   /**
-   * The addresses registered as delegates of the Safe - what a proposer grant
-   * is.
+   * The delegates of the Safe registered by one of its current owners - what a
+   * proposer grant is. Reads at most
+   * {@link PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN} pages.
    */
-  private async delegates(safe: SafeRef): Promise<Array<Delegate>> {
-    const { results } = await this.delegatesV3Repository.getDelegates({
-      chainId: safe.chainId,
-      safeAddress: safe.address,
-      limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
-    });
+  private async delegates(
+    safe: SafeRef,
+    owners: ReadonlyArray<Address>,
+  ): Promise<Array<Delegate>> {
+    const delegates: Array<Delegate> = [];
+    let next: string | null = null;
 
-    return results;
-  }
-
-  /**
-   * The {@link enforcers} of every Safe of {@link safes}, index-aligned with it.
-   *
-   * Concurrency is capped at `policies.batchSize`. A Safe whose modules and
-   * guard could not be read is reported as `null` rather than failing the
-   * whole request - the caller skips just that Safe's spending-limit and guard
-   * policies instead.
-   */
-  private async enforcersPerSafe(
-    safes: ReadonlyArray<SafeRef>,
-  ): Promise<Array<Enforcers | null>> {
-    const settled = await batched(safes, this.batchSize, (safe) =>
-      this.enforcers(safe),
-    );
-
-    return settled.map((result, index) => {
-      if (result.status === 'fulfilled') {
-        return result.value;
-      }
-
-      const safe = safes[index];
-      this.loggingService.warn({
-        message: 'Could not read the modules and guards of a Safe',
+    for (
+      let page = 0;
+      page < PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN;
+      page++
+    ) {
+      const delegatesPage = await this.delegatesV3Repository.getDelegates({
         chainId: safe.chainId,
         safeAddress: safe.address,
-        error: asError(result.reason).message,
+        limit: SAFE_QUEUE_SERVICE_MAX_LIMIT,
+        offset: page * SAFE_QUEUE_SERVICE_MAX_LIMIT,
       });
-      return null;
-    });
+      delegates.push(...delegatesPage.results);
+      next = delegatesPage.next;
+
+      if (!next) {
+        break;
+      }
+    }
+
+    if (next) {
+      this.loggingService.debug({
+        message: 'Truncated the delegates of a Safe at the page cap',
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+        pages: PoliciesService.MAX_DELEGATE_PAGES_TO_SCAN,
+      });
+    }
+
+    return delegates.filter((delegate) => isDelegatedByOwner(delegate, owners));
   }
 
   /**
    * What the Safe itself has switched on: the modules it has enabled and the
    * guards it has set, in the transaction and the module slot. These are what
    * turn a configured policy into an enforced one.
-   *
-   * Read from the Safe rather than the indexer: enablement lives in the Safe's
-   * own storage, and CGW already serves it.
    */
-  private async enforcers(safe: SafeRef): Promise<Enforcers> {
-    const { modules, guard, moduleGuard } = await this.safeRepository.getSafe({
-      chainId: safe.chainId,
-      address: safe.address,
-    });
-
+  private enforcers(safe: Safe): Enforcers {
     return {
-      enabledModules: modules ?? [],
-      transactionGuard: guard,
-      moduleGuard,
+      enabledModules: safe.modules ?? [],
+      transactionGuard: safe.guard,
+      moduleGuard: safe.moduleGuard,
     };
   }
 

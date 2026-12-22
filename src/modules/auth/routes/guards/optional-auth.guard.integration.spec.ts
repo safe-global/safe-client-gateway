@@ -43,19 +43,10 @@ describe('OptionalAuthGuard', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
 
-    const baseConfiguration = configuration();
-    const testConfiguration = (): typeof baseConfiguration => ({
-      ...baseConfiguration,
-      features: {
-        ...baseConfiguration.features,
-        auth: true,
-      },
-    });
-
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
         TestLoggingModule,
-        ConfigurationModule.register(testConfiguration),
+        ConfigurationModule.register(configuration),
         CacheModule,
         AuthModule,
       ],

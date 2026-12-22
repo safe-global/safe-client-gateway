@@ -86,7 +86,6 @@ import {
 
 @Injectable()
 export class TransactionsService {
-  private readonly isFilterValueParsingEnabled: boolean;
   private readonly maxSpaceQueuePages: number;
 
   constructor(
@@ -111,9 +110,6 @@ export class TransactionsService {
     @Inject(IFeatureFlagService)
     private readonly featureFlagService: IFeatureFlagService,
   ) {
-    this.isFilterValueParsingEnabled = this.configurationService.getOrThrow(
-      'features.filterValueParsing',
-    );
     this.maxSpaceQueuePages = this.configurationService.getOrThrow(
       'spaces.transactionQueue.maxPages',
     );
@@ -241,13 +237,12 @@ export class TransactionsService {
     const domainTransactions =
       await this.safeRepository.getMultisigTransactions({
         ...args,
-        ...(this.isFilterValueParsingEnabled &&
-          args.value && {
-            value: await this.parseTokenValue({
-              ...args,
-              value: args.value,
-            }),
+        ...(args.value && {
+          value: await this.parseTokenValue({
+            ...args,
+            value: args.value,
           }),
+        }),
         limit: args.paginationData.limit,
         offset: args.paginationData.offset,
       });
@@ -397,13 +392,12 @@ export class TransactionsService {
   }): Promise<Partial<Page<IncomingTransfer>>> {
     const transfers = await this.safeRepository.getIncomingTransfers({
       ...args,
-      ...(this.isFilterValueParsingEnabled &&
-        args.value && {
-          value: await this.parseTokenValue({
-            ...args,
-            value: args.value,
-          }),
+      ...(args.value && {
+        value: await this.parseTokenValue({
+          ...args,
+          value: args.value,
         }),
+      }),
       limit: args.paginationData?.limit,
       offset: args.paginationData?.offset,
     });
