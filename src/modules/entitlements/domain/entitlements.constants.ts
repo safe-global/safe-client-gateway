@@ -57,7 +57,8 @@ export function isPlanIncludedFeature(key: string): boolean {
 /**
  * Features a plan grants only once it is paid. A trialing subscription carries
  * the same upstream metadata as the paid one it becomes, so the trial is
- * withheld here rather than in the plan's package.
+ * withheld here rather than in the plan's package. A subscription that enables
+ * `paid_features_on_trial` is exempt and keeps them while trialing.
  */
 export const PAID_PLAN_ONLY_FEATURES = [
   'sponsored_transactions',
