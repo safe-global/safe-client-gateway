@@ -131,6 +131,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
         createdAt: true,
       },
       where: { ...this.safeRefMatch(args), root: args.root },
+      order: { createdAt: 'ASC', id: 'ASC' },
     });
     return row ? this.toConfiguration(row, args.safe) : null;
   }

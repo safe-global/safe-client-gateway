@@ -801,6 +801,39 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
       });
     });
 
+    it('should return the first request of a root requested by several transactions', async () => {
+      const request = storableRequest();
+      // Stored first, requested later: only the order can put it second.
+      await postgresDatabaseService
+        .getDataSource()
+        .query(
+          `INSERT INTO "policy_configuration_requests" ("space_id", "chain_id", "safe_address", "safe_tx_hash", "root", "configurations", "created_by", "created_at") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [
+            request.spaceId,
+            request.chainId,
+            request.safeAddress,
+            randomHash(),
+            request.root,
+            JSON.stringify(request.configurations),
+            request.createdBy,
+            faker.date.future(),
+          ],
+        );
+      await repository.create(request);
+
+      const stored = await repository.findByRoot({
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      });
+
+      const [firstRow] = await dbRepository.find({
+        where: { root: request.root },
+        order: { createdAt: 'ASC', id: 'ASC' },
+      });
+      expect(stored?.createdAt).toEqual(firstRow.createdAt);
+    });
+
     it('should return null for a root that is not stored', async () => {
       const request = storableRequest();
       await repository.create(request);
