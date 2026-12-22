@@ -83,18 +83,16 @@ export class SafePolicyGuardConfigurationRequestsRepository
     return await repository.existsBy(this.requestMatch(args));
   }
 
-  /** The distinct roots stored for {@link args.safe} in one Space, without configurations. */
+  /** The root of each request of {@link args.safe} in one Space, without configurations. */
   public async findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
   }): Promise<Array<Hex>> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    const rows = await repository
-      .createQueryBuilder('request')
-      .select('request.root', 'root')
-      .distinct(true)
-      .where(this.safeRefMatch(args))
-      .getRawMany<Pick<PolicyConfigurationRequest, 'root'>>();
+    const rows = await repository.find({
+      select: { root: true },
+      where: this.safeRefMatch(args),
+    });
     return rows.map(({ root }) => HexSchema.parse(root));
   }
 

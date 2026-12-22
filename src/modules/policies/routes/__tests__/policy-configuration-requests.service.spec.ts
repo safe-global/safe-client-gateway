@@ -439,16 +439,15 @@ describe('PolicyConfigurationRequestsService', () => {
       expect(configurationRequestsRepository.create).not.toHaveBeenCalled();
     });
 
-    it('should store another transaction of a stored root at the maximum', async () => {
+    it('should count every request of a root', async () => {
       const payload = validPayload();
-      configurationRequestsRepository.findRootsBySafe.mockResolvedValue([
-        rootOf(payload),
-        ...fillCap().slice(1),
-      ]);
+      configurationRequestsRepository.findRootsBySafe.mockResolvedValue(
+        fillCap().map(() => rootOf(payload)),
+      );
 
-      await target.create({ ...request, payload });
-
-      expect(configurationRequestsRepository.create).toHaveBeenCalledOnce();
+      await expect(target.create({ ...request, payload })).rejects.toThrow(
+        capError,
+      );
     });
 
     it('should accept a stored transaction and root again at the maximum', async () => {

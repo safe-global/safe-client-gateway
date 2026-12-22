@@ -335,7 +335,7 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         ).resolves.toStrictEqual([entry]);
         await expect(
           repository.findRootsBySafe({ spaceId, safe }),
-        ).resolves.toStrictEqual([request.root]);
+        ).resolves.toStrictEqual([request.root, request.root]);
         for (const [safeTxHash, root, isStored] of [
           [other.safeTxHash, request.root, true],
           [randomHash(), request.root, false],
