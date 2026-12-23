@@ -1439,6 +1439,95 @@ describe('MembersRepository', () => {
         await expect(dbMembersRepository.count()).resolves.toBe(1);
       });
 
+      describe('when an invitee with a user changes while another is provisioned', () => {
+        /** Runs `change` during the call for the new invitee, then expects nothing to be saved. */
+        async function expectInviteRefused(args: {
+          knownInvite: InviteUserInput;
+          change: () => Promise<unknown>;
+        }): Promise<void> {
+          const { actorUserId, spaceId } = await createSpaceWithAdmin();
+          let userIdsAfterChange: Array<User['id']> = [];
+          userProvisioningRepository.provision.mockImplementationOnce(
+            async () => {
+              await args.change();
+              userIdsAfterChange = await findUserIds();
+              return fakeUuid();
+            },
+          );
+
+          await expect(
+            membersRepository.inviteUsers({
+              actorUserId,
+              spaceId,
+              users: [args.knownInvite, emailInviteUserDtoBuilder().build()],
+              inviteExpiresAt: faker.date.future(),
+            }),
+          ).rejects.toThrow(
+            new UniqueConstraintError(
+              'One of the users changed during the invite. Try again.',
+            ),
+          );
+
+          expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(1);
+          await expect(findUserIds()).resolves.toEqual(userIdsAfterChange);
+          // Only the admin.
+          await expect(dbMembersRepository.count()).resolves.toBe(1);
+        }
+
+        async function findUserIds(): Promise<Array<User['id']>> {
+          const users = await dbUserRepo.find({ order: { id: 'ASC' } });
+          return users.map((user) => user.id);
+        }
+
+        async function insertUser(user: Partial<User>): Promise<User['id']> {
+          const { identifiers } = await dbUserRepo.insert({
+            status: 'ACTIVE',
+            ...user,
+          });
+          return identifiers[0].id;
+        }
+
+        it('should save nothing when the wallet moved to another user', async () => {
+          const knownInvite = walletInviteUserDtoBuilder().build();
+          const { address } = knownInvite;
+          const previousOwner = await insertUser({});
+          await dbWalletRepo.insert({ address, user: { id: previousOwner } });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: async () => {
+              await dbWalletRepo.delete({ address });
+              const newOwner = await insertUser({});
+              await dbWalletRepo.insert({ address, user: { id: newOwner } });
+            },
+          });
+        });
+
+        it('should save nothing when the user of the wallet was deleted', async () => {
+          const knownInvite = walletInviteUserDtoBuilder().build();
+          const id = await insertUser({});
+          await dbWalletRepo.insert({
+            address: knownInvite.address,
+            user: { id },
+          });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: () => dbUserRepo.delete({ id }),
+          });
+        });
+
+        it('should save nothing when the user of the email was deleted', async () => {
+          const knownInvite = emailInviteUserDtoBuilder().build();
+          const id = await insertUser({ email: knownInvite.email });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: () => dbUserRepo.delete({ id }),
+          });
+        });
+      });
+
       it('should link one user when two spaces invite the same new wallet at once', async () => {
         const first = await createSpaceWithAdmin();
         const second = await createSpaceWithAdmin();

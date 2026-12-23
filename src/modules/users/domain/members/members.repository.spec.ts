@@ -65,6 +65,7 @@ describe('MembersRepository', () => {
   } as MockedObject<ILoggingService>;
 
   let entityManager: {
+    find: Mock;
     findOne: Mock;
     insert: Mock;
     update: Mock;
@@ -91,6 +92,7 @@ describe('MembersRepository', () => {
 
     inviteExpiresAt = faker.date.future();
     entityManager = {
+      find: vi.fn(),
       findOne: vi.fn(),
       insert: vi.fn(),
       update: vi.fn(),
@@ -127,6 +129,12 @@ describe('MembersRepository', () => {
     );
   });
 
+  /** A wallet with a user, found both before and inside the transaction. */
+  function mockExistingWallet(wallet: Wallet): void {
+    walletsRepository.find.mockResolvedValue([wallet]);
+    entityManager.find.mockResolvedValue([wallet]);
+  }
+
   describe('inviteUsers', () => {
     it('should insert a member invite when the user is not already in the space', async () => {
       const wallet = walletBuilder().build();
@@ -136,7 +144,7 @@ describe('MembersRepository', () => {
         role: 'MEMBER' as const,
         name: nameBuilder(),
       };
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(null);
 
       await expect(
@@ -186,7 +194,7 @@ describe('MembersRepository', () => {
         role: 'ADMIN' as const,
         name: nameBuilder(),
       };
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(existingMember);
 
       await target.inviteUsers({
@@ -238,7 +246,7 @@ describe('MembersRepository', () => {
         role: 'ADMIN' as const,
         name: nameBuilder(),
       };
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(existingMember);
 
       await expect(
@@ -272,7 +280,7 @@ describe('MembersRepository', () => {
         role: 'ADMIN' as const,
         name: nameBuilder(),
       };
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(existingMember);
       entityManager.update.mockResolvedValue({ affected: 1 });
 
@@ -331,7 +339,7 @@ describe('MembersRepository', () => {
         const wallet = walletBuilder()
           .with('user', existingMember.user)
           .build();
-        walletsRepository.find.mockResolvedValue([wallet]);
+        mockExistingWallet(wallet);
         entityManager.findOne.mockResolvedValue(existingMember);
 
         await expect(
@@ -366,7 +374,7 @@ describe('MembersRepository', () => {
         .with('status', 'DECLINED')
         .build();
       const wallet = walletBuilder().with('user', existingMember.user).build();
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(existingMember);
       entityManager.update.mockResolvedValue({ affected: 0 });
 
@@ -405,7 +413,7 @@ describe('MembersRepository', () => {
         role: 'MEMBER' as const,
         name: nameBuilder(),
       };
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(null);
       entityManager.insert.mockRejectedValue(
         new QueryFailedError(
@@ -443,7 +451,7 @@ describe('MembersRepository', () => {
         name: nameBuilder(),
       };
       walletEncryptionService.addressIndex.mockReturnValue('address-token');
-      walletsRepository.find.mockResolvedValue([encryptedRow]);
+      mockExistingWallet(encryptedRow);
       entityManager.findOne.mockResolvedValue(null);
 
       await target.inviteUsers({
@@ -458,6 +466,7 @@ describe('MembersRepository', () => {
         relations: { user: true },
       });
       // The encrypted row resolved to the existing user: no new user/wallet.
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
       expect(
         usersRepository.findOrCreateByWalletAddress,
       ).not.toHaveBeenCalled();
@@ -477,7 +486,7 @@ describe('MembersRepository', () => {
       };
       const ciphertext = `kms:v1:${faker.string.hexadecimal()}`;
       memberEncryptionService.encryptName.mockResolvedValue(ciphertext);
-      walletsRepository.find.mockResolvedValue([wallet]);
+      mockExistingWallet(wallet);
       entityManager.findOne.mockResolvedValue(null);
 
       await target.inviteUsers({
@@ -515,7 +524,7 @@ describe('MembersRepository', () => {
         };
         const ciphertext = `kms:v1:${faker.string.hexadecimal()}`;
         memberEncryptionService.encryptName.mockResolvedValue(ciphertext);
-        walletsRepository.find.mockResolvedValue([wallet]);
+        mockExistingWallet(wallet);
         entityManager.findOne.mockResolvedValue(existingMember);
         entityManager.update.mockResolvedValue({ affected: 1 });
 
@@ -614,10 +623,10 @@ describe('MembersRepository', () => {
         .with('address', getAddress(wallet.address))
         .build();
       const emailInvite = emailInviteUserDtoBuilder().build();
-      walletsRepository.find.mockResolvedValue([wallet]);
-      dbMembersRepository.find.mockResolvedValue([
-        userBuilder().with('email', emailInvite.email).build(),
-      ]);
+      mockExistingWallet(wallet);
+      const emailUser = userBuilder().with('email', emailInvite.email).build();
+      dbMembersRepository.find.mockResolvedValue([emailUser]);
+      usersRepository.findOrCreateByEmail.mockResolvedValue(emailUser.id);
 
       await invite([walletInvite, emailInvite]);
 
@@ -631,9 +640,11 @@ describe('MembersRepository', () => {
       userEncryptionService.blindIndex.mockImplementation(
         (email) => `index:${email}`,
       );
+      const knownUser = userBuilder().build();
+      usersRepository.findOrCreateByEmail.mockResolvedValueOnce(knownUser.id);
       dbMembersRepository.find.mockResolvedValue([
         {
-          ...userBuilder().build(),
+          ...knownUser,
           email: `kms:v1:${faker.string.alphanumeric(24)}`,
           emailIndex: `index:${known.email}`,
         },
@@ -653,6 +664,44 @@ describe('MembersRepository', () => {
         userProvisioningRepository.provision,
       ).toHaveBeenCalledExactlyOnceWith({ email: unknown.email });
     });
+
+    it.each([
+      {
+        label: 'wallet',
+        create: (): InviteUserInput => {
+          const wallet = walletBuilder().build();
+          walletsRepository.find.mockResolvedValue([wallet]);
+          entityManager.find.mockResolvedValue([
+            { ...wallet, user: { ...wallet.user, id: wallet.user.id + 1 } },
+          ]);
+          return walletInviteUserDtoBuilder()
+            .with('address', getAddress(wallet.address))
+            .build();
+        },
+      },
+      {
+        label: 'email',
+        create: (): InviteUserInput => {
+          const invitee = emailInviteUserDtoBuilder().build();
+          const user = userBuilder().with('email', invitee.email).build();
+          dbMembersRepository.find.mockResolvedValue([user]);
+          usersRepository.findOrCreateByEmail.mockResolvedValue(user.id + 1);
+          return invitee;
+        },
+      },
+    ])(
+      'should refuse when the $label belongs to another user than before provisioning',
+      async ({ create }) => {
+        await expect(invite([create()])).rejects.toThrow(
+          new UniqueConstraintError(
+            'One of the users changed during the invite. Try again.',
+          ),
+        );
+
+        expect(entityManager.insert).not.toHaveBeenCalled();
+        expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+      },
+    );
 
     it('should invite without linking while provisioning is off', async () => {
       await expect(

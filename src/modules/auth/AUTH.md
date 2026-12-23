@@ -154,6 +154,8 @@ With `FF_AUTH_SERVICE=true`, the gateway gets an account in safe-auth-service fo
 
 Signup and invites do not send the Auth0 `sub`. A failed invite can leave an account in safe-auth-service that has only the email, and provisioning by `sub` would create a second account for that person.
 
+An invite also fails, with a 409, when the user record of an existing invitee is deleted, or their wallet record belongs to another user, by the time the other invitees are provisioned. For example, someone deletes their account, or removes a wallet and logs in again with it, which creates a new user. Sending the invite again works.
+
 > **One wallet per user:** provisioning assumes that a user has a single wallet. `POST /v1/users/wallet/add` and `DELETE /v1/users/wallet/:walletAddress` exist, but the Wallet app does not use them, and neither updates `users.auth_user_id` or safe-auth-service. Before users can have several wallets, solve these cases:
 >
 > - **Login with an added wallet:** safe-auth-service has a separate account per wallet address, so the added wallet has a different UUID from the one stored for the user.

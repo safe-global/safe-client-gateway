@@ -237,31 +237,44 @@ export class MembersRepository implements IMembersRepository {
     });
 
     const invitations: Array<Invitation> = [];
-    const walletUserIds = await this.findUserIdsByWalletAddress(
+    const walletAddresses = args.users.flatMap((user) =>
+      user.type === InviteType.Wallet ? [user.address] : [],
+    );
+    const walletUserIds =
+      await this.findUserIdsByWalletAddress(walletAddresses);
+    const emailUserIds = await this.findUserIdsByEmail(
       args.users.flatMap((user) =>
-        user.type === InviteType.Wallet ? [user.address] : [],
+        user.type === InviteType.Email ? [user.email] : [],
       ),
     );
+    const findKnownUserId = (user: InviteUserInput): User['id'] | undefined =>
+      user.type === InviteType.Wallet
+        ? walletUserIds.get(user.address)
+        : emailUserIds.get(user.email);
     // Before the transaction, so that no connection is held during the calls
     // and a failed one leaves nothing to undo.
-    const authUserIds = await this.provisionNewInvitees(
-      args.users,
-      walletUserIds,
+    const authUserIds = await this.provisionInvitees(
+      args.users.filter((user) => findKnownUserId(user) === undefined),
     );
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
+      // Read again, as a wallet record can be deleted during the calls above.
+      const currentWalletUserIds = await this.findUserIdsByWalletAddress(
+        walletAddresses.filter((address) => walletUserIds.has(address)),
+        entityManager,
+      );
+
       for (const userToInvite of args.users) {
         let userIdToInvite: User['id'];
         switch (userToInvite.type) {
           case InviteType.Wallet: {
             userIdToInvite =
-              walletUserIds.get(userToInvite.address) ??
+              currentWalletUserIds.get(userToInvite.address) ??
               (await this.usersRepository.findOrCreateByWalletAddress(
                 userToInvite.address,
                 'PENDING',
                 entityManager,
               ));
-            walletUserIds.set(userToInvite.address, userIdToInvite);
             break;
           }
           case InviteType.Email: {
@@ -271,6 +284,15 @@ export class MembersRepository implements IMembersRepository {
             );
             break;
           }
+        }
+
+        // The user record was deleted, or the wallet record belongs to another
+        // user, since the calls above. The user found now may have no account.
+        const knownUserId = findKnownUserId(userToInvite);
+        if (knownUserId !== undefined && knownUserId !== userIdToInvite) {
+          throw new UniqueConstraintError(
+            'One of the users changed during the invite. Try again.',
+          );
         }
 
         const authUserId = authUserIds.get(userToInvite);
@@ -326,6 +348,7 @@ export class MembersRepository implements IMembersRepository {
    */
   private async findUserIdsByWalletAddress(
     addresses: Array<Address>,
+    entityManager?: EntityManager,
   ): Promise<Map<string, User['id']>> {
     const userIds = new Map<string, User['id']>();
     if (addresses.length === 0) {
@@ -340,13 +363,16 @@ export class MembersRepository implements IMembersRepository {
     const indexes = [...indexByAddress.values()].filter(
       (index): index is string => index !== null,
     );
-    const wallets = await this.walletsRepository.find({
+    const options = {
       where:
         indexes.length > 0
           ? { addressIndex: In(indexes) }
           : { addressIndex: IsNull(), address: In(addresses) },
       relations: { user: true },
-    });
+    };
+    const wallets = entityManager
+      ? await entityManager.find(Wallet, options)
+      : await this.walletsRepository.find(options);
 
     const addressByIndex = new Map<string, Address>();
     for (const [address, index] of indexByAddress) {
@@ -365,12 +391,12 @@ export class MembersRepository implements IMembersRepository {
     return userIds;
   }
 
-  /** The given emails that already belong to a user, a pending one included. */
-  private async findKnownEmails(
+  /** Maps each email that belongs to a user, a pending one included, to that user's id. */
+  private async findUserIdsByEmail(
     emails: Array<EmailAddress>,
-  ): Promise<Set<EmailAddress>> {
+  ): Promise<Map<EmailAddress, User['id']>> {
     if (emails.length === 0) {
-      return new Set();
+      return new Map();
     }
     const indexByEmail = new Map(
       emails.map((email) => [
@@ -386,36 +412,33 @@ export class MembersRepository implements IMembersRepository {
       ),
       select: { id: true, email: true, emailIndex: true },
     });
-    const stored = new Set(users.map((user) => user.emailIndex ?? user.email));
-    return new Set(
-      emails.filter((email) => stored.has(indexByEmail.get(email) ?? email)),
+    const idByStored = new Map<string | null, User['id']>(
+      users.map((user) => [user.emailIndex ?? user.email, user.id]),
     );
+    const userIds = new Map<EmailAddress, User['id']>();
+    for (const [email, emailIndex] of indexByEmail) {
+      const userId = idByStored.get(emailIndex ?? email);
+      if (userId !== undefined) {
+        userIds.set(email, userId);
+      }
+    }
+    return userIds;
   }
 
   /**
-   * Provisions the invitees with no user yet in safe-auth-service. The first
-   * failure rejects, so that no one in the batch is invited.
+   * Provisions the given invitees, who have no user yet, in
+   * safe-auth-service. The first failure rejects, so that no one in the batch
+   * is invited.
    *
    * @returns The safe-auth-service id per invitee, `null` while provisioning is
-   * off. Invitees with a user are left out.
+   * off.
    */
-  private async provisionNewInvitees(
+  private async provisionInvitees(
     invitees: Array<InviteUserInput>,
-    walletUserIds: Map<string, User['id']>,
   ): Promise<Map<InviteUserInput, UUID | null>> {
-    const knownEmails = await this.findKnownEmails(
-      invitees.flatMap((invitee) =>
-        invitee.type === InviteType.Email ? [invitee.email] : [],
-      ),
-    );
-    const newInvitees = invitees.filter((invitee) =>
-      invitee.type === InviteType.Wallet
-        ? !walletUserIds.has(invitee.address)
-        : !knownEmails.has(invitee.email),
-    );
     return new Map(
       await Promise.all(
-        newInvitees.map(
+        invitees.map(
           async (invitee): Promise<[InviteUserInput, UUID | null]> => [
             invitee,
             await this.userProvisioningRepository.provision(

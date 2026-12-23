@@ -43,7 +43,9 @@ export interface IMembersRepository {
    * invite. Active members cannot be re-invited.
    *
    * Invitees with no user yet are first provisioned in safe-auth-service: when
-   * that fails for one of them, no one is invited.
+   * that fails for one of them, no one is invited. The same goes when, in
+   * the meantime, the user record of another invitee is deleted or their wallet
+   * record belongs to another user.
    */
   inviteUsers(args: {
     /** Recorded as the inviter; authorized by the caller. */
