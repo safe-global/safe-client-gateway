@@ -1,12 +1,13 @@
 {
-  "generated_at": "2026-12-23T12:41:16.475Z",
-  "last_checked_at": "2026-12-23T12:41:16.475Z",
+  "generated_at": "2026-12-23T13:25:08.412Z",
+  "last_checked_at": "2026-12-23T13:25:08.412Z",
   "period": {
     "from": "2026-01-16",
     "to": "2026-12-23"
   },
   "flaky_shas": [
     "e721b2b",
+    "e9ae7c4",
     "7921993",
     "3231fd3",
     "1cb0114",
@@ -198,6 +199,23 @@
           "file": "src/modules/auth/utils/auth-redirect.helper.spec.ts",
           "name": "Auth-redirect helper functions > resolveAndValidateRedirectUrl > non-production with allowedRedirectDomain > loopback exception > should accept http://127.0.0.1 with any port",
           "error": "AssertionError: expected 'http://127.0.0.1/expansion' to be 'http://127.0.0.1:80/expansion' // Object.is equality"
+        }
+      ]
+    },
+    {
+      "id": 48103467468,
+      "sha": "e9ae7c4",
+      "branch": "main",
+      "conclusion": "failure",
+      "created_at": "2026-12-08T16:14:36Z",
+      "failed_jobs": [
+        "ci / unit-tests"
+      ],
+      "failed_tests": [
+        {
+          "file": "src/modules/auth/utils/auth-redirect.helper.spec.ts",
+          "name": "Auth-redirect helper functions > resolveAndValidateRedirectUrl > non-production with allowedRedirectDomain > should reject URL with port",
+          "error": "AssertionError: expected function to throw an error, but it didn't"
         }
       ]
     },

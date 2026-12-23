@@ -16,6 +16,14 @@ const CI_WORKFLOWS = new Set(
 const TEST_JOB = /(^|\/ )(unit|integration)-tests( \(\d+\/\d+\))?$/;
 // PRs referencing this ticket count as flake work even when they fix no recorded flake
 const FLAKY_TICKET = "WA-1753";
+// Failed runs on main that nobody re-ran, confirmed as flakes by hand: the cause
+// was random data or timing, and a later commit passed without a related change
+const CONFIRMED_FLAKES: Array<{ run: number; note: string }> = [
+	{
+		run: 48103467468,
+		note: "A random port was the default HTTPS port. The 2026-12-14 report missed this flake and wrongly showed the target as met.",
+	},
+];
 const PERIOD_DAYS = 60;
 const PER_PAGE = 100;
 const OUTPUT_DIR = path.join(__dirname, "..", "reports", "flaky-tests");
@@ -771,9 +779,14 @@ function generateReport(args: {
 	);
 	lines.push(`| Total unique commits | ${summary.total_commits} |`);
 	lines.push(
-		`| Flaky commits (pass + fail on same SHA) | ${summary.flaky_commits} |`,
+		`| Flaky commits | ${summary.flaky_commits} |`,
 	);
 	lines.push(`| Flakiness rate | ${summary.flakiness_rate}% |`);
+	lines.push("");
+	lines.push(
+		"A commit is flaky when the same code both failed and passed the tests, " +
+			"or when a failed run nobody re-ran was confirmed by hand (see below).",
+	);
 	lines.push("");
 	lines.push(
 		"Since 2026-06-04 a commit also counts as flaky when a failed attempt " +
@@ -785,8 +798,7 @@ function generateReport(args: {
 	lines.push(
 		`Confidence is the probability that the per-commit flake rate is ${target}, ` +
 			`given the flaky and total commits of the last ${WINDOW_WEEKS} weeks ` +
-			"(binomial model, uniform prior). Flakes nobody re-ran are not seen, " +
-			"so the true confidence is somewhat lower.",
+			"(binomial model, uniform prior).",
 	);
 	lines.push("");
 
@@ -834,6 +846,26 @@ function generateReport(args: {
 	} else {
 		lines.push(
 			`Streak broken: the most recent commit flaked. Target ${target} at 95% needs a ${needed}-commit clean streak.`,
+		);
+	}
+	lines.push("");
+
+	lines.push("## Failed Runs Nobody Re-ran");
+	lines.push("");
+	lines.push(
+		"A failed run without a re-run has no pass to compare with. On main it " +
+			"counts as flaky once a manual check confirms that random data or " +
+			"timing caused the failure and a later commit passed without a related " +
+			"change. Confirmed runs are listed in `CONFIRMED_FLAKES` in the script. " +
+			"The same failures on branches are not counted, so the true confidence " +
+			"is lower.",
+	);
+	lines.push("");
+	lines.push("| Confirmed run | Note |");
+	lines.push("|---------------|------|");
+	for (const f of CONFIRMED_FLAKES) {
+		lines.push(
+			`| [${f.run}](https://github.com/${REPO}/actions/runs/${f.run}) | ${f.note} |`,
 		);
 	}
 	lines.push("");
@@ -932,10 +964,18 @@ function generateReport(args: {
 async function main(): Promise<void> {
 	// Load existing data for incremental mode
 	const existing = loadExistingData();
-	const { from, to } = getDateRange(existing?.lastCheckedAt);
+	// A newly confirmed flake can be in a finished week, so rebuild from there
+	const knownRuns = new Set(existing?.runs.map((r) => r.id) ?? []);
+	const resumeAfter = existing
+		? CONFIRMED_FLAKES.filter((f) => !knownRuns.has(f.run))
+				.map((f) => (gh(`actions/runs/${f.run}`) as GhWorkflowRun).created_at)
+				.concat(existing.lastCheckedAt)
+				.sort()[0]
+		: null;
+	const { from, to } = getDateRange(resumeAfter);
 
 	if (existing) {
-		console.log(`Incremental mode: resuming from ${existing.lastCheckedAt}`);
+		console.log(`Incremental mode: resuming from ${resumeAfter}`);
 		console.log(
 			`Existing data: ${existing.runs.length} flaky runs, ` +
 				`${existing.weeklyTrend.length} weekly rows`,
@@ -1057,6 +1097,14 @@ async function main(): Promise<void> {
 	for (const [sha, state] of shaMap) {
 		if (state.pass && state.fail) newFlakyShas.add(sha);
 	}
+	const confirmedRuns = new Set(CONFIRMED_FLAKES.map((f) => f.run));
+	for (const run of runs) {
+		if (!confirmedRuns.has(run.id)) continue;
+		if (run.failed_tests.length === 0) {
+			throw new Error(`No failed tests found in confirmed run ${run.id}`);
+		}
+		newFlakyShas.add(run.sha);
+	}
 
 	const newUniqueCommits = shaMap.size;
 	const newFlakyCommits = newFlakyShas.size;
@@ -1097,13 +1145,13 @@ async function main(): Promise<void> {
 		...newFlakyShas,
 	]);
 
-	// Merge weekly trend: rows from the last-checked week onward are rebuilt
+	// Merge weekly trend: rows from the resumed week onward are rebuilt
 	// from this fetch — the window reaches back to that week's Monday, so the
 	// data covers them completely and still-open weeks don't freeze at a
 	// mid-week state. Older rows are kept as-is. The rebuild iterates over
 	// allGhRuns (not just new runs) because already-processed runs must still
 	// count into the rebuilt weeks.
-	const rebuildFromWeek = existing ? getWeekStart(existing.lastCheckedAt) : "";
+	const rebuildFromWeek = resumeAfter ? getWeekStart(resumeAfter) : "";
 	// Legacy rows keyed to a Sunday came from local-time week starts and belong
 	// to the next Monday's week
 	const keptByWeek = new Map<string, WeeklyTrend>();

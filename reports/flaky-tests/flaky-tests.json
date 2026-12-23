@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-23T12:41:16.475Z",
+  "generated_at": "2026-12-23T13:25:08.412Z",
   "summary": {
     "total_commits": 4413,
-    "flaky_commits": 150,
+    "flaky_commits": 151,
     "flakiness_rate": 3.4,
     "period": {
       "from": "2026-01-16",
@@ -298,9 +298,9 @@
     {
       "week": "2026-12-07",
       "commits": 173,
-      "flaky": 0,
-      "rate": 0,
-      "clean_tail": 173
+      "flaky": 1,
+      "rate": 0.6,
+      "clean_tail": 96
     },
     {
       "week": "2026-12-14",
@@ -480,7 +480,7 @@
     },
     {
       "file": "src/modules/auth/utils/auth-redirect.helper.spec.ts",
-      "failure_count": 4,
+      "failure_count": 5,
       "last_failure": "2026-12-14T16:44:16Z",
       "status": "fixed",
       "fix_pr": {

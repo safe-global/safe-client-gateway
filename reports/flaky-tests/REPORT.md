@@ -1,19 +1,21 @@
 # Flaky Test Baseline Report
 
-Generated: 2026-12-23T12:41:16.479Z | Period: 2026-01-16 to 2026-12-23
+Generated: 2026-12-23T13:25:08.415Z | Period: 2026-01-16 to 2026-12-23
 
 ## Summary
 
 | Metric | Value |
 |--------|-------|
-| **Confidence flake rate <0.5%** (last 4 weeks) | **78%** (1 flaky / 576 commits) |
+| **Confidence flake rate <0.5%** (last 4 weeks) | **55%** (2 flaky / 576 commits) |
 | Total unique commits | 4413 |
-| Flaky commits (pass + fail on same SHA) | 150 |
+| Flaky commits | 151 |
 | Flakiness rate | 3.4% |
+
+A commit is flaky when the same code both failed and passed the tests, or when a failed run nobody re-ran was confirmed by hand (see below).
 
 Since 2026-06-04 a commit also counts as flaky when a failed attempt was recovered by re-running the same workflow run (GitHub reports only the final attempt, so this signal needs a per-attempt lookup). Earlier weeks lack that signal and understate flakiness.
 
-Confidence is the probability that the per-commit flake rate is <0.5%, given the flaky and total commits of the last 4 weeks (binomial model, uniform prior). Flakes nobody re-ran are not seen, so the true confidence is somewhat lower.
+Confidence is the probability that the per-commit flake rate is <0.5%, given the flaky and total commits of the last 4 weeks (binomial model, uniform prior).
 
 ## Weekly Trend
 
@@ -71,15 +73,23 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | 2026-11-16 | 230 | 1 | 0.4% | 12% |
 | 2026-11-23 | 74 | 0 | 0% | 21% |
 | 2026-11-30 | 112 | 0 | 0% | 30% |
-| 2026-12-07 | 173 | 0 | 0% | 79% |
-| 2026-12-14 | 222 | 1 | 0.5% | 79% |
-| 2026-12-21 | 69 | 0 | 0% | 78% |
+| 2026-12-07 | 173 | 1 | 0.6% | 57% |
+| 2026-12-14 | 222 | 1 | 0.5% | 56% |
+| 2026-12-21 | 69 | 0 | 0% | 55% |
 
 </details>
 
 ## Clean Streak
 
 179 commits without a flake since the last flake — rate is below 1.7% at 95% confidence. Target <0.5% at 95% needs a **600-commit** streak (421 to go).
+
+## Failed Runs Nobody Re-ran
+
+A failed run without a re-run has no pass to compare with. On main it counts as flaky once a manual check confirms that random data or timing caused the failure and a later commit passed without a related change. Confirmed runs are listed in `CONFIRMED_FLAKES` in the script. The same failures on branches are not counted, so the true confidence is lower.
+
+| Confirmed run | Note |
+|---------------|------|
+| [48103467468](https://github.com/safe-global/safe-client-gateway/actions/runs/48103467468) | A random port was the default HTTPS port. The 2026-12-14 report missed this flake and wrongly showed the target as met. |
 
 ## Flaky Test Leaderboard
 
@@ -101,7 +111,7 @@ Confidence is the probability that the per-commit flake rate is <0.5%, given the
 | `src/domain/common/entities/safe-signature.spec.ts` | 6 | 2026-08-17 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 94% |
 | `src/modules/users/domain/members.repository.integration.spec.ts` | 5 | 2026-02-01 | Fixed | [#2891](https://github.com/safe-global/safe-client-gateway/pull/2891) | 100% |
 | `src/modules/messages/domain/helpers/message-verifier.helper.spec.ts` | 5 | 2026-09-14 | Fixed | [#3572](https://github.com/safe-global/safe-client-gateway/pull/3572) | 91% |
-| `src/modules/auth/utils/auth-redirect.helper.spec.ts` | 4 | 2026-12-14 | Fixed | [#4025](https://github.com/safe-global/safe-client-gateway/pull/4025) | 0% |
+| `src/modules/auth/utils/auth-redirect.helper.spec.ts` | 5 | 2026-12-14 | Fixed | [#4025](https://github.com/safe-global/safe-client-gateway/pull/4025) | 0% |
 | `src/modules/bridge/domain/entities/bridge-name.entity.spec.ts` | 3 | 2026-07-09 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 99% |
 | `src/modules/transactions/routes/helpers/space-queue.helper.spec.ts` | 3 | 2026-11-13 | Fixed | [#3761](https://github.com/safe-global/safe-client-gateway/pull/3761) | 54% |
 | `src/modules/transactions/routes/__tests__/controllers/get-transaction-by-id.transactions.controller.integration.spec.ts` | 2 | 2026-04-10 | Fixed | [#3242](https://github.com/safe-global/safe-client-gateway/pull/3242) | 96% |
