@@ -12,8 +12,8 @@ import {
 import { RateLimitGuard } from '#/routes/common/guards/rate-limit.guard';
 
 /**
- * Rate limit for reading positions. Each new address, and each `refresh`, is a
- * paid Zerion call on a key the shared Zerion budget does not cover.
+ * Rate limit for reading positions. Each new address is a paid Zerion call on a
+ * key the shared Zerion budget does not cover.
  */
 @Injectable()
 export class PositionsRateLimitGuard extends RateLimitGuard {

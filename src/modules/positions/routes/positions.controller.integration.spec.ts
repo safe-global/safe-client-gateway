@@ -108,4 +108,34 @@ describe('Positions Controller', () => {
       expect.objectContaining({ url: zerionPositionsUrl(blockedSafeAddress) }),
     );
   });
+
+  it('GET /v1/chains/:chainId/safes/:safeAddress/positions/:fiatCode serves the cached positions when the query contains refresh=true', async () => {
+    const chain = chainBuilder().with('isTestnet', false).build();
+    const safeAddress = getAddress(faker.finance.ethereumAddress());
+    const path = `/v1/chains/${chain.chainId}/safes/${safeAddress}/positions/${fiatCode}`;
+    networkService.get.mockImplementation(({ url }) => {
+      if (url === `${safeConfigUrl}/api/v1/chains/${chain.chainId}`) {
+        return Promise.resolve({ data: rawify(chain), status: 200 });
+      }
+      if (url === zerionPositionsUrl(safeAddress)) {
+        return Promise.resolve({ data: rawify({ data: [] }), status: 200 });
+      }
+      return Promise.reject(
+        new NetworkResponseError(new URL(url), {
+          status: 404,
+        } as Response),
+      );
+    });
+
+    await request(app.getHttpServer()).get(path).expect(200);
+    await request(app.getHttpServer())
+      .get(path)
+      .query({ refresh: true })
+      .expect(200);
+
+    const zerionCalls = networkService.get.mock.calls.filter(
+      ([{ url }]) => url === zerionPositionsUrl(safeAddress),
+    );
+    expect(zerionCalls).toHaveLength(1);
+  });
 });

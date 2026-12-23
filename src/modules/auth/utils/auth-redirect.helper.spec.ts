@@ -10,6 +10,9 @@ import {
   resolveAndValidateRedirectUrl,
 } from '#/modules/auth/utils/auth-redirect.helper';
 
+const nonDefaultPort = (): number =>
+  faker.number.int({ min: 1024, max: 65535 });
+
 describe('Auth-redirect helper functions', () => {
   describe('buildAuth0LogoutBaseUrl', () => {
     it('should return a logout URL when domain and clientId are set', () => {
@@ -335,8 +338,7 @@ describe('Auth-redirect helper functions', () => {
         },
         {
           reason: 'URL with port',
-          url: (): string =>
-            `https://app.${allowedDomain}:${faker.internet.port()}`,
+          url: (): string => `https://app.${allowedDomain}:${nonDefaultPort()}`,
         },
       ])('should reject $reason', ({ url }) => {
         expect(() => resolveAndValidateRedirectUrl(config, url())).toThrow(
@@ -356,7 +358,7 @@ describe('Auth-redirect helper functions', () => {
           { host: '127.0.0.1' },
           { host: '[::1]' },
         ])('should accept http://$host with any port', ({ host }) => {
-          const url = `http://${host}:${faker.internet.port()}/${faker.word.noun()}`;
+          const url = `http://${host}:${nonDefaultPort()}/${faker.word.noun()}`;
 
           expect(resolveAndValidateRedirectUrl(config, url)).toBe(url);
         });
@@ -368,7 +370,7 @@ describe('Auth-redirect helper functions', () => {
         });
 
         it('should accept https loopback', () => {
-          const url = `https://localhost:${faker.internet.port()}/${faker.word.noun()}`;
+          const url = `https://localhost:${nonDefaultPort()}/${faker.word.noun()}`;
 
           expect(resolveAndValidateRedirectUrl(config, url)).toBe(url);
         });
