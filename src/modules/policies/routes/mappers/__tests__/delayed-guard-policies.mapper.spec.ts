@@ -622,6 +622,29 @@ describe('DelayedGuardPoliciesMapper', () => {
         ]);
       });
 
+      it('should report a deleted expired root while its cancel is queued', () => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt }),
+            ],
+            storedConfigurations: [deleted(config, now)],
+            transactions: [invalidate(config, 1)],
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            kind: 'delayed-guard-policies',
+            status: 'expired',
+          }),
+          expect.objectContaining({
+            kind: 'guard-policies-cancellation',
+            status: 'in-signing',
+          }),
+        ]);
+      });
+
       it('should report a deleted expired root once its new request is queued', () => {
         const config = configurations();
 

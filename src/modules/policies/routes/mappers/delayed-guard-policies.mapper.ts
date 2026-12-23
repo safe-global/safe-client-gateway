@@ -338,7 +338,7 @@ export class DelayedGuardPoliciesMapper {
   /**
    * The precedence from the class doc, first match wins. `null` when the
    * change is finished: applied or invalidated, with nothing queued, or
-   * deleted since it was requested.
+   * deleted since it was requested, with no cancel queued.
    */
   private resolveStatus(
     change: DelayedPolicyChange,
@@ -386,7 +386,10 @@ export class DelayedGuardPoliciesMapper {
     // Pending on chain but past `expiresAt`: it has to be requested again.
     if (window) {
       // An unknown `requestedAt` predates the indexer, so also the deletion.
-      if (deletedAt !== null && (window.requestedAt ?? 0) <= deletedAt) {
+      const isDeleted =
+        deletedAt !== null && (window.requestedAt ?? 0) <= deletedAt;
+      // A queued cancel is only reported next to its change.
+      if (isDeleted && !change.queuedInvalidation) {
         return null;
       }
       return {
