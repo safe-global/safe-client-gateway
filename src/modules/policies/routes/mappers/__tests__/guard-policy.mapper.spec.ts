@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
 import { type Address, getAddress, zeroAddress } from 'viem';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import type {
   CosignerPolicyData,
   Erc20TransferPolicyData,
@@ -13,10 +17,6 @@ import type {
 import type { PolicyAccess } from '#/modules/policies/domain/entities/policy-enforcement.entity';
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { Token } from '#/modules/policies/domain/entities/token.entity';
-import {
-  type TokenMetadataKey,
-  tokenMetadataKey,
-} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import { GuardPolicyMapper } from '#/modules/policies/routes/mappers/guard-policy.mapper';
 import { erc20TokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
 
@@ -40,7 +40,7 @@ describe('GuardPolicyMapper', () => {
     overrides?: {
       transactionGuard?: Address | null;
       moduleGuard?: Address | null;
-      tokenMetadata?: ReadonlyMap<TokenMetadataKey, Token>;
+      tokenMetadata?: ReadonlyMap<ChainAddressKey, Token>;
     },
   ) {
     return target.map({
@@ -110,7 +110,7 @@ describe('GuardPolicyMapper', () => {
 
       const [result] = map([policy], {
         tokenMetadata: new Map([
-          [tokenMetadataKey({ chainId: SEPOLIA, address: token }), metadata],
+          [getChainAddressKey({ chainId: SEPOLIA, address: token }), metadata],
         ]),
       });
 
@@ -130,7 +130,7 @@ describe('GuardPolicyMapper', () => {
       const [result] = map([policy], {
         tokenMetadata: new Map([
           [
-            tokenMetadataKey({
+            getChainAddressKey({
               chainId: SEPOLIA,
               address: getAddress(faker.finance.ethereumAddress()),
             }),
