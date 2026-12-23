@@ -39,6 +39,7 @@ const mockNetworkService = vi.mocked({
 const mockLoggingService = {
   debug: vi.fn(),
   error: vi.fn(),
+  warn: vi.fn(),
 } as MockedObject<ILoggingService>;
 
 const mockInMemoryCache = {
@@ -187,7 +188,7 @@ describe('CoingeckoAPI', () => {
     });
   });
 
-  it('should return an empty array and log error if pricesProvider.chainName is not defined', async () => {
+  it('should return an empty array and warn if the chain has no pricesProvider.chainName', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -207,9 +208,10 @@ describe('CoingeckoAPI', () => {
     });
 
     expect(result).toStrictEqual([]);
-    expect(mockLoggingService.error).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.error).toHaveBeenCalledWith(
-      `Error getting token prices: Error: pricesProvider.chainName is not defined `,
+    expect(mockLoggingService.error).not.toHaveBeenCalled();
+    expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
+    expect(mockLoggingService.warn).toHaveBeenCalledWith(
+      `Chain ${chain.chainId} has no pricesProvider.chainName, token prices are unavailable`,
     );
   });
 
@@ -1197,7 +1199,7 @@ describe('CoingeckoAPI', () => {
     );
   });
 
-  it('should return null and log error if pricesProvider.nativeCoin is not defined', async () => {
+  it('should return null and warn if the chain has no pricesProvider.nativeCoin', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -1209,9 +1211,10 @@ describe('CoingeckoAPI', () => {
     const result = await service.getNativeCoinPrice({ chain, fiatCode });
 
     expect(result).toBeNull();
-    expect(mockLoggingService.error).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.error).toHaveBeenCalledWith(
-      `Error getting native coin price: Error: pricesProvider.nativeCoinId is not defined `,
+    expect(mockLoggingService.error).not.toHaveBeenCalled();
+    expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
+    expect(mockLoggingService.warn).toHaveBeenCalledWith(
+      `Chain ${chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
     );
   });
 

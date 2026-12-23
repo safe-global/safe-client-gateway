@@ -140,11 +140,14 @@ export class CoingeckoApi implements IPricesApi {
     fiatCode: string;
     // TODO: Change to Raw when cache service is migrated
   }): Promise<AssetPrice[string] | null> {
+    const nativeCoinId = args.chain.pricesProvider.nativeCoin;
+    if (nativeCoinId === null) {
+      this.loggingService.warn(
+        `Chain ${args.chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
+      );
+      return null;
+    }
     try {
-      const nativeCoinId = args.chain.pricesProvider.nativeCoin;
-      if (nativeCoinId == null) {
-        throw new DataSourceError('pricesProvider.nativeCoinId is not defined');
-      }
       const lowerCaseFiatCode = args.fiatCode.toLowerCase();
       const cacheDir = CacheRouter.getNativeCoinPriceCacheDir({
         nativeCoinId,
@@ -212,11 +215,14 @@ export class CoingeckoApi implements IPricesApi {
     tokenAddresses: Array<string>;
     fiatCode: string;
   }): Promise<Raw<Array<AssetPrice>>> {
+    const chainName = args.chain.pricesProvider.chainName;
+    if (chainName === null) {
+      this.loggingService.warn(
+        `Chain ${args.chain.chainId} has no pricesProvider.chainName, token prices are unavailable`,
+      );
+      return rawify([]);
+    }
     try {
-      const chainName = args.chain.pricesProvider.chainName;
-      if (chainName == null) {
-        throw new DataSourceError('pricesProvider.chainName is not defined');
-      }
       const lowerCaseFiatCode = args.fiatCode.toLowerCase();
       const lowerCaseTokenAddresses = args.tokenAddresses.map((address) =>
         address.toLowerCase(),
