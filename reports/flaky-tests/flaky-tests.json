@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-14T16:08:40.107Z",
+  "generated_at": "2026-12-23T12:41:16.475Z",
   "summary": {
-    "total_commits": 4217,
-    "flaky_commits": 149,
-    "flakiness_rate": 3.5,
+    "total_commits": 4413,
+    "flaky_commits": 150,
+    "flakiness_rate": 3.4,
     "period": {
       "from": "2026-01-16",
-      "to": "2026-12-14"
+      "to": "2026-12-23"
     }
   },
   "weekly_trend": [
@@ -304,10 +304,17 @@
     },
     {
       "week": "2026-12-14",
-      "commits": 95,
+      "commits": 222,
+      "flaky": 1,
+      "rate": 0.5,
+      "clean_tail": 110
+    },
+    {
+      "week": "2026-12-21",
+      "commits": 69,
       "flaky": 0,
       "rate": 0,
-      "clean_tail": 95
+      "clean_tail": 69
     }
   ],
   "tests": [
@@ -473,12 +480,12 @@
     },
     {
       "file": "src/modules/auth/utils/auth-redirect.helper.spec.ts",
-      "failure_count": 3,
-      "last_failure": "2026-06-11T12:37:08Z",
+      "failure_count": 4,
+      "last_failure": "2026-12-14T16:44:16Z",
       "status": "fixed",
       "fix_pr": {
-        "number": 3162,
-        "url": "https://github.com/safe-global/safe-client-gateway/pull/3162"
+        "number": 4025,
+        "url": "https://github.com/safe-global/safe-client-gateway/pull/4025"
       }
     },
     {

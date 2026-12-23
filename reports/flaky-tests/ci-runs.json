@@ -1,11 +1,12 @@
 {
-  "generated_at": "2026-12-14T16:08:40.107Z",
-  "last_checked_at": "2026-12-14T16:08:40.107Z",
+  "generated_at": "2026-12-23T12:41:16.475Z",
+  "last_checked_at": "2026-12-23T12:41:16.475Z",
   "period": {
     "from": "2026-01-16",
-    "to": "2026-12-14"
+    "to": "2026-12-23"
   },
   "flaky_shas": [
+    "e721b2b",
     "7921993",
     "3231fd3",
     "1cb0114",
@@ -183,6 +184,23 @@
     "ab8c16f"
   ],
   "runs": [
+    {
+      "id": 49338632208,
+      "sha": "e721b2b",
+      "branch": "wa-4640-policy-configuration-event-safe-tx",
+      "conclusion": "failure",
+      "created_at": "2026-12-14T16:44:16Z",
+      "failed_jobs": [
+        "ci / unit-tests"
+      ],
+      "failed_tests": [
+        {
+          "file": "src/modules/auth/utils/auth-redirect.helper.spec.ts",
+          "name": "Auth-redirect helper functions > resolveAndValidateRedirectUrl > non-production with allowedRedirectDomain > loopback exception > should accept http://127.0.0.1 with any port",
+          "error": "AssertionError: expected 'http://127.0.0.1/expansion' to be 'http://127.0.0.1:80/expansion' // Object.is equality"
+        }
+      ]
+    },
     {
       "id": 44072680219,
       "sha": "7921993",
