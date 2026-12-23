@@ -59,6 +59,8 @@ export class BlockchainApiManager
 
     return createPublicClient({
       chain: this.formatChain(chain),
+      // Following a lookup would fetch a URL that the called contract chose.
+      ccipRead: false,
       // Without a URL, viem uses the chain's configured RPC.
       transport: http(args.rpcUri),
     });

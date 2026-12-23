@@ -264,6 +264,15 @@ describe('BlockchainApiManager', () => {
       fetchSpy.mockRestore();
     });
 
+    it('does not follow off-chain lookups', async () => {
+      const chain = chainBuilder().build();
+      configApiMock.getChain.mockResolvedValue(rawify(chain));
+
+      const client = await target.getUncachedApi({ chainId: chain.chainId });
+
+      expect(client.ccipRead).toBe(false);
+    });
+
     it('falls back to the chain RPC without a given RPC', async () => {
       const rpcUriValue = `https://${faker.internet.domainWord()}.infura.io/v3/`;
       const chain = chainBuilder()

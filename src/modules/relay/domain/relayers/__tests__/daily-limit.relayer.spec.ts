@@ -11,9 +11,12 @@ import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { IRelayApi } from '#/domain/interfaces/relay-api.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { RelayLimitReachedError } from '#/modules/relay/domain/errors/relay-limit-reached.error';
+import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
 import type { LimitAddressesMapper } from '#/modules/relay/domain/limit-addresses.mapper';
 import { DailyLimitRelayer } from '#/modules/relay/domain/relayers/daily-limit.relayer';
+import type { SafeCallVerifier } from '#/modules/relay/domain/safe-call-verifier.service';
 import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
+import type { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
 import { rawify } from '#/validation/entities/raw.entity';
 
 const mockLoggingService = {
@@ -28,8 +31,16 @@ const mockRelayApi = {
 } as unknown as MockedObject<IRelayApi>;
 
 const mockLimitAddressesMapper = {
-  getLimitAddresses: vi.fn(),
+  resolveTarget: vi.fn(),
 } as unknown as MockedObject<LimitAddressesMapper>;
+
+const mockSafeRepository = {
+  isSafe: vi.fn(),
+} as unknown as MockedObject<ISafeRepository>;
+
+const mockSafeCallVerifier = {
+  verify: vi.fn(),
+} as unknown as MockedObject<SafeCallVerifier>;
 
 function fakeAddress(): Address {
   return getAddress(faker.finance.ethereumAddress());
@@ -54,16 +65,24 @@ describe('DailyLimitRelayer', () => {
       cacheService,
       mockLoggingService,
       configurationService,
+      mockSafeRepository,
     );
     return new DailyLimitRelayer(
       configurationService,
       mockLimitAddressesMapper,
       mockRelayApi,
       limiter,
+      mockSafeCallVerifier,
     );
   }
 
   beforeEach(() => {
+    vi.resetAllMocks();
+    let nonce = faker.number.bigInt();
+    mockSafeCallVerifier.verify.mockImplementation(({ safe }) =>
+      Promise.resolve({ safe, nonce: nonce++ }),
+    );
+    mockSafeRepository.isSafe.mockResolvedValue(true);
     cacheService = new FakeCacheService();
     limit = faker.number.int({ min: 1, max: 5 });
     ttlSeconds = faker.number.int({ min: 1 });
@@ -78,6 +97,10 @@ describe('DailyLimitRelayer', () => {
     configurationService = new FakeConfigurationService();
     configurationService.set('relay.limit', limit);
     configurationService.set('relay.ttlSeconds', ttlSeconds);
+    configurationService.set(
+      'relay.sponsorship.inProgressTtlSeconds',
+      faker.number.int({ min: 1 }),
+    );
     configurationService.set('relay.sponsorship.enabled', true);
     configurationService.set(
       'relay.sponsorship.chainCap',
@@ -97,7 +120,10 @@ describe('DailyLimitRelayer', () => {
     const target = createTarget();
     const address = fakeAddress();
     const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
     mockRelayApi.relay.mockResolvedValue(
       rawify({ taskId: faker.string.uuid() }),
     );
@@ -115,7 +141,10 @@ describe('DailyLimitRelayer', () => {
     const target = createTarget();
     const address = fakeAddress();
     const attempts = limit + faker.number.int({ min: 5, max: 10 });
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
     mockRelayApi.relay.mockResolvedValue(
       rawify({ taskId: faker.string.uuid() }),
     );
@@ -140,7 +169,10 @@ describe('DailyLimitRelayer', () => {
       faker.lorem.sentence(),
       faker.number.int({ min: 400, max: 499 }),
     );
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
     mockRelayApi.relay.mockRejectedValue(error);
 
     await expect(target.relay(relayArgs)).rejects.toThrow(error);
@@ -155,7 +187,10 @@ describe('DailyLimitRelayer', () => {
     const address = fakeAddress();
     // The relay API reports a timeout or a lost connection as a 503.
     const error = new DataSourceError(faker.lorem.sentence(), 503);
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
     mockRelayApi.relay.mockRejectedValue(error);
 
     await expect(target.relay(relayArgs)).rejects.toThrow(error);
@@ -165,11 +200,53 @@ describe('DailyLimitRelayer', () => {
     ).resolves.toEqual({ remaining: limit - 1, limit });
   });
 
+  it('neither counts nor relays a call the Safe did not authorize', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    const error = new RelaySimulationFailedError(undefined);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
+    mockSafeCallVerifier.verify.mockRejectedValue(error);
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(error);
+
+    expect(mockSafeCallVerifier.verify).toHaveBeenCalledWith({
+      ...relayArgs,
+      safe: address,
+    });
+    expect(mockRelayApi.relay).not.toHaveBeenCalled();
+    await expect(
+      target.getRelaysRemaining({ chainId, address }),
+    ).resolves.toEqual({ remaining: limit, limit });
+  });
+
+  it('relays a call that acts on no existing Safe without verifying it', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: null,
+      addresses: [address],
+    });
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+
+    await target.relay(relayArgs);
+
+    expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
+    expect(mockRelayApi.relay).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses without relaying when sponsorship is disabled', async () => {
     configurationService.set('relay.sponsorship.enabled', false);
     const target = createTarget();
     const address = fakeAddress();
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
 
     await expect(target.relay(relayArgs)).rejects.toThrow(
       new RelayLimitReachedError(address, 0, 0),
@@ -194,14 +271,19 @@ describe('DailyLimitRelayer', () => {
       rawify({ taskId: faker.string.uuid() }),
     );
     for (let i = 0; i < chainCap; i++) {
-      mockLimitAddressesMapper.getLimitAddresses.mockResolvedValueOnce([
-        fakeAddress(),
-      ]);
+      const safe = fakeAddress();
+      mockLimitAddressesMapper.resolveTarget.mockResolvedValueOnce({
+        safe,
+        addresses: [safe],
+      });
       await target.relay(relayArgs);
     }
     mockRelayApi.relay.mockClear();
     const address = fakeAddress();
-    mockLimitAddressesMapper.getLimitAddresses.mockResolvedValue([address]);
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
 
     await expect(target.relay(relayArgs)).rejects.toThrow(
       new RelayLimitReachedError(address, chainCap, chainCap),
