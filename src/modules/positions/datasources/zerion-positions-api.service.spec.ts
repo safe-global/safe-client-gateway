@@ -133,7 +133,6 @@ describe('ZerionPositionsApi', () => {
       const cacheDir = CacheRouter.getZerionPositionsCacheDir({
         safeAddress,
         fiatCode: 'USD',
-        refresh: undefined,
       });
       await cacheService.hSet(cacheDir, JSON.stringify(cachedBalances), 60);
       networkService.get.mockRejectedValueOnce(
@@ -179,7 +178,6 @@ describe('ZerionPositionsApi', () => {
       const cacheDir = CacheRouter.getZerionPositionsCacheDir({
         safeAddress,
         fiatCode: 'USD',
-        refresh: undefined,
       });
       const cached = await cacheService.hGet(cacheDir);
       expect(cached).toBeDefined();
