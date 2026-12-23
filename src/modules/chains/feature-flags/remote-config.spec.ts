@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { faker } from '@faker-js/faker';
 import { z } from 'zod';
 
 const REPO_ROOT = path.join(__dirname, '../../../..');
@@ -23,12 +24,12 @@ const DeclarationSchema = z.strictObject({
           .regex(/^[A-Z0-9_]+$/)
           .max(255),
         description: z.string().min(1).max(255),
-        scope: z.enum(['GLOBAL', 'PER_CHAIN']),
+        scope: z.enum(['GLOBAL', 'PER_CHAIN', 'EXCLUDE_CHAINS']),
         enabled: z.boolean(),
         defaultChains: z.array(z.string().regex(/^[0-9]+$/)).optional(),
       })
       .refine((feature) => {
-        return feature.scope === 'PER_CHAIN' || !feature.defaultChains?.length;
+        return feature.scope !== 'GLOBAL' || !feature.defaultChains?.length;
       }, 'A GLOBAL feature has no defaultChains'),
   ),
 });
@@ -99,9 +100,41 @@ function getDeclaredKeys(): Array<string> {
   );
 }
 
+function declarationWith(scope: string, defaultChains: Array<string>): unknown {
+  return {
+    $schema: './remote-config.schema.json',
+    service: 'CGW',
+    features: [
+      {
+        key: faker.string.alpha({ length: 8, casing: 'upper' }),
+        description: faker.lorem.sentence(),
+        scope,
+        enabled: true,
+        defaultChains,
+      },
+    ],
+  };
+}
+
 describe('CGW remote-config declaration', () => {
   it('matches the declaration schema', () => {
     expect(DeclarationSchema.safeParse(declaration).error).toBeUndefined();
+  });
+
+  it('accepts an EXCLUDE_CHAINS feature that lists the chains where it is off', () => {
+    const result = DeclarationSchema.safeParse(
+      declarationWith('EXCLUDE_CHAINS', [faker.string.numeric(5)]),
+    );
+
+    expect(result.error).toBeUndefined();
+  });
+
+  it('rejects a GLOBAL feature with defaultChains', () => {
+    const result = DeclarationSchema.safeParse(
+      declarationWith('GLOBAL', [faker.string.numeric(5)]),
+    );
+
+    expect(result.success).toBe(false);
   });
 
   it('has no duplicate feature keys', () => {
