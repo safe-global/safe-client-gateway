@@ -390,7 +390,7 @@ export const RootConfigurationSchema = z
       .max(100)
       .optional(),
     // Policy configuration
-    POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE_SAFE: z.coerce
+    POLICIES_MAX_CONFIGURATION_REQUESTS_PER_SPACE: z.coerce
       .number()
       .int()
       .min(1)

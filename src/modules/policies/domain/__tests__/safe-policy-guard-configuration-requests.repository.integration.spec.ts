@@ -366,6 +366,22 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
     });
   });
 
+  describe('countBySpace', () => {
+    it('should count the requests of every Safe in the Space only', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.create(
+        storableRequest({ safeAddress: request.safeAddress }),
+      );
+      await repository.create(storableRequest());
+      await repository.create(
+        storableRequest({ spaceId: await insertSpace() }),
+      );
+
+      await expect(repository.countBySpace(spaceId)).resolves.toBe(3);
+    });
+  });
+
   describe('findRootsBySafe', () => {
     it('should return the stored roots of the given Safe only', async () => {
       const first = storableRequest();
