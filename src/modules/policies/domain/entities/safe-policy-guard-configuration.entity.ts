@@ -13,6 +13,7 @@ export const SafePolicyGuardConfigurationSchema =
     root: true,
     configurations: true,
     createdAt: true,
+    deletedAt: true,
   });
 
 export type SafePolicyGuardConfiguration = z.infer<

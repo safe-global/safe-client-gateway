@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import { type Address, type Hex, isAddressEqual, zeroAddress } from 'viem';
+import { toSecondsTimestamp } from '#/domain/common/utils/time';
 import {
   type ILoggingService,
   LoggingService,
@@ -61,7 +62,8 @@ import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisi
  * window, else a draft that never reached the chain. A fully signed apply is
  * still `pending-application` before `readyAt`, because the guard rejects it
  * until then. An expired root is reported rather than dropped, so a lapsed
- * change does not vanish.
+ * change does not vanish, until a member deletes it. Requesting it again after
+ * that is a new change, reported like any other.
  *
  * A queued cancel of a pending root is an item of its own kind, right after
  * the item of the change it stops, which keeps its status. The nonces of an
@@ -335,7 +337,8 @@ export class DelayedGuardPoliciesMapper {
 
   /**
    * The precedence from the class doc, first match wins. `null` when the
-   * change is finished: applied or invalidated, with nothing queued.
+   * change is finished: applied or invalidated, with nothing queued, or
+   * deleted since it was requested, with no cancel queued.
    */
   private resolveStatus(
     change: DelayedPolicyChange,
@@ -376,8 +379,19 @@ export class DelayedGuardPoliciesMapper {
       };
     }
 
+    const deletedAt = change.stored?.deletedAt
+      ? toSecondsTimestamp(change.stored.deletedAt)
+      : null;
+
     // Pending on chain but past `expiresAt`: it has to be requested again.
     if (window) {
+      // An unknown `requestedAt` predates the indexer, so also the deletion.
+      const isDeleted =
+        deletedAt !== null && (window.requestedAt ?? 0) <= deletedAt;
+      // A queued cancel is only reported next to its change.
+      if (isDeleted && !change.queuedInvalidation) {
+        return null;
+      }
       return {
         status: PendingDelayedGuardPoliciesStatus.Expired,
         ...window,
@@ -386,7 +400,7 @@ export class DelayedGuardPoliciesMapper {
     }
 
     // Only CGW knows the change: the wallet saved it and went no further.
-    if (change.stored && !onChain && !queuedApply) {
+    if (change.stored && deletedAt === null && !onChain && !queuedApply) {
       return {
         status: PendingDelayedGuardPoliciesStatus.Draft,
         guard: null,

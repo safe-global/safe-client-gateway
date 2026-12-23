@@ -182,7 +182,7 @@ export class PoliciesController {
   @ApiOperation({
     summary: 'Delete a stored configuration request',
     description:
-      'Deletes the configurations stored behind a root that nothing can still apply: never requested, its request transaction rejected or replaced, or expired or invalidated on-chain.',
+      'Deletes the configurations stored behind a root that nothing can still apply: never requested, its request transaction rejected or replaced, or expired or invalidated on-chain. The root is no longer listed until it is requested again.',
   })
   @ApiParam({
     name: 'spaceId',

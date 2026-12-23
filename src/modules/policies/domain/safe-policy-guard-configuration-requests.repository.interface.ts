@@ -16,19 +16,19 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
    * per-Space cap.
    */
   create(
-    args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt'>,
+    args: Omit<PolicyConfigurationRequest, 'id' | 'createdAt' | 'deletedAt'>,
   ): Promise<void>;
 
-  /** How many requests one Space stores, across all its Safes. */
+  /** How many requests one Space stores, across all its Safes, deleted ones included. */
   countBySpace(spaceId: number): Promise<number>;
 
-  /** The roots stored for {@link args.safe} in one Space. */
+  /** The roots stored for {@link args.safe} in one Space, deleted ones included. */
   findRootsBySafe(args: {
     spaceId: number;
     safe: SafeRef;
   }): Promise<Array<Hex>>;
 
-  /** The configurations stored for {@link args.safes} in one Space, oldest first. */
+  /** The configurations stored for {@link args.safes} in one Space, deleted ones included, oldest first. */
   findBySafes(args: {
     spaceId: number;
     safes: ReadonlyArray<SafeRef>;
@@ -36,7 +36,7 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
 
   /**
    * The configurations stored under {@link args.root} for a Safe in one Space,
-   * or `null` when that Space stores none for it.
+   * deleted or not, or `null` when that Space stores none for it.
    */
   findByRoot(args: {
     spaceId: number;
@@ -44,6 +44,6 @@ export interface ISafePolicyGuardConfigurationRequestsRepository {
     root: Hex;
   }): Promise<SafePolicyGuardConfiguration | null>;
 
-  /** Deletes the request stored under {@link args.root} for a Safe in a Space. */
+  /** Marks the request stored under {@link args.root} for a Safe in a Space as deleted. */
   delete(args: { spaceId: number; safe: SafeRef; root: Hex }): Promise<void>;
 }

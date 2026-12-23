@@ -10,8 +10,8 @@ import { CHAIN_ID_MAXLENGTH } from '#/routes/common/constants';
 /**
  * A stored `Configuration[]`, one row per Space, Safe and root.
  *
- * Uniqueness is split by encryption mode, as in `space_safes`. Rows are
- * immutable; a database trigger rejects every `UPDATE`.
+ * Uniqueness is split by encryption mode, as in `space_safes`. Only
+ * `deleted_at` can change; a database trigger rejects any other `UPDATE`.
  */
 @Entity('policy_configuration_requests')
 @Index(
@@ -84,4 +84,13 @@ export class PolicyConfigurationRequest
     insert: false,
   })
   public readonly createdAt!: Date;
+
+  /** When a member last deleted the request; NULL if never. */
+  @Column({
+    name: 'deleted_at',
+    type: 'timestamp with time zone',
+    nullable: true,
+    insert: false,
+  })
+  public readonly deletedAt!: Date | null;
 }

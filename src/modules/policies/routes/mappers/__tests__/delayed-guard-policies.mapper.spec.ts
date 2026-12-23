@@ -564,6 +564,107 @@ describe('DelayedGuardPoliciesMapper', () => {
       ]);
     });
 
+    describe('deleted', () => {
+      const readyAt = now - expiry;
+      const requestedAt = readyAt - delay;
+
+      function deleted(
+        config: [PolicyConfiguration],
+        deletedAt: number,
+      ): SafePolicyGuardConfiguration {
+        return { ...stored(config), deletedAt: new Date(deletedAt * 1_000) };
+      }
+
+      it('should not report a deleted draft', () => {
+        expect(
+          map({ storedConfigurations: [deleted(configurations(), now)] }),
+        ).toStrictEqual([]);
+      });
+
+      it.each([
+        ['at', requestedAt],
+        ['before', requestedAt - 1],
+        ['at an unknown time before', null],
+      ])(
+        'should not report an expired root requested %s its deletion',
+        (_, time) => {
+          const config = configurations();
+
+          expect(
+            map({
+              onChainConfigurations: [
+                {
+                  ...onChain({ configurations: config, readyAt }),
+                  requestedAt: time,
+                },
+              ],
+              storedConfigurations: [deleted(config, requestedAt)],
+            }),
+          ).toStrictEqual([]);
+        },
+      );
+
+      it('should report a root requested again after its deletion and expired again', () => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt }),
+            ],
+            storedConfigurations: [deleted(config, requestedAt - 1)],
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            status: 'expired',
+            configurations: withNullTokenMetadata(config),
+          }),
+        ]);
+      });
+
+      it('should report a deleted expired root while its cancel is queued', () => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt }),
+            ],
+            storedConfigurations: [deleted(config, now)],
+            transactions: [invalidate(config, 1)],
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            kind: 'delayed-guard-policies',
+            status: 'expired',
+          }),
+          expect.objectContaining({
+            kind: 'guard-policies-cancellation',
+            status: 'in-signing',
+          }),
+        ]);
+      });
+
+      it('should report a deleted expired root once its new request is queued', () => {
+        const config = configurations();
+
+        expect(
+          map({
+            onChainConfigurations: [
+              onChain({ configurations: config, readyAt }),
+            ],
+            storedConfigurations: [deleted(config, now)],
+            transactions: [request(config)],
+          }),
+        ).toStrictEqual([
+          expect.objectContaining({
+            status: 'configuration-in-signing',
+            configurations: withNullTokenMetadata(config),
+          }),
+        ]);
+      });
+    });
+
     it('should report requesting an expired root again as being signed', () => {
       const config = configurations();
 

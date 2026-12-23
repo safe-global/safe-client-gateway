@@ -19,5 +19,6 @@ export function safePolicyGuardConfigurationBuilder(): IBuilder<SafePolicyGuardC
     .with('safeAddress', getAddress(faker.finance.ethereumAddress()))
     .with('root', configurationRoot(configurations))
     .with('configurations', configurations)
-    .with('createdAt', faker.date.recent());
+    .with('createdAt', faker.date.recent())
+    .with('deletedAt', null);
 }

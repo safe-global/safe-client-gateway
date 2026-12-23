@@ -2,7 +2,7 @@
 
 import { faker } from '@faker-js/faker';
 import type { ConfigService } from '@nestjs/config';
-import { DataSource, type Repository } from 'typeorm';
+import { DataSource, IsNull, type Repository } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import configuration from '#/config/entities/__tests__/configuration';
@@ -16,6 +16,8 @@ import type { PolicyConfiguration } from '#/modules/policies/domain/entities/pol
 import { SafePolicyGuardConfigurationRequestsRepository } from '#/modules/policies/domain/safe-policy-guard-configuration-requests.repository';
 import { configurationRoot } from '#/modules/policies/domain/utils/policy-configuration-root.utils';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
+
+import { PolicyConfigurationRequestsDeletedAt1797958823000 } from '../../../../../migrations/1797958823000-policy-configuration-requests-deleted-at';
 
 const mockLoggingService = {
   debug: vi.fn(),
@@ -311,6 +313,7 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
           root: request.root,
           configurations: request.configurations,
           createdAt: expect.any(Date),
+          deletedAt: null,
         })),
       );
     });
@@ -463,6 +466,7 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         root: request.root,
         configurations: request.configurations,
         createdAt: expect.any(Date),
+        deletedAt: null,
       });
     });
 
@@ -546,19 +550,55 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
   });
 
   describe('delete', () => {
-    it('should delete only the given root of the Safe', async () => {
-      const deleted = storableRequest();
-      const kept = storableRequest({ safeAddress: deleted.safeAddress });
-      await repository.create(deleted);
-      await repository.create(kept);
-      const safe = { chainId: deleted.chainId, address: deleted.safeAddress };
+    it.each([
+      ['disabled', (): void => {}],
+      [
+        'enabled',
+        (): void => {
+          encryptionService.safeAddressIndex.mockImplementation(
+            (address) => `index:${address}`,
+          );
+          encryptionService.encryptSafeAddress.mockResolvedValue(
+            `kms:v1:${faker.string.alphanumeric(32)}`,
+          );
+        },
+      ],
+    ])(
+      'should mark only the given root of the Safe, keeping its configurations, with encryption %s',
+      async (_, setUp) => {
+        setUp();
+        const deleted = storableRequest();
+        const kept = storableRequest({ safeAddress: deleted.safeAddress });
+        await repository.create(deleted);
+        await repository.create(kept);
+        const safe = { chainId: deleted.chainId, address: deleted.safeAddress };
 
-      await repository.delete({ spaceId, safe, root: deleted.root });
+        await repository.delete({ spaceId, safe, root: deleted.root });
 
-      await expect(
-        repository.findBySafes({ spaceId, safes: [safe] }),
-      ).resolves.toStrictEqual([expect.objectContaining({ root: kept.root })]);
-    });
+        await expect(
+          repository.findBySafes({ spaceId, safes: [safe] }),
+        ).resolves.toStrictEqual([
+          expect.objectContaining({
+            root: deleted.root,
+            configurations: deleted.configurations,
+            deletedAt: expect.any(Date),
+          }),
+          expect.objectContaining({ root: kept.root, deletedAt: null }),
+        ]);
+        await expect(
+          repository.findByRoot({ spaceId, safe, root: deleted.root }),
+        ).resolves.toMatchObject({
+          configurations: deleted.configurations,
+          deletedAt: expect.any(Date),
+        });
+        await expect(
+          repository.findRootsBySafe({ spaceId, safe }),
+        ).resolves.toStrictEqual(
+          expect.arrayContaining([deleted.root, kept.root]),
+        );
+        await expect(repository.countBySpace(spaceId)).resolves.toBe(2);
+      },
+    );
 
     it('should not delete the root of the Safe in another Space', async () => {
       const request = storableRequest({ spaceId: await insertSpace() });
@@ -570,25 +610,71 @@ describe('SafePolicyGuardConfigurationRequestsRepository', () => {
         root: request.root,
       });
 
-      await expect(dbRepository.count()).resolves.toBe(1);
+      await expect(dbRepository.countBy({ deletedAt: IsNull() })).resolves.toBe(
+        1,
+      );
     });
 
-    it('should match the Safe by its blind index when encryption is enabled', async () => {
+    it('should mark a deleted root again with a later time', async () => {
       const request = storableRequest();
-      encryptionService.safeAddressIndex.mockReturnValue(
-        faker.string.hexadecimal({ length: 64 }),
-      );
-      encryptionService.encryptSafeAddress.mockResolvedValue(
-        `kms:v1:${faker.string.alphanumeric(32)}`,
-      );
+      const key = {
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      };
       await repository.create(request);
-      const safe = { chainId: request.chainId, address: request.safeAddress };
+      await repository.delete(key);
+      const first = await repository.findByRoot(key);
 
-      await repository.delete({ spaceId, safe, root: request.root });
+      await repository.delete(key);
 
-      await expect(
-        repository.findBySafes({ spaceId, safes: [safe] }),
-      ).resolves.toStrictEqual([]);
+      const second = await repository.findByRoot(key);
+      expect(second?.deletedAt?.getTime()).toBeGreaterThan(
+        first?.deletedAt?.getTime() ?? Number.POSITIVE_INFINITY,
+      );
+    });
+  });
+
+  describe('migration deleted at', () => {
+    it('should keep a deleted request on the way down, and allow deleting on the way up', async () => {
+      const request = storableRequest();
+      await repository.create(request);
+      await repository.delete({
+        spaceId,
+        safe: { chainId: request.chainId, address: request.safeAddress },
+        root: request.root,
+      });
+      const migration = new PolicyConfigurationRequestsDeletedAt1797958823000();
+      const queryRunner = postgresDatabaseService
+        .getDataSource()
+        .createQueryRunner();
+
+      await queryRunner.startTransaction();
+      try {
+        await migration.down(queryRunner);
+        await expect(
+          queryRunner.query(
+            `SELECT "root" FROM "policy_configuration_requests"`,
+          ),
+        ).resolves.toStrictEqual([{ root: request.root }]);
+        await queryRunner.query('SAVEPOINT "down"');
+        await expect(
+          queryRunner.query(
+            `UPDATE "policy_configuration_requests" SET "root" = "root"`,
+          ),
+        ).rejects.toThrow('policy_configuration_requests rows are immutable');
+        await queryRunner.query('ROLLBACK TO SAVEPOINT "down"');
+
+        await migration.up(queryRunner);
+        await expect(
+          queryRunner.query(
+            `UPDATE "policy_configuration_requests" SET "deleted_at" = now()`,
+          ),
+        ).resolves.toStrictEqual([[], 1]);
+      } finally {
+        await queryRunner.rollbackTransaction();
+        await queryRunner.release();
+      }
     });
   });
 });
