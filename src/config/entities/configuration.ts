@@ -524,8 +524,9 @@ export default () => ({
     debugLogs: process.env.FF_DEBUG_LOGS?.toLowerCase() === 'true',
     configHooksDebugLogs:
       process.env.FF_CONFIG_HOOKS_DEBUG_LOGS?.toLowerCase() === 'true',
-    // Owner: Platform (PLA-2579). Gates the safe-auth-service integration
-    // while users move to it. Remove the flag once provisioning is on in
+    // Gates the safe-auth-service integration while users move to it:
+    // when on, every new user and pending invite is provisioned there.
+    // Remove the flag once provisioning is on in
     // every environment and its rollback margin has passed.
     authService: process.env.FF_AUTH_SERVICE?.toLowerCase() === 'true',
     billingService: process.env.FF_BILLING_SERVICE?.toLowerCase() === 'true',

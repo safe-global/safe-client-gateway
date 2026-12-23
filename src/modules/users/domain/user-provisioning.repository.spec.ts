@@ -3,6 +3,7 @@ import { faker } from '@faker-js/faker';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { ZodError } from 'zod';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { AuthServiceApi } from '#/modules/users/datasources/auth-service-api.service';
 import { provisionedUserResponseBuilder } from '#/modules/users/domain/entities/__tests__/provisioned-user.builder';
@@ -14,11 +15,30 @@ const authServiceApiMock = {
 } as MockedObject<AuthServiceApi>;
 
 describe('UserProvisioningRepository', () => {
+  let fakeConfigurationService: FakeConfigurationService;
   let target: UserProvisioningRepository;
 
   beforeEach(() => {
     vi.resetAllMocks();
-    target = new UserProvisioningRepository(authServiceApiMock);
+    fakeConfigurationService = new FakeConfigurationService();
+    fakeConfigurationService.set('features.authService', true);
+    target = new UserProvisioningRepository(
+      authServiceApiMock,
+      fakeConfigurationService,
+    );
+  });
+
+  it('returns null without calling safe-auth-service while the feature is off', async () => {
+    fakeConfigurationService.set('features.authService', false);
+    target = new UserProvisioningRepository(
+      authServiceApiMock,
+      fakeConfigurationService,
+    );
+
+    await expect(
+      target.provision({ email: faker.internet.email() }),
+    ).resolves.toBeNull();
+    expect(authServiceApiMock.provisionUser).not.toHaveBeenCalled();
   });
 
   it('returns the user id as a dashed UUID', async () => {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { NotFoundException } from '@nestjs/common';
+import { HttpStatus, NotFoundException } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { QuotaExceededError } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import type { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
@@ -394,6 +395,20 @@ describe('SpaceSetupApplyService', () => {
       spaceId,
       claimId: expect.any(String),
     });
+  });
+
+  it('leaves the setup claimed when an invitee could not be provisioned', async () => {
+    const spaceId = claimed({
+      invites: [emailInviteUserDtoBuilder().build()],
+    });
+    const failure = new DataSourceError(
+      faker.lorem.sentence(),
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+    membersService.inviteAs.mockRejectedValue(failure);
+
+    await expect(target.apply(spaceId)).rejects.toBe(failure);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
   });
 
   it('saves the survey answer, answered by the creator', async () => {

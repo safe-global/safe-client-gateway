@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type { UUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { IConfigurationService } from '#/config/configuration.service.interface';
 import { AuthServiceApi } from '#/modules/users/datasources/auth-service-api.service';
 import {
   ProvisionedUserSchema,
@@ -11,9 +12,23 @@ import type { IUserProvisioningRepository } from '#/modules/users/domain/user-pr
 
 @Injectable()
 export class UserProvisioningRepository implements IUserProvisioningRepository {
-  constructor(private readonly authServiceApi: AuthServiceApi) {}
+  private readonly isEnabled: boolean;
 
-  async provision(identity: ProvisionIdentity): Promise<UUID> {
+  constructor(
+    private readonly authServiceApi: AuthServiceApi,
+    @Inject(IConfigurationService)
+    private readonly configurationService: IConfigurationService,
+  ) {
+    this.isEnabled = this.configurationService.getOrThrow<boolean>(
+      'features.authService',
+    );
+  }
+
+  async provision(identity: ProvisionIdentity): Promise<UUID | null> {
+    if (!this.isEnabled) {
+      return null;
+    }
+
     const user = await this.authServiceApi.provisionUser(
       ProvisionIdentitySchema.parse(identity),
     );

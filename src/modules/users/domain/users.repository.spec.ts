@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { UnauthorizedException } from '@nestjs/common';
-import { QueryFailedError } from 'typeorm';
+import { HttpStatus, UnauthorizedException } from '@nestjs/common';
+import { type EntityManager, QueryFailedError } from 'typeorm';
 import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import { DataSourceError } from '#/domain/errors/data-source.error';
+import type { ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
+import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
 import { UserEmailAlreadyInUseError } from '#/modules/users/domain/errors/user-email-already-in-use.error';
 import type { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
+import type { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
 import type { WalletEncryptionService } from '#/modules/wallets/domain/wallet-encryption.service';
 import type { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
+import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
 function uniqueConstraintError(constraint: string): QueryFailedError {
   const driverError = Object.assign(new Error('duplicate key value'), {
@@ -29,6 +34,7 @@ function uniqueConstraintError(constraint: string): QueryFailedError {
 
 describe('UsersRepository', () => {
   const walletsRepository = {
+    create: vi.fn(),
     findOneByAddress: vi.fn(),
     findOneOrFail: vi.fn(),
     deleteByAddress: vi.fn(),
@@ -44,6 +50,13 @@ describe('UsersRepository', () => {
     decryptUserEmails: vi.fn(),
   } as MockedObject<UserEncryptionService>;
 
+  const loggingService = {
+    debug: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+  } as MockedObject<ILoggingService>;
+
   let postgresDatabaseService: MockedObject<PostgresDatabaseService>;
   let userRepository: {
     find: Mock;
@@ -54,6 +67,7 @@ describe('UsersRepository', () => {
   };
   let emailUpdateExecute: Mock;
   let walletEncryptionService: MockedObject<WalletEncryptionService>;
+  let userProvisioningRepository: MockedObject<IUserProvisioningRepository>;
   let target: UsersRepository;
 
   beforeEach(() => {
@@ -107,12 +121,16 @@ describe('UsersRepository', () => {
     // Created after resetAllMocks so the passthrough implementations survive.
     walletEncryptionService = createMockWalletEncryptionService();
 
+    userProvisioningRepository = createMockUserProvisioningRepository();
+
     target = new UsersRepository(
       postgresDatabaseService,
       walletsRepository,
       createMockSpaceAuditRepository(),
       userEncryptionService,
       walletEncryptionService,
+      userProvisioningRepository,
+      loggingService,
     );
   });
 
@@ -273,6 +291,7 @@ describe('UsersRepository', () => {
       ).resolves.toBe(userId);
 
       expect(userRepository.findOne).toHaveBeenCalledTimes(1);
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
     });
 
     it('should throw UnauthorizedException when the stored email differs from the OIDC email', async () => {
@@ -382,6 +401,7 @@ describe('UsersRepository', () => {
       ).resolves.toBe(userId);
 
       expect(userRepository.findOne).toHaveBeenCalledTimes(3);
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
     });
 
     it('should reject when the racing row has a conflicting email', async () => {
@@ -424,6 +444,7 @@ describe('UsersRepository', () => {
         { extUserId, status: 'ACTIVE' },
       );
       expect(postgresDatabaseService.transaction).not.toHaveBeenCalled();
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
     });
 
     it('should throw when the email belongs to an already-active user', async () => {
@@ -459,6 +480,203 @@ describe('UsersRepository', () => {
         target.findOrCreateByExtUserIdAndEmail(extUserId, fakeEmailAddress()),
       ).rejects.toThrow(UserEmailAlreadyInUseError);
       expect(postgresDatabaseService.transaction).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('provisioning of new users', () => {
+    /** Runs the transaction callback against an entity manager without rows. */
+    const mockTransaction = (args: {
+      createdUserId: number;
+      racedUserId?: number;
+    }): void => {
+      const queryBuilder = {
+        insert: vi.fn().mockReturnThis(),
+        into: vi.fn().mockReturnThis(),
+        values: vi.fn().mockReturnThis(),
+        orIgnore: vi.fn().mockReturnThis(),
+        execute: vi.fn().mockResolvedValue({
+          identifiers: args.racedUserId
+            ? []
+            : [{ id: faker.number.int({ min: 1 }) }],
+        }),
+      };
+      const entityManager = {
+        findOne: vi
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ user: { id: args.racedUserId } }),
+        insert: vi
+          .fn()
+          .mockResolvedValue({ identifiers: [{ id: args.createdUserId }] }),
+        createQueryBuilder: vi.fn().mockReturnValue(queryBuilder),
+        delete: vi.fn(),
+      };
+      postgresDatabaseService.transaction.mockImplementation((callback) =>
+        callback(entityManager as unknown as EntityManager),
+      );
+    };
+
+    const signups = [
+      {
+        label: 'SIWE login',
+        signup: () => {
+          const address = getAddress(faker.finance.ethereumAddress());
+          return {
+            identity: { address },
+            run: () => target.findOrCreateByWalletAddress(address),
+          };
+        },
+      },
+      {
+        label: 'wallet signup',
+        signup: () => {
+          const authPayload = new AuthPayload(
+            siweAuthPayloadDtoBuilder().build(),
+          );
+          return {
+            identity: { address: authPayload.signer_address },
+            run: async () =>
+              (await target.createWithWallet({ status: 'ACTIVE', authPayload }))
+                .id,
+          };
+        },
+      },
+      {
+        label: 'Auth0 login',
+        signup: () => {
+          const email = fakeEmailAddress();
+          return {
+            // Strictly the email: the Auth0 `sub` is never sent.
+            identity: { email },
+            run: () =>
+              target.findOrCreateByExtUserIdAndEmail(
+                faker.string.uuid(),
+                email,
+              ),
+          };
+        },
+      },
+    ];
+
+    it.each(signups)(
+      'should provision and link the user a $label creates',
+      async ({ signup }) => {
+        const createdUserId = faker.number.int({ min: 1 });
+        const authUserId = fakeUuid();
+        mockTransaction({ createdUserId });
+        userProvisioningRepository.provision.mockResolvedValue(authUserId);
+        const { identity, run } = signup();
+
+        await expect(run()).resolves.toBe(createdUserId);
+
+        expect(
+          userProvisioningRepository.provision,
+        ).toHaveBeenCalledExactlyOnceWith(identity);
+        expect(userRepository.update).toHaveBeenCalledExactlyOnceWith(
+          createdUserId,
+          { authUserId },
+        );
+      },
+    );
+
+    it.each(signups)(
+      'should write nothing for a $label while provisioning is off',
+      async ({ signup }) => {
+        const createdUserId = faker.number.int({ min: 1 });
+        mockTransaction({ createdUserId });
+
+        await expect(signup().run()).resolves.toBe(createdUserId);
+
+        expect(userRepository.update).not.toHaveBeenCalled();
+        expect(loggingService.warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(signups)(
+      'should let a $label succeed when provisioning fails',
+      async ({ signup }) => {
+        const createdUserId = faker.number.int({ min: 1 });
+        mockTransaction({ createdUserId });
+        userProvisioningRepository.provision.mockRejectedValue(
+          new DataSourceError(
+            faker.lorem.sentence(),
+            HttpStatus.SERVICE_UNAVAILABLE,
+          ),
+        );
+
+        await expect(signup().run()).resolves.toBe(createdUserId);
+
+        expect(userRepository.update).not.toHaveBeenCalled();
+        expect(loggingService.warn).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining(`userId=${createdUserId}`),
+        );
+      },
+    );
+
+    it('should let the signup succeed when the account belongs to another user, without logging the identity', async () => {
+      const createdUserId = faker.number.int({ min: 1 });
+      const authUserId = fakeUuid();
+      const email = fakeEmailAddress();
+      const extUserId = faker.string.uuid();
+      mockTransaction({ createdUserId });
+      userProvisioningRepository.provision.mockResolvedValue(authUserId);
+      const error = uniqueConstraintError('idx_users_auth_user_id');
+      error.message = `${email} ${authUserId}`;
+      userRepository.update.mockRejectedValue(error);
+
+      await expect(
+        target.findOrCreateByExtUserIdAndEmail(extUserId, email),
+      ).resolves.toBe(createdUserId);
+
+      expect(loggingService.warn).toHaveBeenCalledExactlyOnceWith(
+        `Failed to link a new user to safe-auth-service. userId=${createdUserId}, error=QueryFailedError`,
+      );
+    });
+
+    it('should not provision the owner of an existing wallet', async () => {
+      const userId = faker.number.int({ min: 1 });
+      postgresDatabaseService.transaction.mockImplementation((callback) =>
+        callback({
+          findOne: vi.fn().mockResolvedValue({ user: { id: userId } }),
+        } as unknown as EntityManager),
+      );
+
+      await expect(
+        target.findOrCreateByWalletAddress(
+          getAddress(faker.finance.ethereumAddress()),
+        ),
+      ).resolves.toBe(userId);
+
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
+    });
+
+    it('should not provision when a concurrent request created the wallet', async () => {
+      const createdUserId = faker.number.int({ min: 1 });
+      const racedUserId = createdUserId + 1;
+      mockTransaction({ createdUserId, racedUserId });
+
+      await expect(
+        target.findOrCreateByWalletAddress(
+          getAddress(faker.finance.ethereumAddress()),
+        ),
+      ).resolves.toBe(racedUserId);
+
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
+    });
+
+    it('should leave provisioning to a caller that passes its own transaction', async () => {
+      const createdUserId = faker.number.int({ min: 1 });
+      mockTransaction({ createdUserId });
+
+      await postgresDatabaseService.transaction((entityManager) =>
+        target.findOrCreateByWalletAddress(
+          getAddress(faker.finance.ethereumAddress()),
+          'PENDING',
+          entityManager,
+        ),
+      );
+
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
     });
   });
 

@@ -7,6 +7,7 @@ import { SpaceAuditModule } from '#/modules/spaces/domain/audit/space-audit.modu
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
+import { UserProvisioningRepositoryModule } from '#/modules/users/domain/user-provisioning-repository.module';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
@@ -30,6 +31,7 @@ import { WalletsModule } from '#/modules/wallets/wallets.module';
     WalletsModule,
     SpaceAuditModule,
     KmsEncryptionModule,
+    UserProvisioningRepositoryModule,
   ],
   providers: [
     UserEncryptionService,

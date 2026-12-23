@@ -10,6 +10,7 @@ import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import {
   oidcAuthPayloadDtoBuilder,
   siweAuthPayloadDtoBuilder,
@@ -596,6 +597,29 @@ describe('MembersService', () => {
         }),
       ).rejects.toThrow(limitError);
       expect(membersRepositoryMock.inviteUsers).not.toHaveBeenCalled();
+      expect(
+        spaceInviteEmailServiceMock.enqueueInviteEmails,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should email no one when the invitees could not be provisioned', async () => {
+      const authPayload = new AuthPayload(oidcAuthPayloadDtoBuilder().build());
+      const failure = new DataSourceError(
+        faker.lorem.sentence(),
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+      membersRepositoryMock.findOne.mockResolvedValue(
+        memberBuilder().with('role', 'ADMIN').with('status', 'ACTIVE').build(),
+      );
+      membersRepositoryMock.inviteUsers.mockRejectedValue(failure);
+
+      await expect(
+        service.inviteUser({
+          authPayload,
+          spaceId: faker.number.int({ min: 1 }),
+          inviteUsersDto: { users: [emailInviteUserDtoBuilder().build()] },
+        }),
+      ).rejects.toBe(failure);
       expect(
         spaceInviteEmailServiceMock.enqueueInviteEmails,
       ).not.toHaveBeenCalled();

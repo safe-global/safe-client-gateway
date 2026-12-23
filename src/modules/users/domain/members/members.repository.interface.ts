@@ -41,6 +41,9 @@ export interface IMembersRepository {
    * data is overwritten with the new invite, including a refreshed expiry,
    * and the member is pending again. This doubles as resending a (lapsed)
    * invite. Active members cannot be re-invited.
+   *
+   * Invitees with no user yet are first provisioned in safe-auth-service: when
+   * that fails for one of them, no one is invited.
    */
   inviteUsers(args: {
     /** Recorded as the inviter; authorized by the caller. */

@@ -28,6 +28,7 @@ import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit
 import type { Space } from '#/modules/spaces/domain/entities/space.entity';
 import { ISpacesRepository } from '#/modules/spaces/domain/spaces.repository.interface';
 import { Member as DbMember } from '#/modules/users/datasources/entities/member.entity.db';
+import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
 import type { Invitation } from '#/modules/users/domain/entities/invitation.entity';
 import {
   InviteType,
@@ -48,10 +49,12 @@ import {
   lockUserForAdminChange,
 } from '#/modules/users/domain/members/utils/members.utils';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
+import { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
 import { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { WalletEncryptionService } from '#/modules/wallets/domain/wallet-encryption.service';
 import { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
+import type { EmailAddress } from '#/validation/entities/schemas/email-address.schema';
 
 @Injectable()
 export class MembersRepository implements IMembersRepository {
@@ -70,6 +73,8 @@ export class MembersRepository implements IMembersRepository {
     private readonly memberEncryptionService: MemberEncryptionService,
     @Inject(LoggingService)
     private readonly loggingService: ILoggingService,
+    @Inject(IUserProvisioningRepository)
+    private readonly userProvisioningRepository: IUserProvisioningRepository,
   ) {}
 
   /**
@@ -232,48 +237,19 @@ export class MembersRepository implements IMembersRepository {
     });
 
     const invitations: Array<Invitation> = [];
-    const walletAddresses = args.users.flatMap((user) =>
-      user.type === InviteType.Wallet ? [user.address] : [],
+    const walletUserIds = await this.findUserIdsByWalletAddress(
+      args.users.flatMap((user) =>
+        user.type === InviteType.Wallet ? [user.address] : [],
+      ),
+    );
+    // Before the transaction, so that no connection is held during the calls
+    // and a failed one leaves nothing to undo.
+    const authUserIds = await this.provisionNewInvitees(
+      args.users,
+      walletUserIds,
     );
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
-      // Keyed by the raw address string (wallet rows store a plain string);
-      // lookups by the caller's `Address` inputs still match by value.
-      const walletUserIds = new Map<string, User['id']>();
-      if (walletAddresses.length > 0) {
-        const indexByAddress = new Map<Address, string | null>(
-          walletAddresses.map((address) => [
-            address,
-            this.walletEncryptionService.addressIndex(address),
-          ]),
-        );
-        const indexes = [...indexByAddress.values()].filter(
-          (index): index is string => index !== null,
-        );
-        const wallets = await entityManager.find(Wallet, {
-          where:
-            indexes.length > 0
-              ? { addressIndex: In(indexes) }
-              : { addressIndex: IsNull(), address: In(walletAddresses) },
-          relations: { user: true },
-        });
-
-        const addressByIndex = new Map<string, Address>();
-        for (const [address, index] of indexByAddress) {
-          if (index !== null) {
-            addressByIndex.set(index, address);
-          }
-        }
-        for (const wallet of wallets) {
-          const address = wallet.addressIndex
-            ? addressByIndex.get(wallet.addressIndex)
-            : wallet.address;
-          if (address) {
-            walletUserIds.set(address, wallet.user.id);
-          }
-        }
-      }
-
       for (const userToInvite of args.users) {
         let userIdToInvite: User['id'];
         switch (userToInvite.type) {
@@ -295,6 +271,15 @@ export class MembersRepository implements IMembersRepository {
             );
             break;
           }
+        }
+
+        const authUserId = authUserIds.get(userToInvite);
+        if (authUserId) {
+          await this.linkInvitee({
+            entityManager,
+            userId: userIdToInvite,
+            authUserId,
+          });
         }
 
         const { reinvite } = await this.insertOrUpdateInvite({
@@ -332,6 +317,135 @@ export class MembersRepository implements IMembersRepository {
     });
 
     return invitations;
+  }
+
+  /**
+   * Maps each address that belongs to a user to that user's id. Keyed by the
+   * raw address string (wallet rows store a plain string); lookups by the
+   * caller's `Address` inputs still match by value.
+   */
+  private async findUserIdsByWalletAddress(
+    addresses: Array<Address>,
+  ): Promise<Map<string, User['id']>> {
+    const userIds = new Map<string, User['id']>();
+    if (addresses.length === 0) {
+      return userIds;
+    }
+    const indexByAddress = new Map<Address, string | null>(
+      addresses.map((address) => [
+        address,
+        this.walletEncryptionService.addressIndex(address),
+      ]),
+    );
+    const indexes = [...indexByAddress.values()].filter(
+      (index): index is string => index !== null,
+    );
+    const wallets = await this.walletsRepository.find({
+      where:
+        indexes.length > 0
+          ? { addressIndex: In(indexes) }
+          : { addressIndex: IsNull(), address: In(addresses) },
+      relations: { user: true },
+    });
+
+    const addressByIndex = new Map<string, Address>();
+    for (const [address, index] of indexByAddress) {
+      if (index !== null) {
+        addressByIndex.set(index, address);
+      }
+    }
+    for (const wallet of wallets) {
+      const address = wallet.addressIndex
+        ? addressByIndex.get(wallet.addressIndex)
+        : wallet.address;
+      if (address) {
+        userIds.set(address, wallet.user.id);
+      }
+    }
+    return userIds;
+  }
+
+  /** The given emails that already belong to a user, a pending one included. */
+  private async findKnownEmails(
+    emails: Array<EmailAddress>,
+  ): Promise<Set<EmailAddress>> {
+    if (emails.length === 0) {
+      return new Set();
+    }
+    const indexByEmail = new Map(
+      emails.map((email) => [
+        email,
+        this.userEncryptionService.blindIndex(email),
+      ]),
+    );
+    const usersRepository =
+      await this.postgresDatabaseService.getRepository(DbUser);
+    const users = await usersRepository.find({
+      where: [...indexByEmail].map(([email, emailIndex]) =>
+        emailIndex ? { emailIndex } : { email },
+      ),
+      select: { id: true, email: true, emailIndex: true },
+    });
+    const stored = new Set(users.map((user) => user.emailIndex ?? user.email));
+    return new Set(
+      emails.filter((email) => stored.has(indexByEmail.get(email) ?? email)),
+    );
+  }
+
+  /**
+   * Provisions the invitees with no user yet in safe-auth-service. The first
+   * failure rejects, so that no one in the batch is invited.
+   *
+   * @returns The safe-auth-service id per invitee, `null` while provisioning is
+   * off. Invitees with a user are left out.
+   */
+  private async provisionNewInvitees(
+    invitees: Array<InviteUserInput>,
+    walletUserIds: Map<string, User['id']>,
+  ): Promise<Map<InviteUserInput, UUID | null>> {
+    const knownEmails = await this.findKnownEmails(
+      invitees.flatMap((invitee) =>
+        invitee.type === InviteType.Email ? [invitee.email] : [],
+      ),
+    );
+    const newInvitees = invitees.filter((invitee) =>
+      invitee.type === InviteType.Wallet
+        ? !walletUserIds.has(invitee.address)
+        : !knownEmails.has(invitee.email),
+    );
+    return new Map(
+      await Promise.all(
+        newInvitees.map(
+          async (invitee): Promise<[InviteUserInput, UUID | null]> => [
+            invitee,
+            await this.userProvisioningRepository.provision(
+              invitee.type === InviteType.Wallet
+                ? { address: invitee.address }
+                : { email: invitee.email },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  private async linkInvitee(args: {
+    entityManager: EntityManager;
+    userId: User['id'];
+    authUserId: UUID;
+  }): Promise<void> {
+    try {
+      await this.usersRepository.update({
+        userId: args.userId,
+        user: { id: args.userId, authUserId: args.authUserId },
+        entityManager: args.entityManager,
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new UniqueConstraintError('One of the users cannot be invited.');
+      }
+      throw error;
+    }
   }
 
   /** @returns `reinvite: true` when an existing `INVITED` or `DECLINED` member was turned into a fresh invite. */
