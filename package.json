@@ -52,7 +52,7 @@
     "@aws-sdk/s3-request-presigner": "3.1176.0",
     "@blockaid/client": "^1.9.0",
     "@fastify/cookie": "^11.1.5",
-    "@fastify/static": "^10.1.11",
+    "@fastify/static": "^11.0.0",
     "@fingerprintjs/fingerprintjs-pro-server-api": "6.13.1",
     "@nestjs/bullmq": "^12.0.2",
     "@nestjs/cache-manager": "12.0.5",
