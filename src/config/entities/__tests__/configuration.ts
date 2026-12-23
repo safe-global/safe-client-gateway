@@ -327,6 +327,12 @@ export default (): ReturnType<typeof configuration> => ({
         webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE,
       },
     },
+    trialPlans: {
+      rateLimit: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+    },
   },
   log: {
     level: 'debug',

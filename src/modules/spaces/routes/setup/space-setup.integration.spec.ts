@@ -398,6 +398,18 @@ describe('Workspace setup', () => {
         .expect(200)
         .expect(({ body }) => expect(body.status).toBe('pending'));
     });
+    it('passes the billing status and message through when the plans cannot be listed', async () => {
+      const accessToken = await signIn();
+      const plan = offerTrialPlan();
+      const upstreamMessage = faker.lorem.sentence();
+      billing.catalogError = { status: 500, message: upstreamMessage };
+
+      await postSetup(accessToken, setupBody(plan))
+        .expect(500)
+        .expect({ code: 500, message: upstreamMessage });
+
+      await expect(countSpaces(accessToken)).resolves.toBe(0);
+    });
   });
 
   describe('GET /v1/spaces/:id/setup', () => {
