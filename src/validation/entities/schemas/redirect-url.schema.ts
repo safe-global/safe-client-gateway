@@ -13,8 +13,13 @@ function hasControlChars(str: string): boolean {
 
 export const RedirectUrlSchema = z
   .string()
-  .max(2048, 'redirect_url exceeds max length')
+  .max(2048, 'Redirect URL exceeds max length')
   .refine((val) => !hasControlChars(val), {
-    message: 'redirect_url contains invalid characters',
+    message: 'Redirect URL contains invalid characters',
   })
   .optional();
+
+/** A required {@link RedirectUrlSchema} that is an absolute URL. */
+export const AbsoluteRedirectUrlSchema = RedirectUrlSchema.unwrap().pipe(
+  z.url(),
+);

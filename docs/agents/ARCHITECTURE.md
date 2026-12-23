@@ -135,7 +135,8 @@ A shared schema library (`src/validation/entities/schemas/`) backs common primit
 - `BooleanStringSchema` — a query-string boolean, exactly `true` or `false`, parsed to a `boolean`.
 - `FiatCodeSchema` — a three-letter currency code, upper-cased; which codes are supported is checked by the caller.
 - `UuidSchema` — validates a UUID and casts it to Node's `UUID` type.
-- `RedirectUrlSchema` — bounds length (2048 chars) and rejects control characters; used to validate post-login redirect targets.
+- `RedirectUrlSchema` — optional; bounds length (2048 chars) and rejects control characters; used to validate post-login and post-logout redirect targets.
+- `AbsoluteRedirectUrlSchema` — `RedirectUrlSchema`, required and limited to absolute URLs; used to validate the billing and Workspace setup `returnUrl`.
 
 Paginated upstream responses share one factory, `buildPageSchema` (`src/domain/entities/schemas/page.schema.factory.ts`), which wraps an item schema in the `{ count, next, previous, results }` envelope.
 A lenient variant, `buildLenientPageSchema`, drops individually-invalid items from `results` instead of failing the whole page — used where one malformed upstream record should not take down an entire listing endpoint.
@@ -228,7 +229,8 @@ A successful login sets a JWT in an `httpOnly` cookie named `access_token` (`ACC
 The signing algorithm is pinned to `HS256` (`JWT_HS_ALGORITHM`, `src/datasources/jwt/jwt.service.ts`) for both `sign` and `verify` — a token asserting any other algorithm is rejected.
 OIDC login (Auth0) is a separate path (`src/modules/auth/oidc/`) that verifies ID tokens against Auth0's JWKS endpoint via `createRemoteJWKSet`, with the key set cached and cooldown-limited per `auth.auth0.jwksCacheMaxAgeMs`/`jwksCooldownMs`.
 Within it, `src/modules/auth/oidc/auth0/` keeps the same datasource/domain split as a feature module: a datasource (`auth0-api.service.ts`) calls Auth0's token endpoint, and a domain layer (`auth0.repository.ts`, `auth0-token.verifier.ts`) owns verification.
-The post-login redirect target that flow ends on is itself Zod-validated with `RedirectUrlSchema` (`src/modules/auth/oidc/routes/oidc-auth.controller.ts`), then checked same-origin against `auth.allowedRedirectDomain` before falling back to the configured `auth.postLoginRedirectUri` (`src/modules/auth/utils/auth-redirect.helper.ts`).
+The post-login redirect target that flow ends on is itself Zod-validated with `RedirectUrlSchema` (`src/modules/auth/oidc/routes/oidc-auth.controller.ts`), then resolved against `auth.postLoginRedirectUri` and checked by `resolveAndValidateRedirectUrl` (`src/modules/auth/utils/auth-redirect.helper.ts`): it must share that URI's origin, except outside production when `auth.allowedRedirectDomain` is set, where it must instead be on that domain or a subdomain of it, or on a loopback host.
+The authorize route answers a rejected target with a 400 rather than falling back; `auth.postLoginRedirectUri` is the destination when no target was given, and at the callback when the state is invalid or the target it carries no longer passes the check.
 
 `RateLimitGuard` (`src/routes/common/guards/rate-limit.guard.ts`) is a base class, not a singleton limiter: each call site subclasses it with its own `{ max, windowSeconds }`.
 `OidcAuthRateLimitGuard` (`src/modules/auth/oidc/routes/guards/oidc-auth-rate-limit.guard.ts`) is one such subclass, configured from `auth.rateLimit.max`/`auth.rateLimit.windowSeconds`.
