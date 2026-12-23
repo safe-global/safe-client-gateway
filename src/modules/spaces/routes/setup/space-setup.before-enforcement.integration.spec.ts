@@ -13,6 +13,7 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { trialPaymentLinkBuilder } from '#/datasources/billing-api/entities/__tests__/payment-link.builder';
@@ -24,7 +25,6 @@ import {
   type INetworkService,
   NetworkService,
 } from '#/datasources/network/network.service.interface';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { spaceSetupSafeBuilder } from '#/modules/spaces/domain/setup/entities/__tests__/space-setup.builder';
@@ -155,15 +155,7 @@ describe('Workspace setup before enforcement', () => {
   }
 
   async function signIn(): Promise<string> {
-    const response = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    return jwtService.sign(
-      siweAuthPayloadDtoBuilder().with('sub', String(response.body.id)).build(),
-    );
+    return await createWalletUserSession(app, jwtService);
   }
 
   function setupBody(paymentLinkId: string | null): CreateSpaceSetupDto {

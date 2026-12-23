@@ -13,6 +13,7 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import configuration from '#/config/entities/__tests__/configuration';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
@@ -22,7 +23,6 @@ import {
 } from '#/datasources/kms/__tests__/test.kms.module';
 import { KmsModule } from '#/datasources/kms/kms.module';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { NotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/notifications.repository.module';
 import { TestNotificationsRepositoryV2Module } from '#/modules/notifications/domain/v2/test.notification.repository.module';
 import { AddressBookTag } from '#/modules/spaces/datasources/address-books/entities/address-book-tag.entity.db';
@@ -105,17 +105,7 @@ describe('Address book tags encryption', () => {
     accessToken: string;
     spaceUuid: UUID;
   }> {
-    const walletResponse = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    const accessToken = jwtService.sign(
-      siweAuthPayloadDtoBuilder()
-        .with('sub', String(walletResponse.body.id))
-        .build(),
-    );
+    const accessToken = await createWalletUserSession(app, jwtService);
     const spaceResponse = await request(app.getHttpServer())
       .post('/v1/spaces')
       .set('Cookie', [`access_token=${accessToken}`])

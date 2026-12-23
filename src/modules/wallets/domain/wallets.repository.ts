@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type {
-  DeleteResult,
   EntityManager,
   FindOptionsRelations,
   FindOptionsSelect,
@@ -13,7 +12,10 @@ import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.s
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { WalletEncryptionService } from '#/modules/wallets/domain/wallet-encryption.service';
-import type { IWalletsRepository } from '#/modules/wallets/domain/wallets.repository.interface';
+import type {
+  EncryptedWallet,
+  IWalletsRepository,
+} from '#/modules/wallets/domain/wallets.repository.interface';
 
 @Injectable()
 export class WalletsRepository implements IWalletsRepository {
@@ -130,6 +132,13 @@ export class WalletsRepository implements IWalletsRepository {
     },
     entityManager: EntityManager,
   ): Promise<InsertResult> {
+    return await this.insert(await this.encrypt(args), entityManager);
+  }
+
+  public async encrypt(args: {
+    userId: number;
+    walletAddress: Address;
+  }): Promise<EncryptedWallet> {
     // The owning userId is known before the insert, so the ciphertext and
     // blind index are computed up front - no two-phase update like email.
     // With encryption disabled both calls pass through (plaintext, no index).
@@ -140,23 +149,19 @@ export class WalletsRepository implements IWalletsRepository {
       args.userId,
       args.walletAddress,
     )) as Address;
-
-    return await entityManager.insert(Wallet, {
-      user: {
-        id: args.userId,
-      },
-      address,
-      ...(addressIndex && { addressIndex }),
-    });
+    return { userId: args.userId, address, addressIndex };
   }
 
-  public async deleteByAddress(address: Address): Promise<DeleteResult> {
-    const walletRepository =
-      await this.postgresDatabaseService.getRepository(Wallet);
-
-    const addressIndex = this.walletEncryptionService.addressIndex(address);
-    return await walletRepository.delete(
-      addressIndex ? { addressIndex } : { address },
-    );
+  public async insert(
+    wallet: EncryptedWallet,
+    entityManager: EntityManager,
+  ): Promise<InsertResult> {
+    return await entityManager.insert(Wallet, {
+      user: {
+        id: wallet.userId,
+      },
+      address: wallet.address,
+      ...(wallet.addressIndex && { addressIndex: wallet.addressIndex }),
+    });
   }
 }

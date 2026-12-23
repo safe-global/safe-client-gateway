@@ -81,7 +81,7 @@ The recovered-signature variant in the Rule: `src/modules/notifications/routes/v
 
 ### Replay protection on signed payloads
 
-**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server consumes before any other check, where only the caller whose delete removed the nonce may proceed, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted.
+**Rule:** A client-signed payload embeds either a server-generated single-use nonce that the server consumes before any other check, where only the caller whose delete removed the nonce may proceed, or a client-supplied timestamp checked against a bounded max age, before the payload is trusted. The one exception is an approval for a single database write: it may be consumed inside that write's transaction, provided it is bound to the session, origin, action and target and expires within a configured TTL.
 
 **Why:** PR #2192 — device registration was replayable: a captured registration request could be resent indefinitely because nothing on the server side expired or single-used it.
 
@@ -97,7 +97,7 @@ if (!isNonceConsumed) {
 const isValidSignature = await verifyMessage({ /* ... */ }).catch(() => false);
 ```
 
-The message's own `issuedAt`/`expirationTime` window is additionally checked against `auth.clockSkewSeconds`, read in the same repository's constructor and passed into `buildSiweMessageSchema`. The timestamp variant: `src/modules/notifications/routes/v1/notifications.controller.ts`'s `validateTimestamp` rejects a device registration whose `timestamp` differs from the current time by more than the fixed `REGISTRATION_TIMESTAMP_EXPIRY`.
+The message's own `issuedAt`/`expirationTime` window is additionally checked against `auth.clockSkewSeconds`, read in the same repository's constructor and passed into `buildSiweMessageSchema`. An approval that authorizes one database write may instead be consumed inside that write's transaction, so a write that rolls back keeps it for a retry of the same action: see `consumeAccountAuthorization` in `src/modules/users/domain/users.repository.ts`, whose binding ties the approval to one session, origin, action and target. The timestamp variant: `src/modules/notifications/routes/v1/notifications.controller.ts`'s `validateTimestamp` rejects a device registration whose `timestamp` differs from the current time by more than the fixed `REGISTRATION_TIMESTAMP_EXPIRY`.
 
 The same single-use nonce lifecycle is described in `docs/agents/ARCHITECTURE.md`'s AuthN/AuthZ section; this rule is its normative form for any new client-signed payload.
 

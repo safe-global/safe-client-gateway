@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import type {
-  DeleteResult,
   EntityManager,
   FindOptionsRelations,
   FindOptionsSelect,
@@ -13,6 +12,12 @@ import type { User } from '#/modules/users/domain/entities/user.entity';
 import type { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 
 export const IWalletsRepository = Symbol('IWalletsRepository');
+
+export type EncryptedWallet = {
+  userId: number;
+  address: Address;
+  addressIndex: string | null;
+};
 
 export interface IWalletsRepository {
   findOneOrFail(
@@ -60,5 +65,14 @@ export interface IWalletsRepository {
     entityManager: EntityManager | Repository<Wallet>,
   ): Promise<InsertResult>;
 
-  deleteByAddress(address: Address): Promise<DeleteResult>;
+  /** Encrypts outside a transaction, so KMS isn't called while rows are locked. */
+  encrypt(args: {
+    userId: number;
+    walletAddress: Address;
+  }): Promise<EncryptedWallet>;
+
+  insert(
+    wallet: EncryptedWallet,
+    entityManager: EntityManager,
+  ): Promise<InsertResult>;
 }

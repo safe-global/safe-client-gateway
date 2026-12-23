@@ -2,6 +2,8 @@
 import { faker } from '@faker-js/faker';
 import type configuration from '#/config/entities/configuration';
 
+export const accountMutationOrigin = 'https://account-mutations.example';
+
 export default (): ReturnType<typeof configuration> => ({
   about: {
     name: faker.word.words(),
@@ -27,6 +29,8 @@ export default (): ReturnType<typeof configuration> => ({
   auth: {
     token: faker.string.hexadecimal({ length: 32 }),
     nonceTtlSeconds: faker.number.int(),
+    accountAuthorizationTtlSeconds: faker.number.int({ min: 60, max: 300 }),
+    accountMutationOrigins: [accountMutationOrigin],
     maxValidityPeriodSeconds: faker.number.int({ min: 1, max: 60 * 1_000 }),
     clockSkewSeconds: faker.number.int({ min: 1, max: 30 }),
     stateTtlMs: faker.number.int({ min: 60_000, max: 600_000 }),

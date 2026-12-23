@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { groupBy } from 'lodash';
 import type { FindOptionsRelations, FindOptionsWhere } from 'typeorm';
-import { EntityManager, In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Raw } from 'typeorm';
 import type { Address } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
@@ -16,10 +16,13 @@ import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity'
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member as DbMember } from '#/modules/users/datasources/entities/member.entity.db';
 import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
+import { AccountAuthorizationRequiredError } from '#/modules/users/domain/errors/account-authorization-required.error';
 import { UserEmailAlreadyInUseError } from '#/modules/users/domain/errors/user-email-already-in-use.error';
 import {
   isActiveAdmin,
@@ -174,30 +177,91 @@ export class UsersRepository implements IUsersRepository {
     };
   }
 
+  async deleteExpiredAccountAuthorizations(): Promise<void> {
+    const challenges = await this.postgresDatabaseService.getRepository(
+      AccountAuthorizationChallenge,
+    );
+    await challenges.delete({
+      expiresAt: Raw((column) => `${column} <= statement_timestamp()`),
+    });
+  }
+
+  async storeAccountAuthorization(
+    binding: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    const challenges = await this.postgresDatabaseService.getRepository(
+      AccountAuthorizationChallenge,
+    );
+    await challenges.insert({ binding, expiresAt });
+  }
+
+  async getAccountAuthorizationExpiration(
+    binding: string,
+  ): Promise<Date | undefined> {
+    const challenges = await this.postgresDatabaseService.getRepository(
+      AccountAuthorizationChallenge,
+    );
+    const challenge = await challenges.findOneBy({ binding });
+    return challenge?.expiresAt;
+  }
+
+  // Runs inside the write transaction, so a write that fails (e.g. last-admin
+  // 409) rolls back and leaves the approval usable for a retry of that action.
+  private async consumeAccountAuthorization(args: {
+    entityManager: EntityManager;
+    authPayload: AuthPayload;
+    authorization: AccountAuthorization;
+  }): Promise<void> {
+    const { entityManager, authPayload, authorization } = args;
+    if (authorization.method === 'oidc') {
+      if (!authPayload.isOidc()) {
+        throw new AccountAuthorizationRequiredError();
+      }
+      return;
+    }
+    const result = await entityManager.delete(AccountAuthorizationChallenge, {
+      binding: authorization.binding,
+      expiresAt: Raw((column) => `${column} > statement_timestamp()`),
+    });
+    if (result.affected !== 1) {
+      throw new AccountAuthorizationRequiredError();
+    }
+  }
+
   async addWalletToUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
+    authorization: AccountAuthorization;
   }): Promise<Pick<Wallet, 'id'>> {
-    this.assertSignerAddress(args.authPayload);
-    await this.assertWalletDoesNotExist(args.walletAddress);
+    const { authPayload, walletAddress } = args;
+    this.assertSignerAddress(authPayload);
+    await this.assertWalletDoesNotExist(walletAddress);
 
-    const user = await this.findByWalletAddressOrFail(
-      args.authPayload.signer_address,
-    );
+    const userId = getAuthenticatedUserIdOrFail(authPayload);
+    const wallet = await this.walletsRepository.encrypt({
+      userId,
+      walletAddress,
+    });
+    return this.postgresDatabaseService.transaction(async (entityManager) => {
+      await lockUserForAdminChange(entityManager, userId);
+      await this.consumeAccountAuthorization({
+        entityManager,
+        authPayload,
+        authorization: args.authorization,
+      });
+      await this.assertWalletBelongsToAccount(
+        entityManager,
+        userId,
+        authPayload.signer_address,
+      );
 
-    // @todo: We should improve the transaction handling here
-    return this.postgresDatabaseService.transaction(
-      async (entityManager: EntityManager) => {
-        const walletInsertResult = await this.walletsRepository.create(
-          {
-            userId: user.id,
-            walletAddress: args.walletAddress,
-          },
-          entityManager,
-        );
-        return { id: walletInsertResult.identifiers[0].id };
-      },
-    );
+      const inserted = await this.walletsRepository.insert(
+        wallet,
+        entityManager,
+      );
+      return { id: inserted.identifiers[0].id };
+    });
   }
 
   private async assertIsNotLastAdminOfAnySpace(args: {
@@ -245,12 +309,27 @@ export class UsersRepository implements IUsersRepository {
     }
   }
 
-  public async delete(authPayload: AuthPayload): Promise<void> {
+  public async delete(
+    authPayload: AuthPayload,
+    authorization: AccountAuthorization,
+  ): Promise<void> {
     const userId = getAuthenticatedUserIdOrFail(authPayload);
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
       // Blocks concurrent space creation and promotion for this user.
       await lockUserForAdminChange(entityManager, userId);
+      await this.consumeAccountAuthorization({
+        entityManager,
+        authPayload,
+        authorization,
+      });
+      if (authPayload.isSiwe()) {
+        await this.assertWalletBelongsToAccount(
+          entityManager,
+          userId,
+          authPayload.signer_address,
+        );
+      }
 
       const memberships = await entityManager.find(DbMember, {
         where: { user: { id: userId } },
@@ -284,27 +363,59 @@ export class UsersRepository implements IUsersRepository {
   public async deleteWalletFromUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
+    authorization: AccountAuthorization;
   }): Promise<void> {
-    this.assertSignerAddress(args.authPayload);
+    const { authPayload, walletAddress } = args;
+    this.assertSignerAddress(authPayload);
     this.assertWalletIsNotSigner(args);
 
-    const user = await this.findByWalletAddressOrFail(
-      args.authPayload.signer_address,
-    );
+    const userId = getAuthenticatedUserIdOrFail(authPayload);
+    await this.postgresDatabaseService.transaction(async (entityManager) => {
+      await lockUserForAdminChange(entityManager, userId);
+      await this.consumeAccountAuthorization({
+        entityManager,
+        authPayload,
+        authorization: args.authorization,
+      });
+      await this.assertWalletBelongsToAccount(
+        entityManager,
+        userId,
+        authPayload.signer_address,
+      );
+      const wallet = await entityManager.findOne(Wallet, {
+        where: this.walletForAccount(userId, walletAddress),
+        select: { id: true },
+      });
+      if (!wallet) {
+        throw new NotFoundException('Wallet not found.');
+      }
+      await entityManager.delete(Wallet, wallet.id);
+    });
+  }
 
-    // Match encrypted rows on the blind index; with encryption disabled
-    // (no index key configured) the address is stored and matched as plaintext.
-    const addressIndex = this.walletEncryptionService.addressIndex(
-      args.walletAddress,
-    );
-    await this.walletsRepository.findOneOrFail(
-      addressIndex
-        ? { addressIndex, user: { id: user.id } }
-        : { address: args.walletAddress, user: { id: user.id } },
-    );
+  private walletForAccount(
+    userId: number,
+    address: Address,
+  ): FindOptionsWhere<Wallet> {
+    const addressIndex = this.walletEncryptionService.addressIndex(address);
+    return {
+      user: { id: userId },
+      ...(addressIndex ? { addressIndex } : { address }),
+    };
+  }
 
-    // deleteByAddress resolves the same blind index (or plaintext) internally.
-    await this.walletsRepository.deleteByAddress(args.walletAddress);
+  private async assertWalletBelongsToAccount(
+    entityManager: EntityManager,
+    userId: number,
+    signer: Address,
+  ): Promise<void> {
+    const wallet = await entityManager.findOne(Wallet, {
+      where: this.walletForAccount(userId, signer),
+      select: { id: true },
+    });
+    if (!wallet) {
+      throw new NotFoundException('User not found.');
+    }
   }
 
   public async findByWalletAddressOrFail(address: Address): Promise<User> {

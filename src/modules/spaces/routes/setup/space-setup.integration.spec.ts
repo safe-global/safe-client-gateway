@@ -14,6 +14,7 @@ import {
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
 import { grantEntitlements } from '#/__tests__/util/space-fixtures';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import {
@@ -32,7 +33,6 @@ import {
   NetworkService,
 } from '#/datasources/network/network.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import {
   webhookEventBuilder,
   webhookEventCustomerBuilder,
@@ -202,15 +202,7 @@ describe('Workspace setup', () => {
   }
 
   async function signIn(): Promise<string> {
-    const response = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    return jwtService.sign(
-      siweAuthPayloadDtoBuilder().with('sub', String(response.body.id)).build(),
-    );
+    return await createWalletUserSession(app, jwtService);
   }
 
   function setupBody(plan: PaymentLink | null): CreateSpaceSetupDto {

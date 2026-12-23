@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DataSource } from 'typeorm';
+import { DataSource, type Repository } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
@@ -36,10 +36,13 @@ import { SpaceSafe } from '#/modules/spaces/datasources/safes/entities/space-saf
 import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import type { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
+import { AccountAuthorizationRequiredError } from '#/modules/users/domain/errors/account-authorization-required.error';
 import { UserEmailAlreadyInUseError } from '#/modules/users/domain/errors/user-email-already-in-use.error';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
@@ -68,6 +71,43 @@ describe('UsersRepository', () => {
     casing: 'lower',
   });
   const testConfiguration = configuration();
+  const oidcAuthorization: AccountAuthorization = { method: 'oidc' };
+
+  const insertSiweUser = async (): Promise<{
+    userId: User['id'];
+    authPayload: AuthPayload;
+    walletRepository: Repository<Wallet>;
+  }> => {
+    const userInsertResult = await dataSource
+      .getRepository(User)
+      .insert({ status: faker.helpers.arrayElement(UserStatusKeys) });
+    const userId = userInsertResult.identifiers[0].id as User['id'];
+    const authPayloadDto = siweAuthPayloadDtoBuilder()
+      .with('sub', String(userId))
+      .build();
+    const walletRepository = dataSource.getRepository(Wallet);
+    await walletRepository.insert({
+      user: { id: userId },
+      address: authPayloadDto.signer_address,
+    });
+    return {
+      userId,
+      authPayload: new AuthPayload(authPayloadDto),
+      walletRepository,
+    };
+  };
+
+  const approve = async (
+    expiresAt: Date = faker.date.soon(),
+  ): Promise<{ method: 'siwe'; binding: string }> => {
+    const binding = faker.string.hexadecimal({
+      length: 64,
+      prefix: '',
+      casing: 'lower',
+    });
+    await usersRepository.storeAccountAuthorization(binding, expiresAt);
+    return { method: 'siwe', binding };
+  };
 
   const dataSource = new DataSource({
     ...postgresConfig({
@@ -76,7 +116,14 @@ describe('UsersRepository', () => {
       database: testDatabaseName,
     }),
     migrationsTableName: testConfiguration.db.orm.migrationsTableName,
-    entities: [Member, Space, SpaceSafe, User, Wallet],
+    entities: [
+      AccountAuthorizationChallenge,
+      Member,
+      Space,
+      SpaceSafe,
+      User,
+      Wallet,
+    ],
   });
 
   beforeAll(async () => {
@@ -495,7 +542,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -507,7 +553,12 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await usersRepository.addWalletToUser({
+        authorization: await approve(),
         authPayload,
         walletAddress,
       });
@@ -553,6 +604,7 @@ describe('UsersRepository', () => {
 
       await expect(
         usersRepository.addWalletToUser({
+          authorization: await approve(),
           authPayload,
           walletAddress: authPayloadDto.signer_address,
         }),
@@ -573,6 +625,7 @@ describe('UsersRepository', () => {
 
       await expect(
         usersRepository.addWalletToUser({
+          authorization: await approve(),
           authPayload,
           walletAddress: walletAddress as Address,
         }),
@@ -586,7 +639,6 @@ describe('UsersRepository', () => {
         .ethereumAddress()
         .toLowerCase();
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -598,7 +650,12 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await usersRepository.addWalletToUser({
+        authorization: await approve(),
         authPayload,
         walletAddress: nonChecksummedAddress as Address,
       });
@@ -612,6 +669,56 @@ describe('UsersRepository', () => {
           address: getAddress(nonChecksummedAddress),
         }),
       );
+    });
+    it('should reject an expired approval that is still stored', async () => {
+      const { authPayload, walletRepository } = await insertSiweUser();
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization: await approve(faker.date.recent()),
+          authPayload,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(1);
+    });
+
+    it('should reject a replayed approval', async () => {
+      const { authPayload, walletRepository } = await insertSiweUser();
+      const authorization = await approve();
+      await usersRepository.addWalletToUser({
+        authorization,
+        authPayload,
+        walletAddress: getAddress(faker.finance.ethereumAddress()),
+      });
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization,
+          authPayload,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+
+    it('should throw if the signer is not linked to the account', async () => {
+      const { userId, walletRepository } = await insertSiweUser();
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.addWalletToUser({
+          authorization: await approve(),
+          authPayload: unlinkedSigner,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
+
+      await expect(walletRepository.find()).resolves.toHaveLength(1);
     });
   });
 
@@ -649,6 +756,22 @@ describe('UsersRepository', () => {
     });
   });
 
+  describe('deleteExpiredAccountAuthorizations', () => {
+    it('should delete only expired approvals', async () => {
+      const expired = await approve(faker.date.recent());
+      const live = await approve();
+
+      await usersRepository.deleteExpiredAccountAuthorizations();
+
+      await expect(
+        usersRepository.getAccountAuthorizationExpiration(expired.binding),
+      ).resolves.toBeUndefined();
+      await expect(
+        usersRepository.getAccountAuthorizationExpiration(live.binding),
+      ).resolves.toEqual(expect.any(Date));
+    });
+  });
+
   describe('delete', () => {
     const insertUser = async (): Promise<User['id']> => {
       const result = await dataSource.getRepository(User).insert({
@@ -683,8 +806,21 @@ describe('UsersRepository', () => {
 
     const authPayloadFor = (userId: User['id']): AuthPayload =>
       new AuthPayload(
-        siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
+        oidcAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
       );
+
+    const siweAuthPayloadFor = async (
+      userId: User['id'],
+    ): Promise<AuthPayload> => {
+      const authPayloadDto = siweAuthPayloadDtoBuilder()
+        .with('sub', userId.toString())
+        .build();
+      await dataSource.getRepository(Wallet).insert({
+        user: { id: userId },
+        address: authPayloadDto.signer_address,
+      });
+      return new AuthPayload(authPayloadDto);
+    };
 
     it('should delete a user and their wallets', async () => {
       const dbWalletRepository = dataSource.getRepository(Wallet);
@@ -713,7 +849,7 @@ describe('UsersRepository', () => {
       });
       await expect(dbWalletRepository.find()).resolves.toHaveLength(2);
 
-      await usersRepository.delete(authPayload);
+      await usersRepository.delete(authPayload, await approve());
 
       await expect(dbUserRepository.find()).resolves.toEqual([]);
       await expect(dbWalletRepository.find()).resolves.toEqual([]);
@@ -729,7 +865,7 @@ describe('UsersRepository', () => {
         .build();
       const authPayload = new AuthPayload(authPayloadDto);
 
-      await usersRepository.delete(authPayload);
+      await usersRepository.delete(authPayload, oidcAuthorization);
 
       await expect(dbUserRepository.find()).resolves.toEqual([]);
     });
@@ -742,7 +878,7 @@ describe('UsersRepository', () => {
       await insertMember({ userId, spaceId, role: 'ADMIN', status: 'ACTIVE' });
 
       await expect(
-        usersRepository.delete(authPayloadFor(userId)),
+        usersRepository.delete(authPayloadFor(userId), oidcAuthorization),
       ).rejects.toThrow(
         new ConflictException(
           'Cannot delete account while last admin of a workspace.',
@@ -752,6 +888,64 @@ describe('UsersRepository', () => {
       await expect(dbUserRepository.find()).resolves.toHaveLength(1);
       await expect(dbMemberRepository.find()).resolves.toHaveLength(1);
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+    });
+
+    it('should keep the approval when the deletion rolls back', async () => {
+      const userId = await insertUser();
+      const authPayload = await siweAuthPayloadFor(userId);
+      const spaceId = await insertSpace();
+      await insertMember({ userId, spaceId, role: 'ADMIN', status: 'ACTIVE' });
+      const expiresAt = faker.date.soon();
+      const authorization = await approve(expiresAt);
+
+      await expect(
+        usersRepository.delete(authPayload, authorization),
+      ).rejects.toThrow(ConflictException);
+
+      await expect(
+        usersRepository.getAccountAuthorizationExpiration(
+          authorization.binding,
+        ),
+      ).resolves.toEqual(expiresAt);
+    });
+
+    it('should reject an expired approval that is still stored', async () => {
+      const dbUserRepository = dataSource.getRepository(User);
+      const userId = await insertUser();
+      const authPayload = await siweAuthPayloadFor(userId);
+      const authorization = await approve(faker.date.recent());
+
+      await expect(
+        usersRepository.delete(authPayload, authorization),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(dbUserRepository.find()).resolves.toHaveLength(1);
+    });
+
+    it('should not delete the account for a signer that is no longer linked', async () => {
+      const dbUserRepository = dataSource.getRepository(User);
+      const userId = await insertUser();
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.delete(unlinkedSigner, await approve()),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
+
+      await expect(dbUserRepository.find()).resolves.toHaveLength(1);
+    });
+
+    it('should reject an OIDC authorization for a SIWE session', async () => {
+      const dbUserRepository = dataSource.getRepository(User);
+      const userId = await insertUser();
+      const authPayload = await siweAuthPayloadFor(userId);
+
+      await expect(
+        usersRepository.delete(authPayload, oidcAuthorization),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(dbUserRepository.find()).resolves.toHaveLength(1);
     });
 
     it('should delete a user who shares a space with another active admin', async () => {
@@ -768,7 +962,7 @@ describe('UsersRepository', () => {
         status: 'ACTIVE',
       });
 
-      await usersRepository.delete(authPayloadFor(userId));
+      await usersRepository.delete(authPayloadFor(userId), oidcAuthorization);
 
       await expect(dbUserRepository.find()).resolves.toEqual([
         expect.objectContaining({ id: coAdminUserId }),
@@ -783,7 +977,7 @@ describe('UsersRepository', () => {
       const spaceId = await insertSpace();
       await insertMember({ userId, spaceId, role: 'ADMIN', status: 'INVITED' });
 
-      await usersRepository.delete(authPayloadFor(userId));
+      await usersRepository.delete(authPayloadFor(userId), oidcAuthorization);
 
       await expect(dbUserRepository.find()).resolves.toEqual([]);
       await expect(dbMemberRepository.find()).resolves.toEqual([]);
@@ -802,7 +996,7 @@ describe('UsersRepository', () => {
         status: 'ACTIVE',
       });
 
-      await usersRepository.delete(authPayloadFor(userId));
+      await usersRepository.delete(authPayloadFor(userId), oidcAuthorization);
 
       await expect(dbUserRepository.find()).resolves.toEqual([
         expect.objectContaining({ id: adminUserId }),
@@ -836,7 +1030,7 @@ describe('UsersRepository', () => {
       });
 
       await expect(
-        usersRepository.delete(authPayloadFor(userId)),
+        usersRepository.delete(authPayloadFor(userId), oidcAuthorization),
       ).rejects.toThrow(
         new ConflictException(
           'Cannot delete account while last admin of a workspace.',
@@ -855,7 +1049,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -875,7 +1068,12 @@ describe('UsersRepository', () => {
       });
       await expect(dbWalletRepository.find()).resolves.toHaveLength(2);
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userId),
+      });
       await usersRepository.deleteWalletFromUser({
+        authorization: await approve(),
         walletAddress,
         authPayload,
       });
@@ -908,7 +1106,6 @@ describe('UsersRepository', () => {
       const dbUserRepository = dataSource.getRepository(User);
       const walletAddress = getAddress(faker.finance.ethereumAddress());
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
-      const authPayload = new AuthPayload(authPayloadDto);
       const status = faker.helpers.arrayElement(UserStatusKeys);
       const userInsertResult = await dbUserRepository.insert({
         status,
@@ -920,12 +1117,84 @@ describe('UsersRepository', () => {
         address: authPayloadDto.signer_address,
       });
 
+      const authPayload = new AuthPayload({
+        ...authPayloadDto,
+        sub: String(userInsertResult.identifiers[0].id),
+      });
       await expect(
         usersRepository.deleteWalletFromUser({
+          authorization: await approve(),
           walletAddress,
           authPayload,
         }),
       ).rejects.toThrow('Wallet not found.');
+    });
+    it('should reject an expired approval that is still stored', async () => {
+      const { userId, authPayload, walletRepository } = await insertSiweUser();
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await walletRepository.insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization: await approve(faker.date.recent()),
+          authPayload,
+          walletAddress,
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+
+    it('should reject a replayed approval', async () => {
+      const { userId, authPayload, walletRepository } = await insertSiweUser();
+      const [first, second] = [
+        getAddress(faker.finance.ethereumAddress()),
+        getAddress(faker.finance.ethereumAddress()),
+      ];
+      await walletRepository.insert([
+        { user: { id: userId }, address: first },
+        { user: { id: userId }, address: second },
+      ]);
+      const authorization = await approve();
+      await usersRepository.deleteWalletFromUser({
+        authorization,
+        authPayload,
+        walletAddress: first,
+      });
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization,
+          authPayload,
+          walletAddress: second,
+        }),
+      ).rejects.toThrow(AccountAuthorizationRequiredError);
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
+    });
+    it('should not remove a wallet for a signer that is no longer linked', async () => {
+      const { userId, walletRepository } = await insertSiweUser();
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await walletRepository.insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+      const unlinkedSigner = new AuthPayload(
+        siweAuthPayloadDtoBuilder().with('sub', String(userId)).build(),
+      );
+
+      await expect(
+        usersRepository.deleteWalletFromUser({
+          authorization: await approve(),
+          authPayload: unlinkedSigner,
+          walletAddress,
+        }),
+      ).rejects.toThrow(new NotFoundException('User not found.'));
+
+      await expect(walletRepository.find()).resolves.toHaveLength(2);
     });
   });
 

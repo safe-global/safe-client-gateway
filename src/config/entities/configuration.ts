@@ -62,7 +62,14 @@ export default () => ({
       process.env.AUTH_ELEVATION_WINDOW_SECONDS ?? `${30 * 60}`,
       10, // 30 minutes
     ),
+    accountAuthorizationTtlSeconds: Number.parseInt(
+      process.env.AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS ?? `${5 * 60}`,
+      10, // 5 minutes
+    ),
     postLoginRedirectUri: process.env.AUTH_POST_LOGIN_REDIRECT_URI,
+    accountMutationOrigins: process.env.AUTH_ACCOUNT_MUTATION_ORIGINS?.split(
+      ',',
+    ).map((origin) => origin.trim()),
     allowedRedirectDomain: process.env.AUTH_ALLOWED_REDIRECT_DOMAIN,
     allowedSiweDomains:
       process.env.AUTH_ALLOWED_SIWE_DOMAINS?.split(',')
@@ -537,7 +544,8 @@ export default () => ({
     spaceAuditLog: process.env.FF_SPACE_AUDIT_LOG?.toLowerCase() === 'true',
     // Owner: Workspace 2FA (WA-2725). Gates step-up enforcement so the gateway
     // can ship ahead of the clients that turn a 403 `elevation_required` into a
-    // step-up round-trip. Remove the flag, and the branch in `ElevationGuard`,
+    // step-up round-trip. Remove the flag, and the branch in
+    // `createFreshMfaCheck` (used by `ElevationGuard` and account deletion),
     // once the wallet-monorepo work (WA-2726) has shipped everywhere.
     mfaStepUp: process.env.FF_MFA_STEP_UP?.toLowerCase() === 'true',
     // Owner: Copilot plan gating (PLA-1964). Temporary disable of Core's
