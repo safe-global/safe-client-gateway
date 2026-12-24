@@ -13,8 +13,9 @@ import type {
   FindManyOptions,
   FindOptionsRelations,
   FindOptionsWhere,
+  UpdateResult,
 } from 'typeorm';
-import { In, IsNull, LessThanOrEqual } from 'typeorm';
+import { Equal, In, IsNull, LessThanOrEqual, Or } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
@@ -457,17 +458,25 @@ export class MembersRepository implements IMembersRepository {
     userId: User['id'];
     authUserId: UUID;
   }): Promise<void> {
+    const { entityManager, userId, authUserId } = args;
+    let result: UpdateResult;
     try {
-      await this.usersRepository.update({
-        userId: args.userId,
-        user: { id: args.userId, authUserId: args.authUserId },
-        entityManager: args.entityManager,
-      });
+      result = await entityManager.update(
+        DbUser,
+        // A concurrent invite of the same person stores the same id.
+        { id: userId, authUserId: Or(IsNull(), Equal(authUserId)) },
+        { authUserId },
+      );
     } catch (error) {
       if (isUniqueConstraintError(error)) {
         throw new UniqueConstraintError('One of the users cannot be invited.');
       }
       throw error;
+    }
+    if (!result.affected) {
+      throw new UniqueConstraintError(
+        'One of the users changed during the invite. Try again.',
+      );
     }
   }
 

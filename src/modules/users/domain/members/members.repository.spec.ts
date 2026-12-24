@@ -2,7 +2,14 @@
 
 import { faker } from '@faker-js/faker';
 import { HttpStatus } from '@nestjs/common';
-import { In, LessThanOrEqual, QueryFailedError } from 'typeorm';
+import {
+  Equal,
+  In,
+  IsNull,
+  LessThanOrEqual,
+  Or,
+  QueryFailedError,
+} from 'typeorm';
 import { getAddress } from 'viem';
 import type { Mock, MockedObject } from 'vitest';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
@@ -24,6 +31,7 @@ import {
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import { Member as DbMember } from '#/modules/users/datasources/entities/member.entity.db';
+import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
 import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
 import {
@@ -554,6 +562,7 @@ describe('MembersRepository', () => {
     beforeEach(() => {
       dbMembersRepository.find.mockResolvedValue([]);
       entityManager.findOne.mockResolvedValue(null);
+      entityManager.update.mockResolvedValue({ affected: 1 });
       usersRepository.findOrCreateByWalletAddress.mockResolvedValue(newUserId);
       usersRepository.findOrCreateByEmail.mockResolvedValue(newUserId);
     });
@@ -591,11 +600,27 @@ describe('MembersRepository', () => {
       expect(
         userProvisioningRepository.provision,
       ).toHaveBeenCalledExactlyOnceWith(identity);
-      expect(usersRepository.update).toHaveBeenCalledExactlyOnceWith({
-        userId: newUserId,
-        user: { id: newUserId, authUserId },
-        entityManager,
-      });
+      expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
+        DbUser,
+        { id: newUserId, authUserId: Or(IsNull(), Equal(authUserId)) },
+        { authUserId },
+      );
+    });
+
+    it('should refuse when the user found after provisioning has another account', async () => {
+      userProvisioningRepository.provision.mockResolvedValue(fakeUuid());
+      entityManager.update.mockResolvedValue({ affected: 0 });
+
+      await expect(
+        invite([walletInviteUserDtoBuilder().build()]),
+      ).rejects.toThrow(
+        new UniqueConstraintError(
+          'One of the users changed during the invite. Try again.',
+        ),
+      );
+
+      expect(entityManager.insert).not.toHaveBeenCalled();
+      expect(spaceAuditRepository.record).not.toHaveBeenCalled();
     });
 
     it('should invite no one when provisioning fails for one of them', async () => {
@@ -631,7 +656,7 @@ describe('MembersRepository', () => {
       await invite([walletInvite, emailInvite]);
 
       expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
-      expect(usersRepository.update).not.toHaveBeenCalled();
+      expect(entityManager.update).not.toHaveBeenCalled();
     });
 
     it('should recognise an existing user by the blind index of the email', async () => {
@@ -708,12 +733,12 @@ describe('MembersRepository', () => {
         invite([emailInviteUserDtoBuilder().build()]),
       ).resolves.toHaveLength(1);
 
-      expect(usersRepository.update).not.toHaveBeenCalled();
+      expect(entityManager.update).not.toHaveBeenCalled();
     });
 
     it('should refuse with a neutral conflict when the account belongs to another user', async () => {
       userProvisioningRepository.provision.mockResolvedValue(fakeUuid());
-      usersRepository.update.mockRejectedValue(
+      entityManager.update.mockRejectedValue(
         new QueryFailedError(
           '',
           [],

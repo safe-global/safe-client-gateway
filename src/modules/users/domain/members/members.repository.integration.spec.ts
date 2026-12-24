@@ -41,6 +41,7 @@ import {
   createMockUserEncryptionService,
 } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
 import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
+import type { Invitation } from '#/modules/users/domain/entities/invitation.entity';
 import {
   InviteType,
   type InviteUserInput,
@@ -1526,6 +1527,54 @@ describe('MembersRepository', () => {
             change: () => dbUserRepo.delete({ id }),
           });
         });
+      });
+
+      it('should keep the account of a user who adds the invited wallet meanwhile', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const invite = walletInviteUserDtoBuilder().build();
+        const authUserId = fakeUuid();
+        const { identifiers } = await dbUserRepo.insert({
+          status: 'ACTIVE',
+          authUserId,
+        });
+        const { id } = identifiers[0];
+        userProvisioningRepository.provision.mockImplementationOnce(
+          async () => {
+            await dbWalletRepo.insert({
+              address: invite.address,
+              user: { id },
+            });
+            return fakeUuid();
+          },
+        );
+        const inviteWallet = (): Promise<Array<Invitation>> =>
+          membersRepository.inviteUsers({
+            actorUserId,
+            spaceId,
+            users: [invite],
+            inviteExpiresAt: faker.date.future(),
+          });
+
+        await expect(inviteWallet()).rejects.toThrow(
+          new UniqueConstraintError(
+            'One of the users changed during the invite. Try again.',
+          ),
+        );
+
+        await expect(dbUserRepo.findOneByOrFail({ id })).resolves.toEqual(
+          expect.objectContaining({ authUserId }),
+        );
+        // Only the admin.
+        await expect(dbMembersRepository.count()).resolves.toBe(1);
+
+        // The wallet now has a user, so a second try needs no account.
+        await expect(inviteWallet()).resolves.toEqual([
+          expect.objectContaining({ userId: id }),
+        ]);
+        expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(1);
+        await expect(dbUserRepo.findOneByOrFail({ id })).resolves.toEqual(
+          expect.objectContaining({ authUserId }),
+        );
       });
 
       it('should link one user when two spaces invite the same new wallet at once', async () => {

@@ -152,15 +152,11 @@ With `FF_AUTH_SERVICE=true`, the gateway gets an account in safe-auth-service fo
 | Auth0 login                            | Email                   | Same as above                                                           |
 | Workspace invite                       | Wallet address or email | The whole invite request fails with a 503 and nobody is invited         |
 
-Signup and invites do not send the Auth0 `sub`. A failed invite can leave an account in safe-auth-service that has only the email, and provisioning by `sub` would create a second account for that person.
+The Auth0 `sub` is never sent: a failed invite can leave an account that has only the email, and provisioning by `sub` would create a second one for that person.
 
-An invite also fails, with a 409, when the user record of an existing invitee is deleted, or their wallet record belongs to another user, by the time the other invitees are provisioned. For example, someone deletes their account, or removes a wallet and logs in again with it, which creates a new user. Sending the invite again works.
+An invite fails with a 409 when the user or wallet record of an invitee changes while accounts are being provisioned, for example because someone deletes their user. Sending the invite again works.
 
-> **One wallet per user:** provisioning assumes that a user has a single wallet. `POST /v1/users/wallet/add` and `DELETE /v1/users/wallet/:walletAddress` exist, but the Wallet app does not use them, and neither updates `users.auth_user_id` or safe-auth-service. Before users can have several wallets, solve these cases:
->
-> - **Login with an added wallet:** safe-auth-service has a separate account per wallet address, so the added wallet has a different UUID from the one stored for the user.
-> - **Wallet added during an invite:** if a user adds a wallet while an invite for it is being provisioned, the invite overwrites their `auth_user_id`.
-> - **Removed wallet:** the user keeps the UUID of the wallet they removed. Inviting that wallet fails with a 409, and a user created by signing in with it stays without a UUID.
+> **One wallet per user:** provisioning assumes that a user has a single wallet, because safe-auth-service has a separate account per wallet address. `POST /v1/users/wallet/add` and `DELETE /v1/users/wallet/:walletAddress` do not update `users.auth_user_id`, and the Wallet app does not use them. Before users can have several wallets, handle logins with an added wallet, and users who keep the UUID of a wallet they removed.
 
 ---
 
