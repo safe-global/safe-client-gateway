@@ -52,6 +52,7 @@ import {
 } from '#/modules/users/domain/entities/member.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import type { ExistingInvitePolicy } from '#/modules/users/domain/members/members.repository.interface';
 import type { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
@@ -1463,11 +1464,7 @@ describe('MembersRepository', () => {
               users: [args.knownInvite, emailInviteUserDtoBuilder().build()],
               inviteExpiresAt: faker.date.future(),
             }),
-          ).rejects.toThrow(
-            new UniqueConstraintError(
-              'One of the users changed during the invite. Try again.',
-            ),
-          );
+          ).rejects.toThrow(InviteeChangedError);
 
           expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(1);
           await expect(findUserIds()).resolves.toEqual(userIdsAfterChange);
@@ -1555,11 +1552,7 @@ describe('MembersRepository', () => {
             inviteExpiresAt: faker.date.future(),
           });
 
-        await expect(inviteWallet()).rejects.toThrow(
-          new UniqueConstraintError(
-            'One of the users changed during the invite. Try again.',
-          ),
-        );
+        await expect(inviteWallet()).rejects.toThrow(InviteeChangedError);
 
         await expect(dbUserRepo.findOneByOrFail({ id })).resolves.toEqual(
           expect.objectContaining({ authUserId }),

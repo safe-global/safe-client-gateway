@@ -31,6 +31,7 @@ import type { ISurveysRepository } from '#/modules/surveys/domain/surveys.reposi
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
@@ -405,6 +406,17 @@ describe('SpaceSetupApplyService', () => {
       faker.lorem.sentence(),
       HttpStatus.SERVICE_UNAVAILABLE,
     );
+    membersService.inviteAs.mockRejectedValue(failure);
+
+    await expect(target.apply(spaceId)).rejects.toBe(failure);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
+  it('leaves the setup claimed when an invitee changed during the invite', async () => {
+    const spaceId = claimed({
+      invites: [walletInviteUserDtoBuilder().build()],
+    });
+    const failure = new InviteeChangedError();
     membersService.inviteAs.mockRejectedValue(failure);
 
     await expect(target.apply(spaceId)).rejects.toBe(failure);

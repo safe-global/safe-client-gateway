@@ -37,6 +37,7 @@ import {
 } from '#/modules/users/domain/entities/invite-user.entity';
 import type { Member } from '#/modules/users/domain/entities/member.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import type {
   ExistingInvitePolicy,
@@ -291,9 +292,7 @@ export class MembersRepository implements IMembersRepository {
         // user, since the calls above. The user found now may have no account.
         const knownUserId = findKnownUserId(userToInvite);
         if (knownUserId !== undefined && knownUserId !== userIdToInvite) {
-          throw new UniqueConstraintError(
-            'One of the users changed during the invite. Try again.',
-          );
+          throw new InviteeChangedError();
         }
 
         const authUserId = authUserIds.get(userToInvite);
@@ -474,9 +473,7 @@ export class MembersRepository implements IMembersRepository {
       throw error;
     }
     if (!result.affected) {
-      throw new UniqueConstraintError(
-        'One of the users changed during the invite. Try again.',
-      );
+      throw new InviteeChangedError();
     }
   }
 

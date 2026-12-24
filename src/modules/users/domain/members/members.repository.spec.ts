@@ -39,6 +39,7 @@ import {
   type InviteUserInput,
 } from '#/modules/users/domain/entities/invite-user.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import type { MemberEncryptionService } from '#/modules/users/domain/members/member-encryption.service';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import type { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
@@ -613,11 +614,7 @@ describe('MembersRepository', () => {
 
       await expect(
         invite([walletInviteUserDtoBuilder().build()]),
-      ).rejects.toThrow(
-        new UniqueConstraintError(
-          'One of the users changed during the invite. Try again.',
-        ),
-      );
+      ).rejects.toThrow(InviteeChangedError);
 
       expect(entityManager.insert).not.toHaveBeenCalled();
       expect(spaceAuditRepository.record).not.toHaveBeenCalled();
@@ -717,11 +714,7 @@ describe('MembersRepository', () => {
     ])(
       'should refuse when the $label belongs to another user than before provisioning',
       async ({ create }) => {
-        await expect(invite([create()])).rejects.toThrow(
-          new UniqueConstraintError(
-            'One of the users changed during the invite. Try again.',
-          ),
-        );
+        await expect(invite([create()])).rejects.toThrow(InviteeChangedError);
 
         expect(entityManager.insert).not.toHaveBeenCalled();
         expect(spaceAuditRepository.record).not.toHaveBeenCalled();
