@@ -12,7 +12,8 @@ export interface IUserProvisioningRepository {
    * account there the first time the identity is seen. The same identity
    * always gives the same id.
    *
-   * @returns The id in the dashed UUID form of `users.auth_user_id`.
+   * @returns The id in the dashed UUID form of `users.auth_user_id`, or `null`
+   * without a call while `features.authService` is off.
    */
-  provision(identity: ProvisionIdentity): Promise<UUID>;
+  provision(identity: ProvisionIdentity): Promise<UUID | null>;
 }

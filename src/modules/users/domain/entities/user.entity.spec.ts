@@ -23,6 +23,7 @@ describe('UserSchema', () => {
     { field: 'members' as const },
     { field: 'extUserId' as const },
     { field: 'email' as const },
+    { field: 'authUserId' as const },
   ])('should not validate a User without $field', ({ field }) => {
     const user = userBuilder().build();
 
@@ -39,6 +40,7 @@ describe('UserSchema', () => {
     { field: 'status' as const, value: faker.word.noun() },
     { field: 'wallets' as const, value: faker.string.alphanumeric() },
     { field: 'members' as const, value: faker.string.alphanumeric() },
+    { field: 'authUserId' as const, value: faker.string.alphanumeric() },
   ])('should not validate a User with invalid $field', ({ field, value }) => {
     const user = userBuilder().build();
 

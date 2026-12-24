@@ -22,6 +22,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
@@ -88,7 +89,8 @@ export class MembersController {
     isArray: true,
   })
   @ApiConflictResponse({
-    description: 'Too many invites or some users already active members',
+    description:
+      'Too many invites, some users already active members, or one of the users cannot be invited',
   })
   @ApiForbiddenResponse({
     description: 'User not authorized - must be a space admin to invite users',
@@ -101,6 +103,10 @@ export class MembersController {
   @ApiTooManyRequestsResponse({
     description:
       'Too many invite requests, or the space reached its limit of invitation emails',
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      'The accounts of new users could not be created. No one was invited.',
   })
   @Post('/:spaceId/members/invite')
   @UseGuards(AuthGuard, ElevationGuard, SpacesInviteRateLimitGuard)
