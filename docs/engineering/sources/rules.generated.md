@@ -82,7 +82,7 @@ A PR should be the smallest correct change for the behavior; avoid surrounding c
 <a id="change-02"></a>
 ### `CHANGE-02` No unrelated drive-by edits
 
-> **general** · scope · 1 example · ↩ `RL-20251211-001` · `RL-20260810-003` · `RL-20260821-001` · `RL-20261002-008` · `RL-20261014-011` · `RL-20261116-001`
+> **general** · scope · 1 example · ↩ `RL-20251211-001` · `RL-20260810-003` · `RL-20260821-001` · `RL-20261002-008` · `RL-20261014-011` · `RL-20261116-001` · `RL-20261125-001`
 
 **📜 Rule**\
 Keep unrelated docs, config, formatting, or generated changes out of feature PRs. Issue references go in the PR body, not the subject, and the subject stays within 72 characters — squash-merge makes it a permanent commit subject; the body holds the template's sections, not local verification logs. When a review reveals a pattern repeated repo-wide, fix the lines the PR already touches rather than expanding into a sweep. Title and body describe the final diff: when review renames a variable or changes behavior, both are updated before merge.
@@ -280,7 +280,7 @@ deleted with a clean PR that only touches the loader.
 <a id="pr-01"></a>
 ### `PR-01` New abstractions justified
 
-> **general** · scope · 1 example · ↩ `RL-20260626-003` · `RL-20260706-001` · `RL-20260818-001` · `RL-20260826-001` · `RL-20260707-001` · `RL-20261001-005` · `RL-20261009-010` · `RL-20261014-007` · `RL-20261026-006` · `RL-20261119-003`
+> **general** · scope · 1 example · ↩ `RL-20260626-003` · `RL-20260706-001` · `RL-20260818-001` · `RL-20260826-001` · `RL-20260707-001` · `RL-20261001-005` · `RL-20261009-010` · `RL-20261014-007` · `RL-20261026-006` · `RL-20261119-003` · `RL-20261125-001`
 
 **📜 Rule**\
 New files, providers, interfaces, helpers, factories, injection tokens, or module exports must have a real reuse, boundary, or testability reason. Do not model states whose variants change no reader's behavior — a status union where 'degraded' and 'missing' lead to the same outcome should be a plain map with absent keys. Do not stack another feature gate onto an already multi-gated path — consolidate the existing gates, and verify a new branch is actually reachable. A concrete service injection is right while there is exactly one implementation (`CaptchaGuard` precedent); introduce the interface when a real second implementation exists (e.g. a disabled-mode no-op). Before adding a layer that shares, retries or caches, check whether the layer below already does it. Bind config in dynamic modules so one service can be reused. Do not merge superficially similar security guards — coupling two security paths is worse than duplication.
@@ -341,7 +341,7 @@ catches the mistake and write that instead.
 <a id="pr-02"></a>
 ### `PR-02` Docs aligned with behavior
 
-> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002`
+> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003`
 
 **📜 Rule**\
 Docs, samples, runbooks, and `.env.sample` must reflect the final behavior of the PR. Docs do not carry exact counts (test totals) that drift with every PR. Swagger descriptions do not restate enum members; let the schema or `enum` metadata carry the value list, interpolate the constant for any limit or value set the text names, and add a response decorator for every outcome the change introduces (a new 422). Operator runbooks are part of the safety contract: a change that alters what is safe to do in which order rewrites them in the same PR, citing symbolic constants rather than repeating literals. A change that alters a pattern the guides document updates those guides in the same PR — including changes arriving via a merge — and the check is whether the rule still describes the code, not merely whether its paths resolve. A guide does not enumerate or restate what another guide owns — it points at the owner and declares open sets open. Module-specific docs live in that module's `README.md`; the root README links them instead of holding them.
@@ -1205,10 +1205,10 @@ generic parameter lets callers that hold a narrower entity keep that type.
 <a id="type-03"></a>
 ### `TYPE-03` Validate external inputs
 
-> **general** · types · 3 examples · ↩ `RL-20260116-002` · `RL-20260526-001` · `RL-20260527-001` · `RL-20260605-003` · `RL-20260612-001` · `RL-20260624-002` · `RL-20251209-002` · `RL-20260723-004` · `RL-20260729-002` · `RL-20260921-002` · `RL-20261028-006`
+> **general** · types · 3 examples · ↩ `RL-20260116-002` · `RL-20260526-001` · `RL-20260527-001` · `RL-20260605-003` · `RL-20260612-001` · `RL-20260624-002` · `RL-20251209-002` · `RL-20260723-004` · `RL-20260729-002` · `RL-20260921-002` · `RL-20261028-006` · `RL-20261123-001`
 
 **📜 Rule**\
-Validate token claims, external responses, queued jobs, config strings, and `.every`-style predicate results before use. Predicate return values must be honored — no silent acceptance. Normalize at the validation boundary (e.g. a Zod `.toLowerCase()`/`.transform()`) so consumers receive ready-to-use values instead of repeating normalization per call site, and `.brand<'X'>()` validated value types so a same-shaped raw string cannot bypass the schema. Normalize case on both sides before strict equality of hex/address-like strings. Numeric-string ID schemas reject zero, leading zeros, signs, and floats (`/^[1-9]\d*$/`), integer id params are bounded to their column type (`.positive().max(DB_MAX_SAFE_INTEGER)` for `int4`), and test-data generators must produce values that satisfy the same constraint (`faker.string.numeric()` allows leading zeros). Prefer Zod `.overwrite()` over `.transform()` for type-preserving normalization (dedup, casing) so the schema stays introspectable. Unicode sanitization weighs legitimate-script collateral: strip only the dangerous `Cf` subset (bidi controls), keep or document ZWJ/ZWNJ, fold smart punctuation to ASCII before validation, and give "empty after sanitization" its own message. Defensive fallbacks satisfy the same schema as real values — use the domain's canonical constant (`NULL_ADDRESS`) instead of a truncated literal cast with `as Address`. A transform applied across a batch must not throw on a degenerate-but-legal value (the empty string) and take every other row down with it. Do not weaken a consumer-boundary schema to keep malformed events flowing: a field the event's meaning depends on stays required.
+Validate token claims, external responses, queued jobs, config strings, and `.every`-style predicate results before use. Predicate return values must be honored — no silent acceptance. Normalize at the validation boundary (e.g. a Zod `.toLowerCase()`/`.transform()`) so consumers receive ready-to-use values instead of repeating normalization per call site, and `.brand<'X'>()` validated value types so a same-shaped raw string cannot bypass the schema. Normalize case on both sides before strict equality of hex/address-like strings. Numeric-string ID schemas reject zero, leading zeros, signs, and floats (`/^[1-9]\d*$/`), integer id params are bounded to their column type (`.positive().max(DB_MAX_SAFE_INTEGER)` for `int4`), and test-data generators must produce values that satisfy the same constraint (`faker.string.numeric()` allows leading zeros). Prefer Zod `.overwrite()` over `.transform()` for type-preserving normalization (dedup, casing) so the schema stays introspectable. Unicode sanitization weighs legitimate-script collateral: strip only the dangerous `Cf` subset (bidi controls), keep or document ZWJ/ZWNJ, fold smart punctuation to ASCII before validation, and give "empty after sanitization" its own message. Defensive fallbacks satisfy the same schema as real values — use the domain's canonical constant (`NULL_ADDRESS`) instead of a truncated literal cast with `as Address`. A transform applied across a batch must not throw on a degenerate-but-legal value (the empty string) and take every other row down with it. Do not weaken a consumer-boundary schema to keep malformed events flowing: a field the event's meaning depends on stays required. Bounds that belong together (start and end) are checked against each other before either is clamped, and a time limit checked before a slow step is checked again after it.
 
 **✅ Check**\
 > Are external responses, token claims, queued jobs, and config strings validated and normalized at the boundary (branded where it matters), and is case normalized before strict hex/address equality?
@@ -3257,7 +3257,7 @@ wrapping and keeps the fixture type-checked against the real response type.
 <a id="test-02"></a>
 ### `TEST-02` Right test layer (pyramid)
 
-> **general** · tests · 1 example · ↩ `RL-20260506-001` · `RL-20260508-001` · `RL-20260529-004` · `RL-20260810-002` · `RL-20260922-005` · `RL-20261002-003` · `RL-20261112-001` · `RL-20261113-003`
+> **general** · tests · 1 example · ↩ `RL-20260506-001` · `RL-20260508-001` · `RL-20260529-004` · `RL-20260810-002` · `RL-20260922-005` · `RL-20261002-003` · `RL-20261112-001` · `RL-20261113-003` · `RL-20261120-003`
 
 **📜 Rule**\
 Test business logic with unit tests; test wiring and contracts with integration/e2e. Push negative paths and branch coverage to the lowest layer that can prove the property: schema/zod rules → schema unit (`*.dto.entity.spec.ts` or similar); service/repository branches (auth assertions, affected=0, error mapping) → service/repo unit; route wiring + global filter mappings (`NotFoundException → 404`, `ForbiddenException → 403`, validation → 422) → integration/e2e. End-to-end tests prove wiring once per route, not once per branch — one representative 4xx mapping smoke per route is enough; do not duplicate per-branch negatives at higher layers. Layout still applies: `*.spec.ts` for unit (no Postgres/Redis/RabbitMQ, no Nest bootstrap), `*.integration.spec.ts` for DB/Nest-bootstrapped, `*.e2e-spec.ts` for full HTTP flow. CI does not run `*.e2e-spec.ts`, so a change to a route's status, body or timing greps the e2e specs that call it and fixes them in the same PR. Tests in `src/__tests__/` are reserved for shared resources. Test private methods through public callers; extract a helper if direct testing is required. Decision rule: "Can I test this meaningfully without starting the app, database, network, or framework?" If yes, it is a unit test. A test that restates a constant the same diff introduced proves nothing beyond the tests that exercise it.
@@ -3410,16 +3410,16 @@ when the order of checks changes.
 <a id="test-05"></a>
 ### `TEST-05` Scoped test cleanup
 
-> **general** · tests · 1 example · ↩ `RL-20251219-002`
+> **general** · tests · 2 examples · ↩ `RL-20251219-002` · `RL-20261123-003`
 
 **📜 Rule**\
-Test setup/cleanup is scoped, not global workaround cleanup. `process.env.NODE_ENV` and other env mutations restore in `afterEach`.
+Test setup/cleanup is scoped, not global workaround cleanup. `process.env.NODE_ENV` and other env mutations restore in `afterEach`. A helper that polls takes the test's abort signal, so a timed-out test still reaches its cleanup, and teardown works after a setup that failed halfway.
 
 **✅ Check**\
-> Is test cleanup scoped and minimal?
+> Is test cleanup scoped and minimal, and does it run after a timeout or a failed setup?
 
 <details>
-<summary><strong>💡 Example</strong> — <code>examples/testing.md</code> § <em>test-05-restore-processenv-and-trim-secret-shaped-strings</em></summary>
+<summary><strong>💡 Example 1 of 2</strong> — <code>examples/testing.md</code> § <em>test-05-restore-processenv-and-trim-secret-shaped-strings</em></summary>
 
 <br>
 
@@ -3466,6 +3466,45 @@ mistake of letting whitespace stand in for a configured secret.
 
 </details>
 
+<details>
+<summary><strong>💡 Example 2 of 2</strong> — <code>examples/testing.md</code> § <em>test-05-teardown-survives-a-setup-that-failed-halfway</em></summary>
+
+<br>
+
+**TEST-05 — Teardown survives a setup that failed halfway**
+
+Source: PR #3814 (RL-20261123-003)
+
+### Avoid
+
+```ts
+afterAll(async () => {
+  await app.close();
+  await destroyTestDatabase(database);
+});
+```
+
+### Prefer
+
+```ts
+afterAll(async () => {
+  try {
+    await app?.close();
+  } finally {
+    if (database) await destroyTestDatabase(database);
+  }
+});
+```
+
+### Why
+
+When the module fails to build, `app` is undefined. The teardown then throws on
+it and the test database stays behind.
+
+<sub>Source: <a href="examples/testing.md#test-05-teardown-survives-a-setup-that-failed-halfway">examples/testing.md#test-05-teardown-survives-a-setup-that-failed-halfway</a></sub>
+
+</details>
+
 ---
 
 <a id="test-06"></a>
@@ -3497,10 +3536,10 @@ Implementation-selection changes (provider, mapper, datasource) need full-pipeli
 <a id="test-08"></a>
 ### `TEST-08` Test names match assertions
 
-> **general** · tests · 4 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002`
+> **general** · tests · 4 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002` · `RL-20261120-004`
 
 **📜 Rule**\
-Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call.
+Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call. A test for an error path proves that the request reached that path, because an earlier incomplete mock can produce the same status.
 
 **✅ Check**\
 > Do test names, fixtures, and generated data match the assertions and the domain semantics?
@@ -3677,10 +3716,10 @@ depends on is pinned in its own config override.
 <a id="test-09"></a>
 ### `TEST-09` Cover edges and determinism
 
-> **general** · tests · 2 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002`
+> **general** · tests · 2 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002` · `RL-20261123-002`
 
 **📜 Rule**\
-Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first.
+Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first. A comparison with a boundary has a case exactly on it.
 
 **✅ Check**\
 > Do tests cover edge cases, side effects, and deterministic behavior, and does every gate, filter or safety setting have a case that fails without it?
@@ -3788,7 +3827,7 @@ asserts the lock wait itself.
 > **general** · logging · 1 example · ↩ `RL-20260121-001` · `RL-20260114-002` · `RL-20260723-003` · `RL-20260710-001` · `RL-20261001-001` · `RL-20261008-003` · `RL-20261009-002` · `RL-20261116-005`
 
 **📜 Rule**\
-Log levels reflect operational actionability. Expected business outcomes are not `error`. Default-fallback paths log a `warn` and return `undefined`/throw, not a plausible-looking wrong value. A catch that degrades to a default logs why, carrying identifiers but never the sensitive value it failed to decode. Volume decides level as much as actionability: hot worker events and expected success paths are not noisy logs, anything emitted once per queue/AMQP event is `debug`, and new telemetry must be worth its operational cost. An expected rejection of a client request (a cap reached) throws `HttpExceptionNoLog`.
+Log levels reflect operational actionability. Expected business outcomes are not `error`. Default-fallback paths log a `warn` and return `undefined`/throw, not a plausible-looking wrong value. A catch that degrades to a default logs why, carrying identifiers but never the sensitive value it failed to decode. Volume decides level as much as actionability: hot worker events and expected success paths are not noisy logs, anything emitted once per queue/AMQP event is `debug`, and new telemetry must be worth its operational cost. An expected rejection of a client request (a cap reached) throws `HttpExceptionNoLog`, with its error label where clients already see that field.
 
 **✅ Check**\
 > Are log levels operationally appropriate?
@@ -3853,10 +3892,10 @@ unknown case at the boundary they own.
 <a id="log-04"></a>
 ### `LOG-04` Structured logs and asError
 
-> **general** · logging · 2 examples · ↩ `RL-20251222-001` · `RL-20251219-001` · `RL-20261113-010`
+> **general** · logging · 2 examples · ↩ `RL-20251222-001` · `RL-20251219-001` · `RL-20261113-010` · `RL-20261120-002`
 
 **📜 Rule**\
-Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`.
+Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`. A library's error message can contain its input (viem prints calldata), so log a fixed message and the error class for input that must stay out of the logs.
 
 **✅ Check**\
 > Did I use structured log types and error normalization helpers?
@@ -4404,13 +4443,48 @@ client that the item does not exist.
 <a id="tx-01"></a>
 ### `TX-01` Decode what the transaction executes
 
-> transactions · ↩ `RL-20261026-005`
+> transactions · 1 example · ↩ `RL-20261026-005` · `RL-20261120-001`
 
 **📜 Rule**\
-A decoded call counts as a transaction's effect only when the transaction performs it: unpack a MultiSend batch only when the Safe delegatecalls an official MultiSend or MultiSendCallOnly deployment (`getAllMultiSendDeployments`), and never decide by the calldata selector alone. Specs build that exact outer operation and target.
+A decoded call counts as a transaction's effect only when the transaction performs it: unpack a MultiSend batch only when the Safe delegatecalls an official MultiSend or MultiSendCallOnly deployment (`getAllMultiSendDeployments`), and never decide by the calldata selector alone. Specs build that exact outer operation and target. A batch is decoded completely or rejected as invalid input: re-encode the result and compare it byte for byte, before any step classifies the batch. An empty or truncated batch is not a harmless one.
 
 **✅ Check**\
-> Does code that reads a queued or executed transaction's effect check its operation and target against official deployments, not only the calldata selector?
+> Does code that reads a queued or executed transaction's effect check its operation and target against official deployments, not only the calldata selector, and does it reject a batch that does not decode completely?
+
+<details>
+<summary><strong>💡 Example</strong> — <code>examples/schemas-and-validation.md</code> § <em>tx-01-reject-a-batch-that-does-not-decode-completely</em></summary>
+
+<br>
+
+**TX-01 — Reject a batch that does not decode completely**
+
+Source: PR #3818 (RL-20261120-001)
+
+### Avoid
+
+```ts
+const calls = decoder.mapMultiSendTransactions(data); // stops at the first error
+return calls.every(isAllowed);
+```
+
+### Prefer
+
+```ts
+const calls = decoder.mapMultiSendTransactions(data);
+if (calls.length === 0 || encodeMultiSend(calls) !== data.toLowerCase()) {
+  throw new InvalidMultiSendError();
+}
+return calls.every(isAllowed);
+```
+
+### Why
+
+A tolerant decoder returns what it read before the error. The checks then pass
+on a part of the batch, while the whole batch is what gets executed.
+
+<sub>Source: <a href="examples/schemas-and-validation.md#tx-01-reject-a-batch-that-does-not-decode-completely">examples/schemas-and-validation.md#tx-01-reject-a-batch-that-does-not-decode-completely</a></sub>
+
+</details>
 
 ---
 

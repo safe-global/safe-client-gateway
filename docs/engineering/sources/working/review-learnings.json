@@ -6327,16 +6327,19 @@
     "title": "Expected cap rejection was thrown as a logged exception",
     "sourceWindowId": "CLOSED-20261112-20261120",
     "prNumbers": [
-      3662
+      3662,
+      3817
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4563103733,
-      4563190720
+      4563190720,
+      4645040346,
+      4665276418
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "Reaching the limit of stored requests is an expected answer to a client, but it was thrown as a regular exception, which the global filter logs. The author switched to `HttpExceptionNoLog`, as the neighbouring rejections already do.",
+    "learning": "Reaching the limit of stored requests is an expected answer to a client, but it was thrown as a regular exception, which the global filter logs. The author switched to `HttpExceptionNoLog`, as the neighbouring rejections already do. Recurred in #3817 for expected 401s. The author first kept the logged exception because the unlogged one drops the `error` field from the body; `HttpExceptionNoLog` now takes an optional error label, so the response body stays the same.",
     "ruleIds": [
       "LOG-01"
     ]
@@ -6546,6 +6549,183 @@
     ],
     "learning": "A cache-level layer to share concurrent misses was added although the HTTP client already shares identical in-flight requests behind a configuration flag. Review pointed it out and the author removed the new layer, keeping only the race fix.",
     "ruleIds": [
+      "PR-01"
+    ]
+  },
+  {
+    "id": "RL-20261120-001",
+    "title": "Truncated MultiSend batch was read as its decodable first part",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3818
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4642786448,
+      4642824999,
+      4642861857,
+      4642900613,
+      4644591562,
+      4644638538
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "The shared MultiSend decoder returns the transactions it read before a failure, so relay checks could judge a truncated batch by its valid first part. The author re-encodes the decoded batch and requires it to match every byte. Review then found the same permissive decode in an earlier step that picks the payment option, where a malformed or empty batch answered 403 or 409 instead of 422; that step now rejects an incomplete or empty decode first.",
+    "ruleIds": [
+      "TX-01"
+    ]
+  },
+  {
+    "id": "RL-20261120-002",
+    "title": "Library error message carried the request calldata into the logs",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3818
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4642861864,
+      4642901011,
+      4644591553,
+      4644638083,
+      4642786455,
+      4642825326
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Two catches dropped a decoder error without a log. Once logged, the message still leaked input: viem prints the bytes it failed on. The merged code logs a fixed message, the `LogType` and the error class name, in the new catches and in the shared decoder, and a spec asserts exactly that payload.",
+    "ruleIds": [
+      "LOG-04"
+    ]
+  },
+  {
+    "id": "RL-20261120-003",
+    "title": "Status change was tested in the helper but not documented or tested on the routes",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3809
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4644591489,
+      4644632213,
+      4644591495,
+      4644632664,
+      4644805328,
+      4644832711
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "An invalid signature started to answer 422. The helper specs proved the exception, but two routes documented no 422, two others still described the rejection under 400, and no route test sent a malformed signature. The author fixed the response decorators on all four write routes and added one HTTP case per route that asserts the status, the body and that nothing was sent upstream.",
+    "ruleIds": [
+      "PR-02",
+      "TEST-02"
+    ]
+  },
+  {
+    "id": "RL-20261123-001",
+    "title": "Time bounds were checked one by one and only before a slow step",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3817
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4644622265,
+      4644988681,
+      4644622274,
+      4644989032
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A signed message has a start and an end time. Each was valid alone, so an end before the start passed, and clamping the start to the current time then made the message usable. The author rejects that order before clamping. The remaining lifetime was also checked only before a database lookup; it is now checked again after it with a fresh clock.",
+    "ruleIds": [
+      "TYPE-03"
+    ]
+  },
+  {
+    "id": "RL-20261123-002",
+    "title": "Random offset almost never hit the boundary",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3817
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4645040357,
+      4645095263
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A test for \"expires at or before it starts\" used a random earlier time, so replacing `<=` with `<` kept it green. The author added the case where both times are equal and confirmed that the change now fails.",
+    "ruleIds": [
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261123-003",
+    "title": "Timed-out poll and failed setup left locks and databases behind",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3813,
+      3814
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4632206091,
+      4643162799,
+      4632207448,
+      4643163345,
+      4645022326,
+      4645111853
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A helper that polls for a lock kept running after Vitest timed the test out, so the test never reached its `finally` and later cleanup blocked on the open transaction; it now takes the test's abort signal and throws (#3813). In #3814 a failed setup left `app` or the database handle undefined, the teardown threw on it, and the test database stayed. Teardown now closes with `app?.close()` and drops the database in `finally` if it was created, in every spec with the same shape.",
+    "ruleIds": [
+      "TEST-05"
+    ]
+  },
+  {
+    "id": "RL-20261120-004",
+    "title": "Error-path test failed before it reached the malformed fixture",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3822
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4642190950,
+      4642198475
+    ],
+    "reviewIds": [
+      5992332177,
+      5992366368
+    ],
+    "issueCommentIds": [],
+    "learning": "An integration case expected 502 for a malformed owner page, but its chain mock lacked required fields, so the 502 came from the chain request and the malformed page was never read. With a valid chain mock the real behavior showed: the affected chain is `null` in a successful response. An e2e spec in the same PR would also have failed before its upstream, because the test module lacked the real service URL.",
+    "ruleIds": [
+      "TEST-08"
+    ]
+  },
+  {
+    "id": "RL-20261125-001",
+    "title": "CI PR carried an invented scope and handling for an input no caller sends",
+    "sourceWindowId": "CLOSED-20261119-20261127",
+    "prNumbers": [
+      3840
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4683290761
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7160929679
+    ],
+    "learning": "The title used a scope that is no module, and a workflow step stripped a digest that no caller passes. The author dropped the scope, since shared workflows take none, reduced the body to the two template sections, and removed the unused step.",
+    "ruleIds": [
+      "CHANGE-02",
       "PR-01"
     ]
   }

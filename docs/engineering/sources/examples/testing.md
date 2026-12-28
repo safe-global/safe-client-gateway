@@ -421,3 +421,33 @@ expect(response.body).toMatchObject({
 The Safe-in-Workspace check also answers 403, and it ran first for a Safe
 outside the Workspace. Checking the message keeps the test on the member check
 when the order of checks changes.
+
+## TEST-05 — Teardown survives a setup that failed halfway
+
+Source: PR #3814 (RL-20261123-003)
+
+### Avoid
+
+```ts
+afterAll(async () => {
+  await app.close();
+  await destroyTestDatabase(database);
+});
+```
+
+### Prefer
+
+```ts
+afterAll(async () => {
+  try {
+    await app?.close();
+  } finally {
+    if (database) await destroyTestDatabase(database);
+  }
+});
+```
+
+### Why
+
+When the module fails to build, `app` is undefined. The teardown then throws on
+it and the test database stays behind.

@@ -394,3 +394,29 @@ private async getMappedItems(args: {
 
 One named type is one place to change when the pairing grows a field. The
 generic parameter lets callers that hold a narrower entity keep that type.
+
+## TX-01 — Reject a batch that does not decode completely
+
+Source: PR #3818 (RL-20261120-001)
+
+### Avoid
+
+```ts
+const calls = decoder.mapMultiSendTransactions(data); // stops at the first error
+return calls.every(isAllowed);
+```
+
+### Prefer
+
+```ts
+const calls = decoder.mapMultiSendTransactions(data);
+if (calls.length === 0 || encodeMultiSend(calls) !== data.toLowerCase()) {
+  throw new InvalidMultiSendError();
+}
+return calls.every(isAllowed);
+```
+
+### Why
+
+A tolerant decoder returns what it read before the error. The checks then pass
+on a part of the batch, while the whole batch is what gets executed.
