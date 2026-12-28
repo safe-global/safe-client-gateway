@@ -82,10 +82,10 @@ A PR should be the smallest correct change for the behavior; avoid surrounding c
 <a id="change-02"></a>
 ### `CHANGE-02` No unrelated drive-by edits
 
-> **general** · scope · 1 example · ↩ `RL-20251211-001` · `RL-20260810-003` · `RL-20260821-001` · `RL-20261002-008` · `RL-20261014-011` · `RL-20261116-001` · `RL-20261125-001`
+> **general** · scope · 1 example · ↩ `RL-20251211-001` · `RL-20260810-003` · `RL-20260821-001` · `RL-20261002-008` · `RL-20261014-011` · `RL-20261116-001` · `RL-20261125-001` · `RL-20261214-001`
 
 **📜 Rule**\
-Keep unrelated docs, config, formatting, or generated changes out of feature PRs. Issue references go in the PR body, not the subject, and the subject stays within 72 characters — squash-merge makes it a permanent commit subject; the body holds the template's sections, not local verification logs. When a review reveals a pattern repeated repo-wide, fix the lines the PR already touches rather than expanding into a sweep. Title and body describe the final diff: when review renames a variable or changes behavior, both are updated before merge.
+Keep unrelated docs, config, formatting, or generated changes out of feature PRs. Issue references go in the PR body, not the subject, and the subject stays within 72 characters — squash-merge makes it a permanent commit subject; the body holds the template's sections, not local verification logs. When a review reveals a pattern repeated repo-wide, fix the lines the PR already touches rather than expanding into a sweep. Title and body describe the final diff: when review renames a variable or changes behavior, both are updated before merge. The type states what a client of the gateway sees: `feat` only for a visible change, never `refactor` when behavior changes; a change across modules carries no scope.
 
 **✅ Check**\
 > Did I avoid unrelated docs/config/formatting/generated changes, and do the title and body describe the final diff?
@@ -205,7 +205,7 @@ same, so nothing shows the loss.
 <a id="change-04"></a>
 ### `CHANGE-04` External contracts versioned
 
-> **general** · scope · 1 example · ↩ `RL-20260108-001` · `RL-20251204-001` · `RL-20260729-003` · `RL-20260827-001` · `RL-20261001-003` · `RL-20261026-002` · `RL-20261119-001` · `RL-20261203-001` · `RL-20261204-001` · `RL-20261204-002`
+> **general** · scope · 1 example · ↩ `RL-20260108-001` · `RL-20251204-001` · `RL-20260729-003` · `RL-20260827-001` · `RL-20261001-003` · `RL-20261026-002` · `RL-20261119-001` · `RL-20261203-001` · `RL-20261204-001` · `RL-20261204-002` · `RL-20261216-001`
 
 **📜 Rule**\
 Changes to released external API contracts must be versioned or explicitly backward-compatible; renames of env vars must keep the old name as a fallback for one release. A response-shape change identifies its consuming client and lands only once that client's compatibility change is merged or confirmed on the PR. A compatibility alias has a defined life — on the next touch of that schema, check the replacement's deploy date and delete the alias rather than carrying it forward. An observability problem is not a reason to change a published contract: filter where the noise is measured. A field superseded by a new one is marked `deprecated: true` in its `@ApiProperty`, naming the replacement, in the PR that adds the replacement. A new key sent to another service states in the PR how every deployed version of that service treats it. A changed status code (400 to 422) is stated in the PR description. State that the previous version issued (a cookie, a queued job) can arrive after the deploy and has a tested outcome.
@@ -341,7 +341,7 @@ catches the mistake and write that instead.
 <a id="pr-02"></a>
 ### `PR-02` Docs aligned with behavior
 
-> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003` · `RL-20261130-002` · `RL-20261204-004`
+> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003` · `RL-20261130-002` · `RL-20261204-004` · `RL-20261216-006`
 
 **📜 Rule**\
 Docs, samples, runbooks, and `.env.sample` must reflect the final behavior of the PR. Docs do not carry exact counts (test totals) that drift with every PR. Swagger descriptions do not restate enum members; let the schema or `enum` metadata carry the value list, interpolate the constant for any limit or value set the text names, and add a response decorator for every outcome the change introduces (a new 422). Operator runbooks are part of the safety contract: a change that alters what is safe to do in which order rewrites them in the same PR, citing symbolic constants rather than repeating literals. A change that alters a pattern the guides document updates those guides in the same PR — including changes arriving via a merge — and the check is whether the rule still describes the code, not merely whether its paths resolve. A guide does not enumerate or restate what another guide owns — it points at the owner and declares open sets open. Module-specific docs live in that module's `README.md`; the root README links them instead of holding them. An example in a guide is code that exists on `main` and breaks no other rule.
@@ -597,10 +597,10 @@ runs can stay fast and integration runs stay reproducible.
 <a id="reuse-01"></a>
 ### `REUSE-01` Reuse existing helpers
 
-> **general** · naming · 4 examples · ↩ `RL-20260506-003` · `RL-20251216-001` · `RL-20260615-004` · `RL-20251208-001` · `RL-20260921-004` · `RL-20260925-005` · `RL-20261002-004` · `RL-20261009-011` · `RL-20261014-004` · `RL-20261019-003` · `RL-20261028-003` · `RL-20261113-007`
+> **general** · naming · 4 examples · ↩ `RL-20260506-003` · `RL-20251216-001` · `RL-20260615-004` · `RL-20251208-001` · `RL-20260921-004` · `RL-20260925-005` · `RL-20261002-004` · `RL-20261009-011` · `RL-20261014-004` · `RL-20261019-003` · `RL-20261028-003` · `RL-20261113-007` · `RL-20261214-003`
 
 **📜 Rule**\
-Before adding a small util, search the repo and well-known libraries (`viem.isAddressEqual`, `@/logging/utils.asError`, shared schemas, `safe-deployments`); reuse `LoggingService`, `*Mapper` classes, and `HttpErrorFactory` instead of bare alternates. Cross a seam with the plain value (a timeout in ms, a plaintext address), not a caller-constructed object or caller-derived key (an `AbortSignal`, a blind-index seat key), so it is built in exactly one place. A single-item read that gains a batch variant delegates to it (`(await findByIds([id])).get(id) ?? []`) instead of keeping its own query. Plan and quota gating go through the entitlements model (`assertFeatureGranted`, `assertWithinQuota` on a seeded feature), not a live billing call or a local list of plans. A domain rule (what counts as a draft, which seats are held) has one definition that every caller uses; two copies soon disagree.
+Before adding a small util, search the repo and well-known libraries (`viem.isAddressEqual`, `@/logging/utils.asError`, shared schemas, `safe-deployments`); reuse `LoggingService`, `*Mapper` classes, and `HttpErrorFactory` instead of bare alternates. Cross a seam with the plain value (a timeout in ms, a plaintext address), not a caller-constructed object or caller-derived key (an `AbortSignal`, a blind-index seat key), so it is built in exactly one place. A single-item read that gains a batch variant delegates to it (`(await findByIds([id])).get(id) ?? []`) instead of keeping its own query. Plan and quota gating go through the entitlements model (`assertFeatureGranted`, `assertWithinQuota` on a seeded feature), not a live billing call or a local list of plans. A domain rule (what counts as a draft, which seats are held) has one definition that every caller uses; two copies soon disagree. A limit comes from the constant of the service that is called, not from another service's constant with a similar value.
 
 **✅ Check**\
 > Did I reuse existing helpers, constants homes, and utilities?
@@ -1205,10 +1205,10 @@ generic parameter lets callers that hold a narrower entity keep that type.
 <a id="type-03"></a>
 ### `TYPE-03` Validate external inputs
 
-> **general** · types · 3 examples · ↩ `RL-20260116-002` · `RL-20260526-001` · `RL-20260527-001` · `RL-20260605-003` · `RL-20260612-001` · `RL-20260624-002` · `RL-20251209-002` · `RL-20260723-004` · `RL-20260729-002` · `RL-20260921-002` · `RL-20261028-006` · `RL-20261123-001` · `RL-20261208-004`
+> **general** · types · 3 examples · ↩ `RL-20260116-002` · `RL-20260526-001` · `RL-20260527-001` · `RL-20260605-003` · `RL-20260612-001` · `RL-20260624-002` · `RL-20251209-002` · `RL-20260723-004` · `RL-20260729-002` · `RL-20260921-002` · `RL-20261028-006` · `RL-20261123-001` · `RL-20261208-004` · `RL-20261216-001` · `RL-20261216-002`
 
 **📜 Rule**\
-Validate token claims, external responses, queued jobs, config strings, and `.every`-style predicate results before use. Predicate return values must be honored — no silent acceptance. Normalize at the validation boundary (e.g. a Zod `.toLowerCase()`/`.transform()`) so consumers receive ready-to-use values instead of repeating normalization per call site, and `.brand<'X'>()` validated value types so a same-shaped raw string cannot bypass the schema. Normalize case on both sides before strict equality of hex/address-like strings. Numeric-string ID schemas reject zero, leading zeros, signs, and floats (`/^[1-9]\d*$/`), integer id params are bounded to their column type (`.positive().max(DB_MAX_SAFE_INTEGER)` for `int4`), and test-data generators must produce values that satisfy the same constraint (`faker.string.numeric()` allows leading zeros). Prefer Zod `.overwrite()` over `.transform()` for type-preserving normalization (dedup, casing) so the schema stays introspectable. Unicode sanitization weighs legitimate-script collateral: strip only the dangerous `Cf` subset (bidi controls), keep or document ZWJ/ZWNJ, fold smart punctuation to ASCII before validation, and give "empty after sanitization" its own message. Defensive fallbacks satisfy the same schema as real values — use the domain's canonical constant (`NULL_ADDRESS`) instead of a truncated literal cast with `as Address`. A transform applied across a batch must not throw on a degenerate-but-legal value (the empty string) and take every other row down with it. Do not weaken a consumer-boundary schema to keep malformed events flowing: a field the event's meaning depends on stays required. Bounds that belong together (start and end) are checked against each other before either is clamped, and a time limit checked before a slow step is checked again after it. A value that goes into a key, a hash or an encryption context is parsed to its stored form first, or the row cannot be found or decrypted again.
+Validate token claims, external responses, queued jobs, config strings, and `.every`-style predicate results before use. Predicate return values must be honored — no silent acceptance. Normalize at the validation boundary (e.g. a Zod `.toLowerCase()`/`.transform()`) so consumers receive ready-to-use values instead of repeating normalization per call site, and `.brand<'X'>()` validated value types so a same-shaped raw string cannot bypass the schema. Normalize case on both sides before strict equality of hex/address-like strings. Numeric-string ID schemas reject zero, leading zeros, signs, and floats (`/^[1-9]\d*$/`), integer id params are bounded to their column type (`.positive().max(DB_MAX_SAFE_INTEGER)` for `int4`), and test-data generators must produce values that satisfy the same constraint (`faker.string.numeric()` allows leading zeros). Prefer Zod `.overwrite()` over `.transform()` for type-preserving normalization (dedup, casing) so the schema stays introspectable. Unicode sanitization weighs legitimate-script collateral: strip only the dangerous `Cf` subset (bidi controls), keep or document ZWJ/ZWNJ, fold smart punctuation to ASCII before validation, and give "empty after sanitization" its own message. Defensive fallbacks satisfy the same schema as real values — use the domain's canonical constant (`NULL_ADDRESS`) instead of a truncated literal cast with `as Address`. A transform applied across a batch must not throw on a degenerate-but-legal value (the empty string) and take every other row down with it. Do not weaken a consumer-boundary schema to keep malformed events flowing: a field the event's meaning depends on stays required. Bounds that belong together (start and end) are checked against each other before either is clamped, and a time limit checked before a slow step is checked again after it. A value that goes into a key, a hash or an encryption context is parsed to its stored form first, or the row cannot be found or decrypted again. Parameters meant for a contract are also checked against what that contract refuses (a threshold above the owner count, a repeated or zero owner). An identifier string has a minimum length, since `z.string()` accepts an empty one.
 
 **✅ Check**\
 > Are external responses, token claims, queued jobs, and config strings validated and normalized at the boundary (branded where it matters), and is case normalized before strict hex/address equality?
@@ -2990,10 +2990,10 @@ to. One anchor makes the image and startup the same by construction. Keep
 <a id="perf-01"></a>
 ### `PERF-01` Batch and parallelize I/O
 
-> **general** · performance · 3 examples · ↩ `RL-20260506-006` · `RL-20260603-001` · `RL-20260619-001` · `RL-20260626-001` · `RL-20260710-011` · `RL-20260723-005` · `RL-20260917-003` · `RL-20260925-001` · `RL-20261001-001` · `RL-20261002-007` · `RL-20261014-002` · `RL-20261116-004` · `RL-20261207-002` · `RL-20261208-007`
+> **general** · performance · 3 examples · ↩ `RL-20260506-006` · `RL-20260603-001` · `RL-20260619-001` · `RL-20260626-001` · `RL-20260710-011` · `RL-20260723-005` · `RL-20260917-003` · `RL-20260925-001` · `RL-20261001-001` · `RL-20261002-007` · `RL-20261014-002` · `RL-20261116-004` · `RL-20261207-002` · `RL-20261208-007` · `RL-20261216-006`
 
 **📜 Rule**\
-Batch repeated DB/API work, cap user limits, and keep independent I/O parallel. `Promise.all` over independent items must use `allSettled` if one failure should not sink the page; likewise a selection added to an existing upstream query is gated to the requests that need it (GraphQL `@include`), so its failure cannot fail reads that worked before. Batched results are paired back to their inputs by id (a `Map`), never by array position. Remove event listeners (`res.once`, stream cleanup) to prevent leaks. Objects derived only from constructor-time config (Zod schemas, clients, compiled regexes) are built once in the constructor, not per request. Validate/filter request entries before spending shared external-API rate-limit budget on them. When an inner loop matches on a derived value, precompute it into a map keyed by that value instead of recomputing per candidate. Before parallelizing a chain of guards, check whether rejection order is load-bearing — it decides both what you pay for and which status the caller sees. To stay under an upstream rate limit, run independent calls in config-sized `Promise.all` batches (the shared `batched()` helper), not one at a time. A performance change states its measured before and after in the PR description. A client's list that causes one upstream call per entry is deduplicated and bounded inside the service instead of rejected, and nothing about the full list is decided from the bounded part. Use `Promise.all` and let the job retry where a partial result would be stored as complete.
+Batch repeated DB/API work, cap user limits, and keep independent I/O parallel. `Promise.all` over independent items must use `allSettled` if one failure should not sink the page; likewise a selection added to an existing upstream query is gated to the requests that need it (GraphQL `@include`), so its failure cannot fail reads that worked before. Batched results are paired back to their inputs by id (a `Map`), never by array position. Remove event listeners (`res.once`, stream cleanup) to prevent leaks. Objects derived only from constructor-time config (Zod schemas, clients, compiled regexes) are built once in the constructor, not per request. Validate/filter request entries before spending shared external-API rate-limit budget on them. When an inner loop matches on a derived value, precompute it into a map keyed by that value instead of recomputing per candidate. Before parallelizing a chain of guards, check whether rejection order is load-bearing — it decides both what you pay for and which status the caller sees. To stay under an upstream rate limit, run independent calls in config-sized `Promise.all` batches (the shared `batched()` helper), not one at a time; a loop over a rate-limited third party may stay sequential when its callers already run in parallel and a comment at the loop names the limit. A performance change states its measured before and after in the PR description. A client's list that causes one upstream call per entry is deduplicated and bounded inside the service instead of rejected, and nothing about the full list is decided from the bounded part. Use `Promise.all` and let the job retry where a partial result would be stored as complete.
 
 **✅ Check**\
 > Did I batch repeated DB/API work, cap user limits, and keep independent I/O parallel (in config-sized batches where an upstream rate-limits), without one part's failure sinking the rest?
@@ -3161,7 +3161,7 @@ silently gives one entity another's data. A key lookup cannot misalign.
 > **general** · tests · 2 examples · ↩ `RL-20260506-002` · `RL-20260521-001` · `RL-20260619-005` · `RL-20260624-003` · `RL-20260623-001` · `RL-20260710-003` · `RL-20260707-002` · `RL-20260710-009` · `RL-20261002-001` · `RL-20261009-012` · `RL-20261028-007`
 
 **📜 Rule**\
-Tests use `Builder<T>` + `.with(field, value)`, `FakeCacheService`, and project test helpers; instantiate services directly (`new FooService(mockRepo)`) instead of `Test.createTestingModule` for service unit specs; avoid `jest.mock(...)` of unused modules. `Builder.with()` mutates and returns `this`, so build a fresh builder per case — never reuse one mutable builder across multiple cases/assertions, or state leaks and tests pass for the wrong reason. Builder defaults must not randomize across semantically different, behavior-routing values (`faker.helpers.arrayElement([...enum, null])`) — pick one stable valid default and override per test. Builders enforce their own invariants by construction (run the sanitizer inside the builder) — tests must not depend on incidental faker/locale properties. Vitest: `vi.mock` factories referencing outer consts use `vi.hoisted`; `vi.resetAllMocks()` restores spy originals (unlike Jest). Type mocks `as MockedObject<T>` directly — never `as unknown as MockedObject<T>`; assert calls via `toHaveBeenNthCalledWith`, not `.mock.calls` indexing; use `FakeConfigurationService` over ad-hoc config mocks; randomize free inputs with faker but assert contract constants via their exported symbol. Mocked `Raw<T>` network payloads use the `rawify()` helper instead of an `as never` cast. Do not mock internal query-builder chains or other implementation details.
+Tests use `Builder<T>` + `.with(field, value)`, `FakeCacheService`, and project test helpers; instantiate services directly (`new FooService(mockRepo)`) instead of `Test.createTestingModule` for service unit specs; avoid `jest.mock(...)` of unused modules. `Builder.with()` mutates and returns `this`, so build a fresh builder per case — never reuse one mutable builder across multiple cases/assertions, or state leaks and tests pass for the wrong reason. Builder defaults must not randomize across semantically different, behavior-routing values (`faker.helpers.arrayElement([...enum, null])`) — pick one stable valid default and override per test. Builders enforce their own invariants by construction (run the sanitizer inside the builder) — tests must not depend on incidental faker/locale properties. Vitest: `vi.mock` factories referencing outer consts use `vi.hoisted`; `vi.resetAllMocks()` restores spy originals (unlike Jest). Type mocks `as MockedObject<T>` directly — never `as unknown as MockedObject<T>`; assert calls via `toHaveBeenNthCalledWith`, not `.mock.calls` indexing; use `FakeConfigurationService` over ad-hoc config mocks; randomize free inputs with faker but assert contract constants via their exported symbol. Mocked `Raw<T>` network payloads use the `rawify()` helper instead of an `as never` cast. Do not mock internal query-builder chains or other implementation details. Free inputs include the message and status of a mocked error that no assertion reads.
 
 **✅ Check**\
 > Did I use builders, fakes, and existing test helpers, and build a fresh builder per case rather than reusing a mutated one?
@@ -3536,16 +3536,16 @@ Implementation-selection changes (provider, mapper, datasource) need full-pipeli
 <a id="test-08"></a>
 ### `TEST-08` Test names match assertions
 
-> **general** · tests · 4 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002` · `RL-20261120-004` · `RL-20261207-003`
+> **general** · tests · 5 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002` · `RL-20261120-004` · `RL-20261207-003` · `RL-20261214-002`
 
 **📜 Rule**\
-Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call. A test for an error path proves that the request reached that path, because an earlier incomplete mock can produce the same status. A `not.toHaveBeenCalled` proves something only if the request could have reached that call, and `toHaveBeenCalledBefore` compares only the first calls.
+Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call. A test for an error path proves that the request reached that path, because an earlier incomplete mock can produce the same status. A `not.toHaveBeenCalled` proves something only if the request could have reached that call, and `toHaveBeenCalledBefore` compares only the first calls. Where a test proves which row, chain or source was used, every candidate has its own value.
 
 **✅ Check**\
 > Do test names, fixtures, and generated data match the assertions and the domain semantics?
 
 <details>
-<summary><strong>💡 Example 1 of 4</strong> — <code>examples/testing.md</code> § <em>test-08-assert-a-negative-invariant-negatively-over-the-whole-collection</em></summary>
+<summary><strong>💡 Example 1 of 5</strong> — <code>examples/testing.md</code> § <em>test-08-assert-a-negative-invariant-negatively-over-the-whole-collection</em></summary>
 
 <br>
 
@@ -3590,7 +3590,7 @@ than letting it stand in for the negative.
 </details>
 
 <details>
-<summary><strong>💡 Example 2 of 4</strong> — <code>examples/testing.md</code> § <em>test-08-pin-the-field-the-assertion-is-about</em></summary>
+<summary><strong>💡 Example 2 of 5</strong> — <code>examples/testing.md</code> § <em>test-08-pin-the-field-the-assertion-is-about</em></summary>
 
 <br>
 
@@ -3631,7 +3631,7 @@ assertion is about and leave faker on the fields the test does not reason about.
 </details>
 
 <details>
-<summary><strong>💡 Example 3 of 4</strong> — <code>examples/testing.md</code> § <em>test-08-assert-the-parse-succeeded-before-its-value</em></summary>
+<summary><strong>💡 Example 3 of 5</strong> — <code>examples/testing.md</code> § <em>test-08-assert-the-parse-succeeded-before-its-value</em></summary>
 
 <br>
 
@@ -3667,7 +3667,7 @@ puts the test on the path its name claims.
 </details>
 
 <details>
-<summary><strong>💡 Example 4 of 4</strong> — <code>examples/testing.md</code> § <em>test-08-pin-a-randomized-test-config-value-the-scenario-needs</em></summary>
+<summary><strong>💡 Example 4 of 5</strong> — <code>examples/testing.md</code> § <em>test-08-pin-a-randomized-test-config-value-the-scenario-needs</em></summary>
 
 <br>
 
@@ -3711,15 +3711,51 @@ depends on is pinned in its own config override.
 
 </details>
 
+<details>
+<summary><strong>💡 Example 5 of 5</strong> — <code>examples/testing.md</code> § <em>test-08-give-every-candidate-its-own-value</em></summary>
+
+<br>
+
+**TEST-08 — Give every candidate its own value**
+
+Source: PR #3945 (RL-20261214-002)
+
+### Avoid
+
+```ts
+data: [row('polygon', 2500), row('base', 2500)],
+// ...
+expect(item.fiatTotal).toBe('2500');
+```
+
+### Prefer
+
+```ts
+const polygon = rowValues();
+const base = rowValues();
+data: [row('polygon', polygon.value), row('base', base.value)],
+// ...
+expect(item.fiatTotal).toBe(polygon.fiatTotal);
+```
+
+### Why
+
+With equal values the assertion passes whichever chain the code picks, which is
+the one thing the test should prove.
+
+<sub>Source: <a href="examples/testing.md#test-08-give-every-candidate-its-own-value">examples/testing.md#test-08-give-every-candidate-its-own-value</a></sub>
+
+</details>
+
 ---
 
 <a id="test-09"></a>
 ### `TEST-09` Cover edges and determinism
 
-> **general** · tests · 3 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002` · `RL-20261123-002` · `RL-20261204-001` · `RL-20261204-002` · `RL-20261208-001`
+> **general** · tests · 3 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002` · `RL-20261123-002` · `RL-20261204-001` · `RL-20261204-002` · `RL-20261208-001` · `RL-20261216-005`
 
 **📜 Rule**\
-Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first. A comparison with a boundary has a case exactly on it. A changed query param is tested with a missing and an invalid value.
+Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first. A comparison with a boundary has a case exactly on it. A changed query param is tested with a missing and an invalid value. When one of two overlapping checks is removed, the one that stays gets its own case.
 
 **✅ Check**\
 > Do tests cover edge cases, side effects, and deterministic behavior, and does every gate, filter or safety setting have a case that fails without it?
@@ -3854,7 +3890,7 @@ fails when the exact sum is replaced by a float one.
 <a id="log-01"></a>
 ### `LOG-01` Operational log levels
 
-> **general** · logging · 1 example · ↩ `RL-20260121-001` · `RL-20260114-002` · `RL-20260723-003` · `RL-20260710-001` · `RL-20261001-001` · `RL-20261008-003` · `RL-20261009-002` · `RL-20261116-005` · `RL-20261208-007`
+> **general** · logging · 1 example · ↩ `RL-20260121-001` · `RL-20260114-002` · `RL-20260723-003` · `RL-20260710-001` · `RL-20261001-001` · `RL-20261008-003` · `RL-20261009-002` · `RL-20261116-005` · `RL-20261208-007` · `RL-20261216-003`
 
 **📜 Rule**\
 Log levels reflect operational actionability. Expected business outcomes are not `error`. Default-fallback paths log a `warn` and return `undefined`/throw, not a plausible-looking wrong value. A catch that degrades to a default logs why, carrying identifiers but never the sensitive value it failed to decode. Volume decides level as much as actionability: hot worker events and expected success paths are not noisy logs, anything emitted once per queue/AMQP event is `debug`, and new telemetry must be worth its operational cost. An expected rejection of a client request (a cap reached) throws `HttpExceptionNoLog`, with its error label where clients already see that field.
@@ -4226,16 +4262,16 @@ A workflow holding write scopes or `id-token: write` never checks out or execute
 <a id="cache-03"></a>
 ### `CACHE-03` Cached payload shape is canonical once
 
-> **general** · cache · 2 examples · ↩ `RL-20260128-001` · `RL-20260123-001` · `RL-20260121-001` · `RL-20260114-001` · `RL-20261016-006`
+> **general** · cache · 3 examples · ↩ `RL-20260128-001` · `RL-20260123-001` · `RL-20260121-001` · `RL-20260114-001` · `RL-20261016-006` · `RL-20261216-004`
 
 **📜 Rule**\
-Cache readers and writers must agree whether payloads are raw upstream data or normalized domain data; document expiry-only caches that have no invalidation hook. A read that polls for a state change goes through the uncached client (`getUncachedApi`); a cached read, a cached not-found included, hides the change for its TTL.
+Cache readers and writers must agree whether payloads are raw upstream data or normalized domain data; document expiry-only caches that have no invalidation hook. A read that polls for a state change goes through the uncached client (`getUncachedApi`); a cached read, a cached not-found included, hides the change for its TTL. Data is cached without an invalidation only when it can no longer change; a state that may still flip (an order that just expired) waits for a settling time first.
 
 **✅ Check**\
 > Did this add or change a cached datasource payload? If yes, is normalization applied exactly once and are invalidation/expiry semantics documented?
 
 <details>
-<summary><strong>💡 Example 1 of 2</strong> — <code>examples/cache.md</code> § <em>cache-03-document-expiry-only-caches-at-the-call-site</em></summary>
+<summary><strong>💡 Example 1 of 3</strong> — <code>examples/cache.md</code> § <em>cache-03-document-expiry-only-caches-at-the-call-site</em></summary>
 
 <br>
 
@@ -4282,7 +4318,7 @@ contract explicit.
 </details>
 
 <details>
-<summary><strong>💡 Example 2 of 2</strong> — <code>examples/cache.md</code> § <em>cache-03-normalize-cached-payloads-exactly-once</em></summary>
+<summary><strong>💡 Example 2 of 3</strong> — <code>examples/cache.md</code> § <em>cache-03-normalize-cached-payloads-exactly-once</em></summary>
 
 <br>
 
@@ -4331,6 +4367,39 @@ normalized twice. Loan balances flip sign, totals diverge from the items,
 and the bug only reproduces under cache-warm conditions.
 
 <sub>Source: <a href="examples/cache.md#cache-03-normalize-cached-payloads-exactly-once">examples/cache.md#cache-03-normalize-cached-payloads-exactly-once</a></sub>
+
+</details>
+
+<details>
+<summary><strong>💡 Example 3 of 3</strong> — <code>examples/cache.md</code> § <em>cache-03-cache-a-state-only-once-it-is-settled</em></summary>
+
+<br>
+
+**CACHE-03 — Cache a state only once it is settled**
+
+Source: PR #3983 (RL-20261216-004)
+
+### Avoid
+
+```ts
+const isCacheable = FINAL_STATUSES.has(order.status); // expired may still be filled
+```
+
+### Prefer
+
+```ts
+const isCacheable =
+  order.status === 'fulfilled' ||
+  (FINAL_STATUSES.has(order.status) &&
+    nowInSeconds() > order.validTo + settledAfterSeconds);
+```
+
+### Why
+
+A settlement that is in flight when the order expires can still fill it. Nothing
+clears this cache, so the wrong status would stay for its whole lifetime.
+
+<sub>Source: <a href="examples/cache.md#cache-03-cache-a-state-only-once-it-is-settled">examples/cache.md#cache-03-cache-a-state-only-once-it-is-settled</a></sub>
 
 </details>
 
@@ -4457,10 +4526,10 @@ stops paging. Links must describe the page that was actually served.
 <a id="data-02"></a>
 ### `DATA-02` Absence is proven, not assumed
 
-> **general** · data · 1 example · ↩ `RL-20261118-003` · `RL-20261118-004` · `RL-20261009-002` · `RL-20261208-007` · `RL-20261209-001`
+> **general** · data · 1 example · ↩ `RL-20261118-003` · `RL-20261118-004` · `RL-20261009-002` · `RL-20261208-007` · `RL-20261209-001` · `RL-20261216-003`
 
 **📜 Rule**\
-A missing answer is read as "none" only when the source that would know has answered. When a primary source fails with a 429, a 5xx or a timeout, a "not found" from the fallback does not replace that failure: the caller gets the primary's error. An indexer runs behind the chain, so a check that acts on an absence (delete, reject, report as not started) also looks at the transactions executed since.
+A missing answer is read as "none" only when the source that would know has answered. When a primary source fails with a 429, a 5xx or a timeout, a "not found" from the fallback does not replace that failure: the caller gets the primary's error. Only a 404 of the source itself means that the record does not exist; any other error leaves the status unknown. An indexer runs behind the chain, so a check that acts on an absence (delete, reject, report as not started) also looks at the transactions executed since.
 
 **✅ Check**\
 > Does code that acts on a missing record know that the source answered and had time to see it?

@@ -1494,13 +1494,16 @@
       3156,
       3623,
       3878,
-      3879
+      3879,
+      3920
     ],
     "prState": "merged",
     "reviewCommentIds": [
       3401294891,
       3401294926,
-      3402240546
+      3402240546,
+      4857014109,
+      4857047973
     ],
     "reviewIds": [
       5613962962,
@@ -1513,7 +1516,7 @@
       7383822328,
       7384836333
     ],
-    "learning": "Tests meant to prove a non-admin MEMBER is rejected used an invited (pending) member; once content access became ACTIVE-only, the 403/404 could stem from the pending status rather than the missing ADMIN role, reducing the tests' signal. Negative authorization tests must isolate exactly one denial factor — an ACTIVE non-admin for role checks, a pending member for status checks. Recurred in #3623: once the Safe-in-Workspace check ran before the entitlement check, the non-member tests, which sent a Safe outside the Workspace, got their 403 from that check, so a broken member check would still pass. The author made both assert the member-check message (eaec283b0). Recurred in #3878 and #3879: two different 403s of one route were asserted by status only; both specs now check the message.",
+    "learning": "Tests meant to prove a non-admin MEMBER is rejected used an invited (pending) member; once content access became ACTIVE-only, the 403/404 could stem from the pending status rather than the missing ADMIN role, reducing the tests' signal. Negative authorization tests must isolate exactly one denial factor — an ACTIVE non-admin for role checks, a pending member for status checks. Recurred in #3623: once the Safe-in-Workspace check ran before the entitlement check, the non-member tests, which sent a Safe outside the Workspace, got their 403 from that check, so a broken member check would still pass. The author made both assert the member-check message (eaec283b0). Recurred in #3878 and #3879: two different 403s of one route were asserted by status only; both specs now check the message. Recurred in #3920 for two reasons that both answer 409: the test asserts the message and the error code, so the other reason cannot make it pass.",
     "ruleIds": [
       "TEST-04"
     ]
@@ -2252,7 +2255,11 @@
       3613,
       3564,
       3674,
-      3895
+      3895,
+      3947,
+      3920,
+      3931,
+      3982
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -2273,15 +2280,24 @@
       4588870029,
       4598708928,
       4844011891,
-      4844457623
+      4844457623,
+      4912257129,
+      4913424750,
+      4857014089,
+      4857047632,
+      4912287770,
+      4947525579
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6374803958,
+      6374454941
+    ],
     "issueCommentIds": [
       5370151787,
       5408604495,
       5411009613
     ],
-    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset. Recurred in #3895 for a hand-picked time offset.",
+    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset. Recurred in #3895 for a hand-picked time offset. Recurred in four PRs of one week (#3947, #3920, #3931, #3982), mostly for error messages and status codes of mocked failures that no assertion reads.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -4244,16 +4260,19 @@
     "title": "Repository spec built rows with a local factory instead of a builder",
     "sourceWindowId": "CLOSED-20261001-20261009",
     "prNumbers": [
-      3533
+      3533,
+      3981
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4158362922,
-      4164307524
+      4164307524,
+      4943906116,
+      4944056567
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A repository spec built its encrypted Safe rows with an inline faker factory; review asked for a builder, and the author added `spaceSafeBuilder()` beside the DB entity and moved both specs onto it. A row shape a spec builds more than once comes from a `Builder<T>`, not a local factory function.",
+    "learning": "A repository spec built its encrypted Safe rows with an inline faker factory; review asked for a builder, and the author added `spaceSafeBuilder()` beside the DB entity and moved both specs onto it. A row shape a spec builds more than once comes from a `Builder<T>`, not a local factory function. Recurred in #3981, where a fixture was written by hand beside an existing builder.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -5130,7 +5149,8 @@
     "prNumbers": [
       3563,
       3890,
-      3853
+      3853,
+      3944
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -5143,11 +5163,15 @@
       4828259256,
       4828481980,
       4842438339,
-      4842486252
+      4842486252,
+      4912429690
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6329869361,
+      6330012241
+    ],
     "issueCommentIds": [],
-    "learning": "A Safenet payer-configuration PR also prefixed `setCounter`'s key and dropped `NX`, which changes `RedisCacheService` behavior, together with a new integration test. Review asked to extract a bug fix into its own PR; the author moved the fix and its regression test, which fails on main, to #3610 at the bottom of the stack. A fix found while building a feature ships as its own PR with its regression test. Recurred in #3890, which refactored another module's service, and in #3853, which changed two unrelated verifiers and what a delete route refuses. All three were reverted and left for their own PR.",
+    "learning": "A Safenet payer-configuration PR also prefixed `setCounter`'s key and dropped `NX`, which changes `RedisCacheService` behavior, together with a new integration test. Review asked to extract a bug fix into its own PR; the author moved the fix and its regression test, which fails on main, to #3610 at the bottom of the stack. A fix found while building a feature ships as its own PR with its regression test. Recurred in #3890, which refactored another module's service, and in #3853, which changed two unrelated verifiers and what a delete route refuses. All three were reverted and left for their own PR. Recurred in #3944, where comments unrelated to the change were removed from a spec; they were restored before merge.",
     "ruleIds": [
       "CHANGE-02"
     ]
@@ -6305,7 +6329,8 @@
       3888,
       3890,
       3893,
-      3853
+      3853,
+      3983
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6323,11 +6348,14 @@
       4823441819,
       4823755598,
       4828259285,
-      4828482845
+      4828482845,
+      4947529529
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6374347633
+    ],
     "issueCommentIds": [],
-    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec. Recurred in #3888, #3890 and #3853 for schemas, types and messages, and in #3893 for a guard placed outside `routes/guards/`.",
+    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec. Recurred in #3888, #3890 and #3853 for schemas, types and messages, and in #3893 for a guard placed outside `routes/guards/`. Recurred in #3983 for constants and helpers in a datasource file.",
     "ruleIds": [
       "STYLE-01",
       "TYPE-02"
@@ -6402,18 +6430,21 @@
     "sourceWindowId": "CLOSED-20261112-20261120",
     "prNumbers": [
       3662,
-      3817
+      3817,
+      3953
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4563103733,
       4563190720,
       4645040346,
-      4665276418
+      4665276418,
+      4928371031,
+      4928411981
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "Reaching the limit of stored requests is an expected answer to a client, but it was thrown as a regular exception, which the global filter logs. The author switched to `HttpExceptionNoLog`, as the neighbouring rejections already do. Recurred in #3817 for expected 401s. The author first kept the logged exception because the unlogged one drops the `error` field from the body; `HttpExceptionNoLog` now takes an optional error label, so the response body stays the same.",
+    "learning": "Reaching the limit of stored requests is an expected answer to a client, but it was thrown as a regular exception, which the global filter logs. The author switched to `HttpExceptionNoLog`, as the neighbouring rejections already do. Recurred in #3817 for expected 401s. The author first kept the logged exception because the unlogged one drops the `error` field from the body; `HttpExceptionNoLog` now takes an optional error label, so the response body stays the same. Recurred in #3953 for rejected redirect URLs; status and body stayed the same.",
     "ruleIds": [
       "LOG-01"
     ]
@@ -6634,7 +6665,8 @@
     "title": "Truncated MultiSend batch was read as its decodable first part",
     "sourceWindowId": "CLOSED-20261119-20261127",
     "prNumbers": [
-      3818
+      3818,
+      3792
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6643,11 +6675,13 @@
       4642861857,
       4642900613,
       4644591562,
-      4644638538
+      4644638538,
+      4598885525,
+      4598902590
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "The shared MultiSend decoder returns the transactions it read before a failure, so relay checks could judge a truncated batch by its valid first part. The author re-encodes the decoded batch and requires it to match every byte. Review then found the same permissive decode in an earlier step that picks the payment option, where a malformed or empty batch answered 403 or 409 instead of 422; that step now rejects an incomplete or empty decode first.",
+    "learning": "The shared MultiSend decoder returns the transactions it read before a failure, so relay checks could judge a truncated batch by its valid first part. The author re-encodes the decoded batch and requires it to match every byte. Review then found the same permissive decode in an earlier step that picks the payment option, where a malformed or empty batch answered 403 or 409 instead of 422; that step now rejects an incomplete or empty decode first. Recurred in #3792: a batch with a truncated last entry would have been shown as a plain swap order. The same byte comparison now excludes it.",
     "ruleIds": [
       "TX-01"
     ]
@@ -6839,16 +6873,19 @@
     "title": "Reading a flag through another scope was a behavior change nobody mentioned",
     "sourceWindowId": "CLOSED-20261126-20261204",
     "prNumbers": [
-      3855
+      3855,
+      3981
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4742243458,
-      4742353339
+      4742353339,
+      4944084691,
+      4944125290
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A service switched to the shared feature-flag service, which reads the chain scoped to the gateway instead of the unscoped one, so the flag has to be enabled for that scope in the Config Service. Review asked to say so; the author confirmed that production already has the entry and added it to the description. A change of where a setting is read from names the setting that must exist before the deploy.",
+    "learning": "A service switched to the shared feature-flag service, which reads the chain scoped to the gateway instead of the unscoped one, so the flag has to be enabled for that scope in the Config Service. Review asked to say so; the author confirmed that production already has the entry and added it to the description. A change of where a setting is read from names the setting that must exist before the deploy. Recurred in #3981: a new refusal logged an event that analytics counts as a used-up quota. The author kept it and described it in the PR.",
     "ruleIds": [
       "CHANGE-04",
       "CONFIG-05"
@@ -7405,6 +7442,193 @@
     "learning": "A queued cancellation was first reported as two extra statuses of the pending change, with dates that belong to the change, and the server chose which of two competing transactions wins. It became its own item `kind` with its own fields, and the API reports both transactions so the client can compare their nonces.",
     "ruleIds": [
       "TYPE-04"
+    ]
+  },
+  {
+    "id": "RL-20261214-001",
+    "title": "Commit type and scope did not match what the PR changes",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3946,
+      3931
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4912291760
+    ],
+    "reviewIds": [
+      6330027959,
+      6330729498,
+      6329695159,
+      6374803958
+    ],
+    "issueCommentIds": [],
+    "learning": "#3946 was called a `refactor`, although removing a limiter changes what a route does, and named one module while it touched three. #3931 was called a `feat`, although no client of the gateway sees a change yet. Both became a plain `chore:` without a scope.",
+    "ruleIds": [
+      "CHANGE-02"
+    ]
+  },
+  {
+    "id": "RL-20261214-002",
+    "title": "Two rows with the same value hid which one was used",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3945
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4912632153
+    ],
+    "reviewIds": [
+      6330719213
+    ],
+    "issueCommentIds": [],
+    "learning": "Specs that prove which chain's balance is taken gave both chains the value 2500, so the assertion passed for either. The author gave every row its own faker value and asserts the one of the expected chain, in all six places.",
+    "ruleIds": [
+      "TEST-08"
+    ]
+  },
+  {
+    "id": "RL-20261214-003",
+    "title": "Page limit constant belonged to another service",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3920
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4857014122,
+      4857048370
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A read from the transaction service was limited with the queue service's maximum. The constant of the called service existed; the author switched to it and the spec asserts the value sent.",
+    "ruleIds": [
+      "REUSE-01"
+    ]
+  },
+  {
+    "id": "RL-20261216-001",
+    "title": "Schema accepted Safe parameters that the contract refuses",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3967
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7740047555,
+      7740128003
+    ],
+    "learning": "A predicted address was checked against its setup parameters, but a threshold above the number of owners, a repeated owner or the zero address also give a matching address, for a Safe that can never be deployed. The author added these checks to the request schema, because the contract's `setup()` reverts on each. Review also asked whether clients are ready for the new 422 and 503; the author traced the callers and answered how each one handles them.",
+    "ruleIds": [
+      "TYPE-03",
+      "CHANGE-04"
+    ]
+  },
+  {
+    "id": "RL-20261216-002",
+    "title": "Identity schema accepted an empty string",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3931
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4912291787
+    ],
+    "reviewIds": [
+      6374803958
+    ],
+    "issueCommentIds": [],
+    "learning": "An identity sent to another service was typed `z.string()`, so an empty id would pass and every caller with it would map to the same account. The schema now requires at least one character and a spec covers the empty value.",
+    "ruleIds": [
+      "TYPE-03"
+    ]
+  },
+  {
+    "id": "RL-20261216-003",
+    "title": "Any failed order lookup was reported as cancelled",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3982
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4947525632
+    ],
+    "reviewIds": [
+      6373246854,
+      6374454941
+    ],
+    "issueCommentIds": [],
+    "learning": "A mapper treated every error of an order lookup as \"the order does not exist\", so a rate limit or an outage showed orders as cancelled. Only a 404 means that now; every other error leaves the status unknown, tested with 429, 500 and 503. The log carries the status code, so a rate limit can be told from a timeout, and is at `debug` because it is frequent.",
+    "ruleIds": [
+      "DATA-02",
+      "LOG-01"
+    ]
+  },
+  {
+    "id": "RL-20261216-004",
+    "title": "Final-looking orders were cached before they could no longer change",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3983
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4947529511,
+      4944193132,
+      4947496855
+    ],
+    "reviewIds": [
+      6374347633
+    ],
+    "issueCommentIds": [],
+    "learning": "Orders in a final state were to be cached for a day with nothing to clear them. Review asked whether an expired or cancelled order can still turn into a fulfilled one while a settlement is in flight. The merged helper caches those two only after a settling time past the order's end, with tests on both sides of that limit, and every new cache got a method that clears its key.",
+    "ruleIds": [
+      "CACHE-03"
+    ]
+  },
+  {
+    "id": "RL-20261216-005",
+    "title": "Removing one of two checks left the other without a test",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3984
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4947532316
+    ],
+    "reviewIds": [
+      6374348305
+    ],
+    "issueCommentIds": [],
+    "learning": "A duplicate app check per order part was removed, and the check that remained had no test: the case named for it failed earlier, on the parent. The author allows the parent in that case, so the error comes from the part, and asserts that the part was read.",
+    "ruleIds": [
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261216-006",
+    "title": "Guide told maintainers to parallelize a loop that is sequential on purpose",
+    "sourceWindowId": "CLOSED-20261210-20261218",
+    "prNumbers": [
+      3984
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4944189038,
+      4947497533
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A loop over order parts stays sequential, because a history page already maps many transactions in parallel and a further fan-out reaches the provider's rate limit. The performance guide named that same loop as a mistake. The author added the exception to the guide: a sequential loop is fine when a comment at the loop names the third party's rate limit.",
+    "ruleIds": [
+      "PERF-01",
+      "PR-02"
     ]
   }
 ]

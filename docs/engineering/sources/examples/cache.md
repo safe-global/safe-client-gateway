@@ -245,3 +245,27 @@ if (!state.has(root) && executedWithin(tx, indexerLagSeconds)) {
 
 The cache is shared. A client that repeats a rejected request would keep it empty
 for every other reader.
+
+## CACHE-03 — Cache a state only once it is settled
+
+Source: PR #3983 (RL-20261216-004)
+
+### Avoid
+
+```ts
+const isCacheable = FINAL_STATUSES.has(order.status); // expired may still be filled
+```
+
+### Prefer
+
+```ts
+const isCacheable =
+  order.status === 'fulfilled' ||
+  (FINAL_STATUSES.has(order.status) &&
+    nowInSeconds() > order.validTo + settledAfterSeconds);
+```
+
+### Why
+
+A settlement that is in flight when the order expires can still fill it. Nothing
+clears this cache, so the wrong status would stay for its whole lifetime.

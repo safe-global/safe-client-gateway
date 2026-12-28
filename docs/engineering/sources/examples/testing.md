@@ -472,3 +472,30 @@ expect(sumFiat(['0.1', '0.2'])).toBe('0.3');
 
 `0.1 + 0.2` is `0.30000000000000004` as a `Number`, so only the second case
 fails when the exact sum is replaced by a float one.
+
+## TEST-08 — Give every candidate its own value
+
+Source: PR #3945 (RL-20261214-002)
+
+### Avoid
+
+```ts
+data: [row('polygon', 2500), row('base', 2500)],
+// ...
+expect(item.fiatTotal).toBe('2500');
+```
+
+### Prefer
+
+```ts
+const polygon = rowValues();
+const base = rowValues();
+data: [row('polygon', polygon.value), row('base', base.value)],
+// ...
+expect(item.fiatTotal).toBe(polygon.fiatTotal);
+```
+
+### Why
+
+With equal values the assertion passes whichever chain the code picks, which is
+the one thing the test should prove.

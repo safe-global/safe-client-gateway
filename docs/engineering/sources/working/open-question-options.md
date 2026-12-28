@@ -1227,3 +1227,36 @@ stays coupled to another module's persistence entity.
 
 Open until the team decides; whichever wins should be stated in
 `docs/agents/module-structure.md`.
+
+## OQ-PR-02 Naming The Follow-Up That Uses Staged Code
+
+Question: when a PR adds code that nothing uses yet, must its description name
+the PR or ticket that will use it, or is "callers come in a follow-up" enough?
+
+`docs/agents/reviewing.md` accepts staged code only when the description
+declares the series and states which follow-up consumes it. Review asked for
+that in three PRs. In PR #3889 the author named the two later PRs of the stack
+(comment 4826470234). In PR #3883 and PR #3931 the author declined to add it to
+the description (comments 4798809230 and 4913345000), and both merged.
+
+### Option A: Keep The Requirement
+
+Choose this when:
+
+- Unused code should be traceable to the work that needs it, so that it can be
+  removed if that work is dropped.
+
+Trade-off: the author creates the follow-up ticket or PR before the first merge.
+
+### Option B: Accept A Statement That Callers Follow
+
+Choose this when:
+
+- The PR adds one small, self-contained part, such as a nullable column or a
+  client behind a flag that is off.
+
+Trade-off: `reviewing.md` needs the exception, and nobody is reminded to remove
+the code when the follow-up never comes.
+
+Open until the team decides; whichever wins should be stated in
+`docs/agents/reviewing.md`.
