@@ -871,15 +871,18 @@
     "title": "forwardRef used without an actual circular dependency",
     "sourceWindowId": "CLOSED-20260520-20260602",
     "prNumbers": [
-      3107
+      3107,
+      3919
     ],
     "prState": "merged",
     "reviewCommentIds": [
-      3311230574
+      3311230574,
+      4856256634,
+      4856767071
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A new module wrapped an import in `forwardRef(() => AuthModule)` although there was no circular dependency between the modules. `forwardRef` should only be used to break a genuine import cycle; adding it speculatively hides the real dependency graph and invites confusion. Drop it unless a cycle actually exists.",
+    "learning": "A new module wrapped an import in `forwardRef(() => AuthModule)` although there was no circular dependency between the modules. `forwardRef` should only be used to break a genuine import cycle; adding it speculatively hides the real dependency graph and invites confusion. Drop it unless a cycle actually exists. Recurred in #3919.",
     "ruleIds": [
       "MOD-05"
     ]
@@ -1043,15 +1046,18 @@
     "title": "Sequential awaits for independent membership lookups",
     "sourceWindowId": "CLOSED-20260602-20260609",
     "prNumbers": [
-      3131
+      3131,
+      3891
     ],
     "prState": "merged",
     "reviewCommentIds": [
-      3349814508
+      3349814508,
+      4825024724,
+      4826478396
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A route service awaited `findAuthorizedMembersOrFail` and then `findActiveAdmin` sequentially even though the two lookups are independent. Run independent repository/API lookups in one `Promise.all` so the request path pays a single round-trip latency.",
+    "learning": "A route service awaited `findAuthorizedMembersOrFail` and then `findActiveAdmin` sequentially even though the two lookups are independent. Run independent repository/API lookups in one `Promise.all` so the request path pays a single round-trip latency. Recurred in #3891 for the current and the previous report period.",
     "ruleIds": [
       "PERF-01"
     ]
@@ -1458,7 +1464,8 @@
       3163,
       3105,
       3200,
-      3223
+      3223,
+      3850
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -1468,11 +1475,13 @@
       3644510744,
       3644514022,
       3644514778,
-      3644570951
+      3644570951,
+      4709862288,
+      4709924049
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A DTO field that is always present in the response (explicitly `null` when absent semantically) was decorated `@ApiPropertyOptional`, which claims the key itself can be missing. The fix is `@ApiProperty({ nullable: true })` — required-but-nullable. Choose the decorator by the actual wire shape: optional means the key may be absent; nullable means the key is always there and may be `null`. The same mistake recurred with a chain `relayer` field that is always present but nullable (#3105). Conversely, genuinely optional fields must be `@ApiPropertyOptional`, not `@ApiProperty` (#3200). Recurred four times in one diff on #3223: fields decorated `@ApiPropertyOptional({ nullable: true })` and typed `T | null` with no `undefined` anywhere — \"nullable is not optional, and I do not see `undefined` allowed on these values\".",
+    "learning": "A DTO field that is always present in the response (explicitly `null` when absent semantically) was decorated `@ApiPropertyOptional`, which claims the key itself can be missing. The fix is `@ApiProperty({ nullable: true })` — required-but-nullable. Choose the decorator by the actual wire shape: optional means the key may be absent; nullable means the key is always there and may be `null`. The same mistake recurred with a chain `relayer` field that is always present but nullable (#3105). Conversely, genuinely optional fields must be `@ApiPropertyOptional`, not `@ApiProperty` (#3200). Recurred four times in one diff on #3223: fields decorated `@ApiPropertyOptional({ nullable: true })` and typed `T | null` with no `undefined` anywhere — \"nullable is not optional, and I do not see `undefined` allowed on these values\". Recurred in #3850 for two nullable address fields.",
     "ruleIds": [
       "TYPE-04"
     ]
@@ -1483,7 +1492,9 @@
     "sourceWindowId": "CLOSED-20260609-20260616",
     "prNumbers": [
       3156,
-      3623
+      3623,
+      3878,
+      3879
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -1496,9 +1507,13 @@
       5663966343
     ],
     "issueCommentIds": [
-      6419434608
+      6419434608,
+      7383821519,
+      7384835876,
+      7383822328,
+      7384836333
     ],
-    "learning": "Tests meant to prove a non-admin MEMBER is rejected used an invited (pending) member; once content access became ACTIVE-only, the 403/404 could stem from the pending status rather than the missing ADMIN role, reducing the tests' signal. Negative authorization tests must isolate exactly one denial factor — an ACTIVE non-admin for role checks, a pending member for status checks. Recurred in #3623: once the Safe-in-Workspace check ran before the entitlement check, the non-member tests, which sent a Safe outside the Workspace, got their 403 from that check, so a broken member check would still pass. The author made both assert the member-check message (eaec283b0).",
+    "learning": "Tests meant to prove a non-admin MEMBER is rejected used an invited (pending) member; once content access became ACTIVE-only, the 403/404 could stem from the pending status rather than the missing ADMIN role, reducing the tests' signal. Negative authorization tests must isolate exactly one denial factor — an ACTIVE non-admin for role checks, a pending member for status checks. Recurred in #3623: once the Safe-in-Workspace check ran before the entitlement check, the non-member tests, which sent a Safe outside the Workspace, got their 403 from that check, so a broken member check would still pass. The author made both assert the member-check message (eaec283b0). Recurred in #3878 and #3879: two different 403s of one route were asserted by status only; both specs now check the message.",
     "ruleIds": [
       "TEST-04"
     ]
@@ -2236,7 +2251,8 @@
       3374,
       3613,
       3564,
-      3674
+      3674,
+      3895
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -2255,7 +2271,9 @@
       4269036209,
       4269537591,
       4588870029,
-      4598708928
+      4598708928,
+      4844011891,
+      4844457623
     ],
     "reviewIds": [],
     "issueCommentIds": [
@@ -2263,7 +2281,7 @@
       5408604495,
       5411009613
     ],
-    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset.",
+    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset. Recurred in #3895 for a hand-picked time offset.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -3293,16 +3311,20 @@
     "id": "RL-20260821-001",
     "title": "Hand-built Response casts replaced with real Response objects, for this diff only",
     "prNumbers": [
-      3370
+      3370,
+      3882
     ],
     "prState": "merged",
     "reviewCommentIds": [
       3830062990,
-      3830120834
+      3830120834,
+      4785185215
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6170692158
+    ],
     "issueCommentIds": [],
-    "learning": "Integration specs constructed `{ status } as Response` to build a `NetworkResponseError`. Review asked why it was cast at all: `new Response(null, { status })` is valid for any 4xx/5xx and carries everything `HttpErrorFactory` reads. The author converted the 13 sites this PR added and deliberately left the 169 pre-existing casts alone, to keep the diff to the PR's own lines. Build the real object when the platform gives you one; and when a review reveals a pattern repeated across the codebase, fix the lines you already touched rather than expanding the PR into a sweep.",
+    "learning": "Integration specs constructed `{ status } as Response` to build a `NetworkResponseError`. Review asked why it was cast at all: `new Response(null, { status })` is valid for any 4xx/5xx and carries everything `HttpErrorFactory` reads. The author converted the 13 sites this PR added and deliberately left the 169 pre-existing casts alone, to keep the diff to the PR's own lines. Build the real object when the platform gives you one; and when a review reveals a pattern repeated across the codebase, fix the lines you already touched rather than expanding the PR into a sweep. Recurred in #3882, where review again asked for a real `Response` instead of a cast.",
     "ruleIds": [
       "TYPE-06",
       "CHANGE-02"
@@ -3448,16 +3470,19 @@
     "id": "RL-20260917-003",
     "title": "Sequential reject-capable checks are ordered cheapest-first on purpose, not awaiting in series by oversight",
     "prNumbers": [
-      3437
+      3437,
+      3919
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4024151933,
-      4025149105
+      4025149105,
+      4856256571,
+      4856766745
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "Review asked why three independent awaits were not a `Promise.all`. They are independent, but each can reject and they run cheapest to most expensive: a Safe outside the workspace or an exhausted allowance is refused before Tenderly is ever called. Running them together would pay for the external simulation on requests that are going to be rejected, would not cancel the siblings when one fails, and would make the response code depend on which check settled first — the same request could return 403 or 402. In the happy path the simulation dominates anyway, so the parallelism buys almost nothing. Before parallelizing a chain of guards, check whether the order is load-bearing: rejection order determines both cost and which status the caller sees.",
+    "learning": "Review asked why three independent awaits were not a `Promise.all`. They are independent, but each can reject and they run cheapest to most expensive: a Safe outside the workspace or an exhausted allowance is refused before Tenderly is ever called. Running them together would pay for the external simulation on requests that are going to be rejected, would not cancel the siblings when one fails, and would make the response code depend on which check settled first — the same request could return 403 or 402. In the happy path the simulation dominates anyway, so the parallelism buys almost nothing. Before parallelizing a chain of guards, check whether the order is load-bearing: rejection order determines both cost and which status the caller sees. In #3919 the order of the Safe check and the plan check was only pinned for a non-member; the spec now also asserts that the plan is not read when the Safe is not in the Workspace.",
     "ruleIds": [
       "PERF-01"
     ],
@@ -3782,7 +3807,8 @@
     "title": "Upstream reads serialized one at a time to avoid 429s instead of batched",
     "sourceWindowId": "CLOSED-20260924-20261002",
     "prNumbers": [
-      3451
+      3451,
+      3890
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -3792,11 +3818,13 @@
       4074064536,
       4093908409,
       4094398776,
-      4095547578
+      4095547578,
+      4825030257,
+      4826474677
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "To stay clear of Transaction Service 429s, a policies endpoint read each Safe's delegates one request at a time, and awaited `enabledModules()` inside the same per-Safe loop. Review asked for fixed-size batches, each run with `Promise.all`, with the size configurable; the author added `POLICY_BATCH_SIZE` and a shared `batched(items, size, fn)` helper used by every fan-out in the service. When an upstream rate-limits, bound the concurrency with config-sized batches; one-at-a-time pays every round-trip in series.",
+    "learning": "To stay clear of Transaction Service 429s, a policies endpoint read each Safe's delegates one request at a time, and awaited `enabledModules()` inside the same per-Safe loop. Review asked for fixed-size batches, each run with `Promise.all`, with the size configurable; the author added `POLICY_BATCH_SIZE` and a shared `batched(items, size, fn)` helper used by every fan-out in the service. When an upstream rate-limits, bound the concurrency with config-sized batches; one-at-a-time pays every round-trip in series. Recurred in #3890, where independent rows were created one at a time; they now go through `batched()`.",
     "ruleIds": [
       "PERF-01",
       "CONFIG-03"
@@ -4593,18 +4621,21 @@
     "title": "Cached chain list kept its key after its meaning changed",
     "sourceWindowId": "CLOSED-20261008-20261016",
     "prNumbers": [
-      3447
+      3447,
+      3776
     ],
     "prState": "merged",
     "reviewCommentIds": [
-      4155003451
+      4155003451,
+      4597452994,
+      4597889122
     ],
     "reviewIds": [],
     "issueCommentIds": [
       5930648182,
       6063271562
     ],
-    "learning": "The Zerion chain list is cached for 24h under the fixed field `zerion_chains`. Once the mapping skips unindexed chains, entries written before the deploy would keep routing those chains to Zerion for up to a day; review asked to change the cache field, and the author did (e5a460998). When what a cached entry means changes, not only its shape, the key changes with it.",
+    "learning": "The Zerion chain list is cached for 24h under the fixed field `zerion_chains`. Once the mapping skips unindexed chains, entries written before the deploy would keep routing those chains to Zerion for up to a day; review asked to change the cache field, and the author did (e5a460998). When what a cached entry means changes, not only its shape, the key changes with it. #3776 settled the wording: a changed shape or meaning gets a new key. Reading an entry that does not parse as a miss works only for caches read by hand, because the repository's parse throws on a value from `CacheFirstDataSource`.",
     "ruleIds": [
       "CACHE-02"
     ]
@@ -4850,7 +4881,9 @@
       3564,
       3742,
       3743,
-      3615
+      3615,
+      3879,
+      3876
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -4877,9 +4910,13 @@
       5681094122
     ],
     "issueCommentIds": [
-      5397492625
+      5397492625,
+      7383822328,
+      7384836333,
+      7383820893,
+      7384835366
     ],
-    "learning": "In #3375 a bot review noted the last-admin rejection cases did not assert that no `MEMBER_LEFT` audit row was recorded; a follow-up commit held the audit mock and asserted `not.toHaveBeenCalled()` on both rejection paths, checked by moving the guard below the audit loop (9809d693a2). In #3449 the `&& spendingLimitsRequested` gate that keeps spending limits out of a guard-only response, and the per-Safe filter on guard bindings, could both be dropped with CI green: no spec requested a guard-only set and every guard test used one Safe. The author added guard-only and multi-Safe cases (1138ce2d, 2686553d). Each gate or filter has a case that fails when it is removed. Recurred in #3600: the check consumer's `@Processor({ maxStalledCount: 0 })` and the queue service's `setGlobalConcurrency(1)` were the only things stopping a maybe-paid job from running twice, and no test would notice either going away; the author added a spec that reads the processor metadata and one that asserts the concurrency call. In #3564 the payer's keep-polling branch had no pending-status case; the author added one. Recurred in #3742: the `trusted` query default could be hard-coded to `true` with every controller and unit test still green; the author added `trusted=false` and invalid-value (422) cases over HTTP and checked the first fails on the hard-coded line (86ce107). In #3743 an integration test sent `chainIds` and `signers` but asserted only the 200; a test with queued transactions on two chains now checks the filtered results and counts (604eda00e). In #3615 nothing asserted that a refused invite renewal records no audit entry, and the test meant to prove a renewal restarts the cooldown passed without it, because the insert had already stamped `updated_at` inside the window; both were rewritten to fail when the behaviour goes.",
+    "learning": "In #3375 a bot review noted the last-admin rejection cases did not assert that no `MEMBER_LEFT` audit row was recorded; a follow-up commit held the audit mock and asserted `not.toHaveBeenCalled()` on both rejection paths, checked by moving the guard below the audit loop (9809d693a2). In #3449 the `&& spendingLimitsRequested` gate that keeps spending limits out of a guard-only response, and the per-Safe filter on guard bindings, could both be dropped with CI green: no spec requested a guard-only set and every guard test used one Safe. The author added guard-only and multi-Safe cases (1138ce2d, 2686553d). Each gate or filter has a case that fails when it is removed. Recurred in #3600: the check consumer's `@Processor({ maxStalledCount: 0 })` and the queue service's `setGlobalConcurrency(1)` were the only things stopping a maybe-paid job from running twice, and no test would notice either going away; the author added a spec that reads the processor metadata and one that asserts the concurrency call. In #3564 the payer's keep-polling branch had no pending-status case; the author added one. Recurred in #3742: the `trusted` query default could be hard-coded to `true` with every controller and unit test still green; the author added `trusted=false` and invalid-value (422) cases over HTTP and checked the first fails on the hard-coded line (86ce107). In #3743 an integration test sent `chainIds` and `signers` but asserted only the 200; a test with queued transactions on two chains now checks the filtered results and counts (604eda00e). In #3615 nothing asserted that a refused invite renewal records no audit entry, and the test meant to prove a renewal restarts the cooldown passed without it, because the insert had already stamped `updated_at` inside the window; both were rewritten to fail when the behaviour goes. Recurred in #3879, where nothing asserted the 429 of a new rate-limit guard, and in #3876, where a lookup by several hashes was only tested with one hash and one chain.",
     "ruleIds": [
       "TEST-09"
     ]
@@ -4972,18 +5009,21 @@
     "title": "Log and Swagger text kept describing the narrower or copied behavior",
     "sourceWindowId": "CLOSED-20261008-20261016",
     "prNumbers": [
-      3449
+      3449,
+      3841
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4269287824,
       4270895538,
       4269287850,
-      4271021021
+      4271021021,
+      4754205879,
+      4754232512
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "After `enabledModulesPerSafe` became `enforcersPerSafe` and also read both guard slots, its warn still said 'Could not read enabled modules of a Safe' and the `@ApiOperation` description still said only spending-limit or proposer data is omitted (fixed in d0e69f09). The new ERC-20 allowlist DTO copied the spending-limit description 'zero address for native', though native transfers are their own kind (fixed in a5c86ed1). Log messages and Swagger descriptions are rewritten when the behavior they describe widens, and a copied description is checked against the new field.",
+    "learning": "After `enabledModulesPerSafe` became `enforcersPerSafe` and also read both guard slots, its warn still said 'Could not read enabled modules of a Safe' and the `@ApiOperation` description still said only spending-limit or proposer data is omitted (fixed in d0e69f09). The new ERC-20 allowlist DTO copied the spending-limit description 'zero address for native', though native transfers are their own kind (fixed in a5c86ed1). Log messages and Swagger descriptions are rewritten when the behavior they describe widens, and a copied description is checked against the new field. Recurred in #3841: the Swagger text said that the address must be a Safe on each chain, while one is enough, and did not mention the limit.",
     "ruleIds": [
       "PR-02"
     ]
@@ -5088,18 +5128,26 @@
     "title": "Redis behavior fix rode along in a feature PR",
     "sourceWindowId": "CLOSED-20261008-20261016",
     "prNumbers": [
-      3563
+      3563,
+      3890,
+      3853
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4268827300,
       4268847813,
       4268897391,
-      4268897640
+      4268897640,
+      4825030248,
+      4826474000,
+      4828259256,
+      4828481980,
+      4842438339,
+      4842486252
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A Safenet payer-configuration PR also prefixed `setCounter`'s key and dropped `NX`, which changes `RedisCacheService` behavior, together with a new integration test. Review asked to extract a bug fix into its own PR; the author moved the fix and its regression test, which fails on main, to #3610 at the bottom of the stack. A fix found while building a feature ships as its own PR with its regression test.",
+    "learning": "A Safenet payer-configuration PR also prefixed `setCounter`'s key and dropped `NX`, which changes `RedisCacheService` behavior, together with a new integration test. Review asked to extract a bug fix into its own PR; the author moved the fix and its regression test, which fails on main, to #3610 at the bottom of the stack. A fix found while building a feature ships as its own PR with its regression test. Recurred in #3890, which refactored another module's service, and in #3853, which changed two unrelated verifiers and what a delete route refuses. All three were reverted and left for their own PR.",
     "ruleIds": [
       "CHANGE-02"
     ]
@@ -5787,15 +5835,19 @@
     "title": "New tables shipped without row builders",
     "sourceWindowId": "CLOSED-20261022-20261030",
     "prNumbers": [
-      3619
+      3619,
+      3888
     ],
     "prState": "merged",
-    "reviewCommentIds": [],
+    "reviewCommentIds": [
+      4823378637,
+      4826467802
+    ],
     "reviewIds": [],
     "issueCommentIds": [
       6216523435
     ],
-    "learning": "The tag tables `space_address_book_tags` and the junction `space_address_book_item_tags` arrived with a domain schema, entity, migration and DTO but no row builder; the one builder built the API-facing tag. An automated architecture check flagged it and the merged diff adds `address-book-tag.db.builder.ts` and `address-book-item-tag.db.builder.ts` beside `address-book-item.db.builder.ts`, which the PR body lists. Every new persisted shape, junction tables included, gets a builder.",
+    "learning": "The tag tables `space_address_book_tags` and the junction `space_address_book_item_tags` arrived with a domain schema, entity, migration and DTO but no row builder; the one builder built the API-facing tag. An automated architecture check flagged it and the merged diff adds `address-book-tag.db.builder.ts` and `address-book-item-tag.db.builder.ts` beside `address-book-item.db.builder.ts`, which the PR body lists. Every new persisted shape, junction tables included, gets a builder. Recurred in #3888: new settings were written as literals until the author added a settings builder.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -6098,7 +6150,9 @@
     "prNumbers": [
       3757,
       3672,
-      3729
+      3729,
+      3850,
+      3921
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6107,13 +6161,17 @@
       4586777333,
       4586887537,
       4599045892,
-      4599115443
+      4599115443,
+      4709862296,
+      4709924503,
+      4855525010,
+      4859694430
     ],
     "reviewIds": [
       5938523037
     ],
     "issueCommentIds": [],
-    "learning": "#3757 counted held and new seats in two services, #3729 copied an attribution DTO into a second module, and #3672 decided what counts as a draft request apart from the mapper that reports drafts. The two draft rules already disagreed: the same request was a draft in one endpoint and refused as queued in the other. Each author moved the definition to one place that both callers use.",
+    "learning": "#3757 counted held and new seats in two services, #3729 copied an attribution DTO into a second module, and #3672 decided what counts as a draft request apart from the mapper that reports drafts. The two draft rules already disagreed: the same request was a draft in one endpoint and refused as queued in the other. Each author moved the definition to one place that both callers use. Recurred in #3850, where two mappers had the same queued check, and in #3921, where a not-found check was written inline beside a file of error predicates.",
     "ruleIds": [
       "REUSE-01"
     ]
@@ -6123,7 +6181,8 @@
     "title": "Follow-up steps after a committed write failed the request or ran twice",
     "sourceWindowId": "CLOSED-20261112-20261120",
     "prNumbers": [
-      3758
+      3758,
+      3878
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6137,8 +6196,11 @@
       4564030962
     ],
     "reviewIds": [],
-    "issueCommentIds": [],
-    "learning": "Creating a Workspace committed first and then applied its setup. A failure in the setup answered 500 although the Workspace existed, so a client retry would create a second one; it is now logged and the created id returned, and a later read finishes the setup. One read of the best-effort step sat outside its `try` and could still fail the webhook. A retried setup sent the same invitations again until the step learned to skip pending ones. An address was marked as handled before its insert, so a Safe skipped on quota also lost its contact; it is now marked after the insert succeeds.",
+    "issueCommentIds": [
+      7383821519,
+      7384835876
+    ],
+    "learning": "Creating a Workspace committed first and then applied its setup. A failure in the setup answered 500 although the Workspace existed, so a client retry would create a second one; it is now logged and the created id returned, and a later read finishes the setup. One read of the best-effort step sat outside its `try` and could still fail the webhook. A retried setup sent the same invitations again until the step learned to skip pending ones. An address was marked as handled before its insert, so a Safe skipped on quota also lost its contact; it is now marked after the insert succeeds. Recurred in #3878: after a note was saved, a failure to read the author's name answered 500; it is now logged and the saved note is returned without the name.",
     "ruleIds": [
       "RESILIENCE-01",
       "DB-02"
@@ -6239,7 +6301,11 @@
     "prNumbers": [
       3727,
       3759,
-      3774
+      3774,
+      3888,
+      3890,
+      3893,
+      3853
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6249,11 +6315,19 @@
       4564729977,
       4564868304,
       4589260065,
-      4597842906
+      4597842906,
+      4823378653,
+      4826468125,
+      4825030266,
+      4826475142,
+      4823441819,
+      4823755598,
+      4828259285,
+      4828482845
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec.",
+    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec. Recurred in #3888, #3890 and #3853 for schemas, types and messages, and in #3893 for a guard placed outside `routes/guards/`.",
     "ruleIds": [
       "STYLE-01",
       "TYPE-02"
@@ -6351,7 +6425,8 @@
     "prNumbers": [
       3749,
       3750,
-      3759
+      3759,
+      3853
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6360,11 +6435,13 @@
       4564673572,
       4564827963,
       4564729985,
-      4564868839
+      4564868839,
+      4841865430,
+      4841899897
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "`PORTFOLIO_CACHE_SETTLE_SECONDS` did not say what it does; it became `PORTFOLIO_CACHE_TTL_AFTER_TRANSACTION_SECONDS`, next to the normal TTL (#3749). A type for a Safe was called a wallet because the provider says wallet; it was renamed, and only the method that calls the provider's wallet endpoint kept the word (#3750). A local `fetch` shadowed the global one (#3759).",
+    "learning": "`PORTFOLIO_CACHE_SETTLE_SECONDS` did not say what it does; it became `PORTFOLIO_CACHE_TTL_AFTER_TRANSACTION_SECONDS`, next to the normal TTL (#3749). A type for a Safe was called a wallet because the provider says wallet; it was renamed, and only the method that calls the provider's wallet endpoint kept the word (#3750). A local `fetch` shadowed the global one (#3759). Recurred in #3853: \"open root\" was unclear in an error message; code and text now use the domain word, pending.",
     "ruleIds": [
       "NAME-01"
     ]
@@ -6691,19 +6768,22 @@
     "title": "Error-path test failed before it reached the malformed fixture",
     "sourceWindowId": "CLOSED-20261119-20261127",
     "prNumbers": [
-      3822
+      3822,
+      3893
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4642190950,
-      4642198475
+      4642198475,
+      4823441840,
+      4823755856
     ],
     "reviewIds": [
       5992332177,
       5992366368
     ],
     "issueCommentIds": [],
-    "learning": "An integration case expected 502 for a malformed owner page, but its chain mock lacked required fields, so the 502 came from the chain request and the malformed page was never read. With a valid chain mock the real behavior showed: the affected chain is `null` in a successful response. An e2e spec in the same PR would also have failed before its upstream, because the test module lacked the real service URL.",
+    "learning": "An integration case expected 502 for a malformed owner page, but its chain mock lacked required fields, so the 502 came from the chain request and the malformed page was never read. With a valid chain mock the real behavior showed: the affected chain is `null` in a successful response. An e2e spec in the same PR would also have failed before its upstream, because the test module lacked the real service URL. Recurred in #3893: a rate-limit test asserted that the provider was not called, but every request failed validation, so it could never be called. The spec now lets the first requests reach the provider and only the next one is refused.",
     "ruleIds": [
       "TEST-08"
     ]
@@ -6812,6 +6892,519 @@
     "learning": "With a flag on, a chain without its internal service URL threw a plain `Error`, so every request for that chain ended as an unexplained 500. Two review rounds asked for an error that goes through the filters; the merged helper throws a `DataSourceError` with 503 that names the chain, and a spec asserts both.",
     "ruleIds": [
       "LOG-04"
+    ]
+  },
+  {
+    "id": "RL-20261204-001",
+    "title": "Query param changed its default and error status without a test or a note",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3869
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4754113171,
+      4754137383,
+      4754195468,
+      4754220078
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Moving a boolean query param to the Zod pipe changed the answer for an invalid value from 400 to 422, and the PR changed what an omitted value means. Review asked to state the status change in the description and to test the invalid and the missing value, because the spec only sent `true`. The author did both; the default case fails when the default is switched back.",
+    "ruleIds": [
+      "CHANGE-04",
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261204-002",
+    "title": "Cookie written by the previous version was not tested",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3882
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4785185201
+    ],
+    "reviewIds": [
+      6170692158
+    ],
+    "issueCommentIds": [],
+    "learning": "A login change stored more data in a short-lived cookie. A user who starts the login before the deploy comes back with the old format, and nothing covered that. Review asked for a case that sends the old cookie, and the author added it: the request is refused with the documented error and no upstream call is made.",
+    "ruleIds": [
+      "CHANGE-04",
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261204-003",
+    "title": "\"No business checks in repositories\" ignored checks that must be atomic with the write",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3778
+    ],
+    "prState": "closed",
+    "reviewCommentIds": [
+      4597448621,
+      4719112427,
+      4598043739,
+      4719116534
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A proposed remark moved every precondition out of the repositories, which contradicted the guide that keeps the last-admin conflict there on purpose. The agreed wording names the principle: a check that must hold atomically with its write (last admin, a renewal cooldown) stays in the repository next to that write; other business checks belong in the service. The PR was closed, the principle was not disputed.",
+    "ruleIds": [
+      "MOD-02"
+    ]
+  },
+  {
+    "id": "RL-20261204-004",
+    "title": "Guide examples showed code that is not on main or that another rule forbids",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3778,
+      3776
+    ],
+    "prState": "closed",
+    "reviewCommentIds": [
+      4597448613,
+      4719111569,
+      4597458331,
+      4719112005,
+      4598125243,
+      4719117106,
+      4597452985,
+      4597888427
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Examples in proposed guide entries used a method that no longer exists, a membership lookup that the security guide lists as the anti-example, and a setting that is missing from the configuration schema. Each was replaced with code that exists on `main` and follows the other rules. A new rule was also moved from the lookup table of remarks to the guide that owns the topic, with a link back.",
+    "ruleIds": [
+      "PR-02"
+    ]
+  },
+  {
+    "id": "RL-20261204-005",
+    "title": "Nullable unique id got a full unique index instead of a partial one",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3883
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4787565589,
+      4798766986
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A migration added a nullable external id with a plain unique index. Review pointed to the sibling columns, which use a partial unique index `WHERE ... IS NOT NULL`; it also keeps rows without a value out of the index until a backfill. The author switched.",
+    "ruleIds": [
+      "DB-01"
+    ]
+  },
+  {
+    "id": "RL-20261207-001",
+    "title": "Placeholder in a return URL was replaced only in its literal form",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3827
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4667152779,
+      4668056076,
+      4667136645,
+      4668056573,
+      4667148064,
+      4668057012
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "The server fills `{SPACE_ID}` in a client's return URL, but `URLSearchParams` writes it as `%7BSPACE_ID%7D`, so a URL built the usual way kept the placeholder. The author replaces both forms, builds the URL in the spec the way a client does, and covers the second route that uses the same code.",
+    "ruleIds": [
+      "SEC-01"
+    ]
+  },
+  {
+    "id": "RL-20261207-002",
+    "title": "Client list of chain ids fanned out into one lookup per entry",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3841
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4683602457,
+      4710124829,
+      4754101432,
+      4754118782,
+      4773510501,
+      4773770505,
+      4772651822,
+      4772756062,
+      4774932188,
+      4774959977
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Every chain id of a request caused an upstream lookup, repeated ids included. The first fix rejected long lists, which put the limit on the client, so it was dropped. The merged code removes duplicates, bounds the Safe check to a few lookups inside the service and accepts a long list. A first version also decided the testnet flag from the bounded part, which was wrong for the rest; that decision now uses one cached read for the full list.",
+    "ruleIds": [
+      "PERF-01"
+    ]
+  },
+  {
+    "id": "RL-20261207-003",
+    "title": "Order assertion compared only the first call",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3841
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4684065191,
+      4710125338
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "`toHaveBeenCalledBefore` compares the first calls of two mocks, so it did not prove that every chain is checked before the balances are read. The author made the later mock assert, when it runs, that the check was already called once per chain.",
+    "ruleIds": [
+      "TEST-08"
+    ]
+  },
+  {
+    "id": "RL-20261207-004",
+    "title": "Encrypted fields were decrypted for callers that never read them",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3876,
+      3878,
+      3874
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7383820893,
+      7384835366,
+      7383821519,
+      7384835876,
+      7383823086,
+      7384836835
+    ],
+    "learning": "Each decrypted value costs a KMS call. A queue read decrypted the Safe address of every note and an unused alias of every author, and a list read decrypted all Safes of a Workspace to filter a few notes. The author made the address optional in the lookup, selects only the name, and checks membership through the blind index, which needs no decryption.",
+    "ruleIds": [
+      "DB-03"
+    ]
+  },
+  {
+    "id": "RL-20261207-005",
+    "title": "Unique violation was logged like any other save error",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3878,
+      3876
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7383821519,
+      7384835876,
+      7384835366
+    ],
+    "learning": "A concurrent duplicate was caught with every other failure. The repository now maps the violation to `UniqueConstraintError`, so the service logs a conflict apart from a real error. The message leaves out the driver's detail, because it would carry the value of a column that is stored encrypted.",
+    "ruleIds": [
+      "DB-04"
+    ]
+  },
+  {
+    "id": "RL-20261207-006",
+    "title": "Hash named in approveHash calldata was trusted without the transaction",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3878
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7383821519,
+      7384835876
+    ],
+    "learning": "A nested proposal carries a child transaction and an `approveHash` call that names its hash. Data was attached to the hash from the calldata without checking that it belongs to the carried transaction. The merged code computes the hash of the carried transaction on the child Safe and answers 422 when the two differ, before anything is proposed or saved.",
+    "ruleIds": [
+      "TX-01"
+    ]
+  },
+  {
+    "id": "RL-20261208-001",
+    "title": "Money was summed as floating point numbers and no test noticed",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3886
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4823082060,
+      4826465861
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Fiat balances are now summed as exact decimals instead of `Number`. Review pointed out that no test fails if the old sum comes back, since the existing values have no rounding error. The author added `0.1 + 0.2` cases for both sums; they fail with the old code.",
+    "ruleIds": [
+      "DATA-01",
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261208-002",
+    "title": "Generic helper and injection token with a single use",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3886,
+      3890
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4823082070,
+      4826466213,
+      4825030235,
+      4826473391
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "#3886 exported a generic summing helper only for its spec, which parsed each row three times; it became one loop. #3890 added a `Symbol` with a factory that only bundled four repositories for one class; the class now injects them directly.",
+    "ruleIds": [
+      "PR-01"
+    ]
+  },
+  {
+    "id": "RL-20261208-003",
+    "title": "Older shared fetch overwrote the result of a newer one",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3887
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4823103773,
+      4826464018,
+      4826466688
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A new option forces a fresh fetch, but an older shared fetch that finished later wrote its older data over the fresh entry, with a newer timestamp. The fresh fetch now becomes the entry's in-flight fetch, a replaced fetch skips its write, and a test runs that order.",
+    "ruleIds": [
+      "CACHE-01"
+    ]
+  },
+  {
+    "id": "RL-20261208-004",
+    "title": "Raw date was bound into the encryption context, the database stored another form",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3889
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4824315892,
+      4826469527
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A row was encrypted with a context built from the raw date argument, while Postgres stores the normalized date. A timestamp would have been stored as a plain date, and the row could never be decrypted again. The author parses the date and the payload with their schemas before the write and uses the parsed value for both the insert and the context.",
+    "ruleIds": [
+      "TYPE-03",
+      "SEC-02"
+    ]
+  },
+  {
+    "id": "RL-20261208-005",
+    "title": "First PR of a stack added helpers that only later PRs use",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3889
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4824315918,
+      4826470234,
+      4824315923,
+      4826470665
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Six helpers had no caller outside their specs. Review asked to move them to the PR that uses them or to name that PR in the description; the author kept them and named the two PRs. The new module also lacked its root module file, which was added.",
+    "ruleIds": [
+      "PR-01",
+      "MOD-01"
+    ]
+  },
+  {
+    "id": "RL-20261208-006",
+    "title": "Spec imported a mapper from another module's routes",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3890
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4825030206,
+      4826472208
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A parity test in one module imported the other module's route mapper. Review asked to respect the import boundary in specs too; the author moved the test next to that mapper, where it can import the first module through its `domain/`.",
+    "ruleIds": [
+      "MOD-04"
+    ]
+  },
+  {
+    "id": "RL-20261208-007",
+    "title": "Result stored as complete must not silently miss a part",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3890,
+      3921
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4837162299,
+      4838056028,
+      4855525001,
+      4856932738,
+      4859693749
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A month-end total is stored once and never changed. For the chain lookups `Promise.all` is right: with `allSettled` a failed chain would drop its Safes and the low total would still be saved as complete, while a failure lets the job retry (#3890). A chain that is really unknown may be left out, but first it left no trace; it now logs a `warn` with the chain id (#3921).",
+    "ruleIds": [
+      "PERF-01",
+      "LOG-01",
+      "DATA-02"
+    ]
+  },
+  {
+    "id": "RL-20261208-008",
+    "title": "In-process map cached reads that Redis already caches",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3891
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4825024715,
+      4826477225
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A service kept a `Map` in front of portfolio reads that already go through the Redis cache. It was per pod, cleared only on the next read, and its key ignored part of the input. The author removed it together with its TTL setting.",
+    "ruleIds": [
+      "CACHE-02"
+    ]
+  },
+  {
+    "id": "RL-20261208-009",
+    "title": "Newest complete record was searched in a limited list",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3891
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4824995080,
+      4826476387
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "The newest complete snapshot was looked up in the last seven rows that the list endpoint reads, so seven incomplete rows hid an older complete one and the comparison was lost. The author added a query for exactly that record and a test with seven incomplete rows.",
+    "ruleIds": [
+      "DATA-01"
+    ]
+  },
+  {
+    "id": "RL-20261209-001",
+    "title": "Every request cleared a shared cache, also the rejected ones",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3853
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4828259242,
+      4828481575
+    ],
+    "reviewIds": [
+      6239655346
+    ],
+    "issueCommentIds": [],
+    "learning": "A verifier cleared a Safe's indexer cache for each executed request, including requests that end in a 422, so repeated rejected requests kept the cache cold for all readers. It now reads the cached state first, and clears and reads again only when the record is missing and the transaction ran within a configured lag window. Tests pin the window exactly at its end and one second past it.",
+    "ruleIds": [
+      "CACHE-04",
+      "DATA-02"
+    ]
+  },
+  {
+    "id": "RL-20261209-002",
+    "title": "Request field proved nothing the server could not read itself",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3853
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4828259270,
+      4828482462
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A request carried a signature that anyone could copy from public data. Review asked what it proves beyond the transaction's own confirmations; the author removed the field and reads the proof from the transaction.",
+    "ruleIds": [
+      "PR-01"
+    ]
+  },
+  {
+    "id": "RL-20261210-001",
+    "title": "Storing an existing row again rewrote its author and dates",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3851
+    ],
+    "prState": "closed",
+    "reviewCommentIds": [
+      4711776490,
+      4719013175,
+      4711776496,
+      4719013529
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A repeated store of the same record replaced the row, so a retry reset its state, took over the author and restarted its retention. The author made a repeated store a no-op that keeps the first row, with tests for each effect. The PR was later closed for another reason.",
+    "ruleIds": [
+      "DB-02"
+    ]
+  },
+  {
+    "id": "RL-20261210-002",
+    "title": "Cancellation was squeezed into the statuses of the change it cancels",
+    "sourceWindowId": "CLOSED-20261203-20261211",
+    "prNumbers": [
+      3895
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4844006777,
+      4854909913
+    ],
+    "reviewIds": [
+      6260383007,
+      6278927313
+    ],
+    "issueCommentIds": [],
+    "learning": "A queued cancellation was first reported as two extra statuses of the pending change, with dates that belong to the change, and the server chose which of two competing transactions wins. It became its own item `kind` with its own fields, and the API reports both transactions so the client can compare their nonces.",
+    "ruleIds": [
+      "TYPE-04"
     ]
   }
 ]

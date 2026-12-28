@@ -219,3 +219,29 @@ Two transforms in the same pipeline are an order-dependent footgun. On a
 cache miss the cached value is normalized once; on a cache hit it is
 normalized twice. Loan balances flip sign, totals diverge from the items,
 and the bug only reproduces under cache-warm conditions.
+
+## CACHE-04 — Read first, clear only what can be stale
+
+Source: PR #3853 (RL-20261209-001)
+
+### Avoid
+
+```ts
+await repository.clearState(safe); // also for requests that are rejected below
+const state = await repository.getState(safe);
+```
+
+### Prefer
+
+```ts
+let state = await repository.getState(safe);
+if (!state.has(root) && executedWithin(tx, indexerLagSeconds)) {
+  await repository.clearState(safe);
+  state = await repository.getState(safe);
+}
+```
+
+### Why
+
+The cache is shared. A client that repeats a rejected request would keep it empty
+for every other reader.

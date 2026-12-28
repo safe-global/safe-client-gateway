@@ -1190,3 +1190,40 @@ merged request, and the merge and paging move into CGW.
 
 Open until the team decides; whichever wins should be stated in `MOD-01` or
 `CACHE-02`.
+
+## OQ-MOD-06 Test Builders Under Another Module's `datasources/`
+
+Question: may a spec import a builder from another module's
+`datasources/entities/__tests__/`, or must such builders move to the owning
+module's `domain/` first?
+
+`docs/agents/module-structure.md` allows cross-module imports only through
+`domain/` and names no exception for specs, but many specs on `main` already
+import `memberBuilder` from the users module's `datasources/`. In PR #3888 and
+PR #3891 the author kept the import and called the move a separate change
+(comments 4826467070 and 4826476064). Review of PR #3891 answered that no new
+import should be added and proposed to move the builder under `users/domain/`
+with a re-export at the old path (comment 4826906811); the PR merged with the
+import. In PR #3921 a similar import was removed, because the spec only needed
+an address (comment 4859692301).
+
+### Option A: Move Shared Builders To `domain/`
+
+Choose this when:
+
+- Several modules build the entity in their specs, as with `memberBuilder`.
+
+Trade-off: one PR touches every importing spec, or a re-export stays at the old
+path for a while.
+
+### Option B: Allow Builder Imports In Specs
+
+Choose this when:
+
+- The builder creates database rows, which belong to `datasources/`.
+
+Trade-off: the guide needs an exception for `__tests__/` builders, and a spec
+stays coupled to another module's persistence entity.
+
+Open until the team decides; whichever wins should be stated in
+`docs/agents/module-structure.md`.

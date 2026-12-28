@@ -451,3 +451,24 @@ afterAll(async () => {
 
 When the module fails to build, `app` is undefined. The teardown then throws on
 it and the test database stays behind.
+
+## TEST-09 — A sum test needs values that float gets wrong
+
+Source: PR #3886 (RL-20261208-001)
+
+### Avoid
+
+```ts
+expect(sumFiat(['10', '20'])).toBe('30');
+```
+
+### Prefer
+
+```ts
+expect(sumFiat(['0.1', '0.2'])).toBe('0.3');
+```
+
+### Why
+
+`0.1 + 0.2` is `0.30000000000000004` as a `Number`, so only the second case
+fails when the exact sum is replaced by a float one.
