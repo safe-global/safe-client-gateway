@@ -8,7 +8,7 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import type { RedisClientType } from '#/datasources/cache/cache.module';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { RedisCacheService } from '#/datasources/cache/redis.cache.service';
-import { SET_INVALIDATION_TIME_SCRIPT } from '#/datasources/cache/scripts/set-invalidation-time.script';
+import { DELETE_AND_MARK_SCRIPT } from '#/datasources/cache/scripts/delete-and-mark.script';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import type { ILoggingService } from '#/logging/logging.interface';
 
@@ -16,14 +16,13 @@ type RedisTransaction = ReturnType<RedisClientType['multi']>;
 
 const transactionMock = {
   hSet: vi.fn(),
-  eval: vi.fn(),
   expire: vi.fn(),
-  unlink: vi.fn(),
   exec: vi.fn(),
-  execAsPipeline: vi.fn(),
 } as unknown as MockedObject<RedisTransaction>;
 
 const multiMock = vi.fn();
+const evalShaMock = vi.fn();
+const evalMock = vi.fn();
 let isClientReady = true;
 let isOfflineQueueDisabled = false;
 
@@ -39,6 +38,8 @@ const redisClientMock = {
   hSet: vi.fn(),
   expire: vi.fn(),
   unlink: vi.fn(),
+  evalSha: evalShaMock,
+  eval: evalMock,
 } as unknown as MockedObject<RedisClientType>;
 
 const mockLoggingService = {
@@ -58,11 +59,9 @@ describe('RedisCacheService', () => {
     isOfflineQueueDisabled = false;
     multiMock.mockReturnValue(transactionMock);
     transactionMock.hSet.mockReturnValue(transactionMock);
-    transactionMock.eval.mockReturnValue(transactionMock);
     transactionMock.expire.mockReturnValue(transactionMock);
-    transactionMock.unlink.mockReturnValue(transactionMock);
     transactionMock.exec.mockResolvedValue([]);
-    transactionMock.execAsPipeline.mockResolvedValue([]);
+    evalShaMock.mockResolvedValue([0]);
 
     defaultExpirationTimeInSeconds = faker.number.int({ min: 1, max: 3600 });
     fakeConfigurationService = new FakeConfigurationService();
@@ -169,82 +168,62 @@ describe('RedisCacheService', () => {
   });
 
   describe('deleteByKey', () => {
-    it('unlinks the key and stamps the invalidation marker in a single pipeline', async () => {
-      vi.useFakeTimers();
+    it('deletes the key and stamps the invalidation marker with the time of the request', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
       const now = Date.now();
       const key = faker.string.alphanumeric();
-      const unlinkedCount = faker.number.int({ min: 0, max: 1 });
-      transactionMock.execAsPipeline.mockResolvedValue([unlinkedCount, 1]);
+      const deletedCount = faker.number.int({ min: 0, max: 1 });
+      evalShaMock.mockResolvedValue([deletedCount]);
 
-      const result = await target.deleteByKey(key);
+      const deletion = target.deleteByKey(key);
+      vi.setSystemTime(now + faker.number.int({ min: 1, max: 1_000 }));
 
-      expect(result).toBe(unlinkedCount);
-      expect(multiMock).toHaveBeenCalledOnce();
-      expect(transactionMock.eval).toHaveBeenCalledWith(
-        SET_INVALIDATION_TIME_SCRIPT,
-        {
-          keys: [`invalidationTimeMs:${key}`],
-          arguments: [
-            now.toString(),
-            defaultExpirationTimeInSeconds.toString(),
-          ],
-        },
-      );
-      expect(transactionMock.expire).not.toHaveBeenCalled();
-      expect(transactionMock.unlink).toHaveBeenCalledWith(key);
-      expect(transactionMock.unlink).toHaveBeenCalledBefore(
-        transactionMock.eval,
-      );
-      expect(transactionMock.execAsPipeline).toHaveBeenCalledOnce();
-      expect(transactionMock.exec).not.toHaveBeenCalled();
-      expect(redisClientMock.unlink).not.toHaveBeenCalled();
-      expect(redisClientMock.hSet).not.toHaveBeenCalled();
+      await expect(deletion).resolves.toBe(deletedCount);
+      expect(evalShaMock).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        keys: [key, `invalidationTimeMs:${key}`],
+        arguments: [defaultExpirationTimeInSeconds.toString(), now.toString()],
+      });
     });
 
-    it('only unlinks the key when the default TTL is not positive', async () => {
-      fakeConfigurationService.set(
-        'expirationTimeInSeconds.default',
-        faker.number.int({ min: -3600, max: 0 }),
+    it('sends the script itself to a Redis that does not hold it', async () => {
+      evalShaMock.mockRejectedValue(
+        new ErrorReply('NOSCRIPT No matching script.'),
       );
-      target = new RedisCacheService(
-        redisClientMock,
-        mockLoggingService,
-        fakeConfigurationService,
-        '',
+      evalMock.mockResolvedValue([1]);
+
+      await expect(
+        target.deleteByKey(faker.string.alphanumeric()),
+      ).resolves.toBe(1);
+
+      expect(evalMock).toHaveBeenCalledExactlyOnceWith(
+        DELETE_AND_MARK_SCRIPT,
+        evalShaMock.mock.calls[0][1],
       );
-      const key = faker.string.alphanumeric();
-      const unlinkedCount = faker.number.int({ min: 0, max: 1 });
-      transactionMock.execAsPipeline.mockResolvedValue([unlinkedCount]);
-
-      const result = await target.deleteByKey(key);
-
-      expect(result).toBe(unlinkedCount);
-      expect(transactionMock.unlink).toHaveBeenCalledWith(key);
-      expect(transactionMock.hSet).not.toHaveBeenCalled();
-      expect(transactionMock.eval).not.toHaveBeenCalled();
-      expect(transactionMock.expire).not.toHaveBeenCalled();
-      expect(transactionMock.execAsPipeline).toHaveBeenCalledOnce();
     });
 
-    it('preserves a concurrent invalidation marker and rethrows the pipeline error', async () => {
+    it('logs and rethrows the error of a failed script', async () => {
       const key = faker.string.alphanumeric();
       const error = new Error(faker.lorem.sentence());
-      const failedPipeline = Promise.withResolvers<never>();
-      transactionMock.execAsPipeline.mockReturnValueOnce(
-        failedPipeline.promise,
-      );
-      const firstInvalidation = target.deleteByKey(key);
-      await target.deleteByKey(key);
-      failedPipeline.reject(error);
+      evalShaMock.mockRejectedValue(error);
 
-      await expect(firstInvalidation).rejects.toBe(error);
+      await expect(target.deleteByKey(key)).rejects.toBe(error);
 
       expect(mockLoggingService.error).toHaveBeenCalledWith({
         type: LogType.CacheError,
         source: 'RedisCacheService',
         event: `Error deleting ${key} or setting/expiring invalidationTimeMs:${key}`,
       });
-      expect(redisClientMock.unlink).not.toHaveBeenCalled();
+    });
+
+    it('sends the pending deletes before it closes the connection', async () => {
+      const quit = vi.fn();
+      Object.assign(redisClientMock, { quit });
+
+      const deletion = target.deleteByKey(faker.string.alphanumeric());
+      await target.onModuleDestroy();
+
+      expect(evalShaMock).toHaveBeenCalledBefore(quit);
+      await expect(deletion).resolves.toBe(0);
     });
   });
 
@@ -270,14 +249,13 @@ describe('RedisCacheService', () => {
       expect(transactionMock.exec).not.toHaveBeenCalled();
     });
 
-    it('deleteByKey fails fast with ClientOfflineError while the client is not ready', async () => {
-      isClientReady = false;
+    it('deleteByKey rejects with the ClientOfflineError of the client', async () => {
+      const error = new ClientOfflineError();
+      evalShaMock.mockRejectedValue(error);
 
       await expect(
         target.deleteByKey(faker.string.alphanumeric()),
-      ).rejects.toThrow(ClientOfflineError);
-
-      expect(transactionMock.execAsPipeline).not.toHaveBeenCalled();
+      ).rejects.toBe(error);
     });
 
     it('sends the batch while the client is ready', async () => {
@@ -302,14 +280,6 @@ describe('RedisCacheService', () => {
       );
 
       expect(transactionMock.exec).toHaveBeenCalledOnce();
-    });
-
-    it('queues the deleteByKey batch while the client is not ready', async () => {
-      isClientReady = false;
-
-      await target.deleteByKey(faker.string.alphanumeric());
-
-      expect(transactionMock.execAsPipeline).toHaveBeenCalledOnce();
     });
   });
 
@@ -363,26 +333,19 @@ describe('RedisCacheService', () => {
     });
 
     it('deleteByKey unlinks the prefixed key and stamps the prefixed marker', async () => {
-      vi.useFakeTimers();
-      const now = Date.now();
       const key = faker.string.alphanumeric();
 
       await target.deleteByKey(key);
 
-      expect(transactionMock.unlink).toHaveBeenCalledWith(
-        `${keyPrefix}-${key}`,
-      );
-      expect(transactionMock.eval).toHaveBeenCalledWith(
-        SET_INVALIDATION_TIME_SCRIPT,
-        {
-          keys: [`${keyPrefix}-invalidationTimeMs:${key}`],
-          arguments: [
-            now.toString(),
-            defaultExpirationTimeInSeconds.toString(),
+      expect(evalShaMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          keys: [
+            `${keyPrefix}-${key}`,
+            `${keyPrefix}-invalidationTimeMs:${key}`,
           ],
-        },
+        }),
       );
-      expect(transactionMock.expire).not.toHaveBeenCalled();
     });
   });
 });

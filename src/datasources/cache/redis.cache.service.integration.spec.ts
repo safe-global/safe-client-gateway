@@ -204,15 +204,14 @@ describe('RedisCacheService', () => {
     const newerTime = olderTime + faker.number.int({ min: 1, max: 1000 });
     const markerKey = `invalidationTimeMs:${cacheDir.key}`;
     const resume = Promise.withResolvers<void>();
-    const pipeline = redisClient.multi();
-    const execute = pipeline.execAsPipeline.bind(pipeline);
-    vi.spyOn(pipeline, 'execAsPipeline').mockImplementationOnce(async () => {
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
+    evalSha.mockImplementationOnce(async (...args) => {
       await resume.promise;
-      return execute();
+      return redisClient.evalSha(...args);
     });
-    const multi = vi.spyOn(redisClient, 'multi').mockReturnValueOnce(pipeline);
     const now = vi.spyOn(Date, 'now').mockReturnValue(olderTime);
     const queuedInvalidation = redisCacheService.deleteByKey(cacheDir.key);
+    await vi.waitFor(() => expect(evalSha).toHaveBeenCalledOnce());
 
     let deadline: number;
     try {
@@ -233,7 +232,7 @@ describe('RedisCacheService', () => {
         await queuedInvalidation;
       } finally {
         now.mockRestore();
-        multi.mockRestore();
+        evalSha.mockRestore();
       }
     }
 
@@ -305,6 +304,84 @@ describe('RedisCacheService', () => {
 
     expect(await redisClient.exists(cacheDir.key)).toBe(0);
     expect(await redisClient.pTTL(invalidationKey)).toBeGreaterThan(0);
+  });
+
+  it('Deletes requested together share one script call and settle on their own', async () => {
+    const [present, missing, refused] = faker.helpers.multiple(
+      () => faker.string.uuid(),
+      { count: 3 },
+    );
+    await redisClient.hSet(present, '', fakeJson());
+    await redisClient.hSet(refused, '', fakeJson());
+    await redisClient.set(
+      `invalidationTimeMs:${refused}`,
+      faker.string.alphanumeric(),
+    );
+    // Load the script, so that the deletes are one `evalSha`
+    await redisCacheService.deleteByKey(faker.string.uuid());
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
+
+    const results = await Promise.allSettled(
+      [present, missing, refused].map((key) =>
+        redisCacheService.deleteByKey(key),
+      ),
+    );
+
+    expect(evalSha).toHaveBeenCalledOnce();
+    evalSha.mockRestore();
+    expect(results).toEqual([
+      { status: 'fulfilled', value: 1 },
+      { status: 'fulfilled', value: 0 },
+      {
+        status: 'rejected',
+        reason: expect.objectContaining({
+          message: expect.stringContaining('WRONGTYPE'),
+        }),
+      },
+    ]);
+    expect(await redisClient.exists([present, refused])).toBe(0);
+    expect(
+      await redisCacheService.getInvalidationTimeMs(missing),
+    ).not.toBeNull();
+  });
+
+  it('Deleting key sets no invalidationTime when the default TTL is not positive', async () => {
+    defaultExpirationTimeInSeconds = 0;
+    const target = new RedisCacheService(
+      redisClient,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+    const key = faker.string.uuid();
+    await redisClient.hSet(key, '', fakeJson());
+
+    await expect(target.deleteByKey(key)).resolves.toBe(1);
+
+    await expect(target.getInvalidationTimeMs(key)).resolves.toBeNull();
+  });
+
+  it('Only one of two concurrent deletes of a key reports it as removed', async () => {
+    const key = faker.string.uuid();
+    await redisClient.hSet(key, '', fakeJson());
+
+    const results = await Promise.all([
+      redisCacheService.deleteByKey(key),
+      redisCacheService.deleteByKey(key),
+    ]);
+
+    expect(results).toEqual([1, 0]);
+  });
+
+  it('Deletes more keys at once than one script call takes', async () => {
+    const keys = faker.helpers.multiple(() => faker.string.uuid(), {
+      count: 250,
+    });
+    await Promise.all(keys.map((key) => redisClient.hSet(key, '', fakeJson())));
+
+    await Promise.all(keys.map((key) => redisCacheService.deleteByKey(key)));
+
+    expect(await redisClient.exists(keys)).toBe(0);
   });
 
   it('fills a cache entry and sets its expiry when no invalidation marker exists', async () => {
