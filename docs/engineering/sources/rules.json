@@ -72,7 +72,8 @@
       "RL-20260827-001",
       "RL-20261001-003",
       "RL-20261026-002",
-      "RL-20261119-001"
+      "RL-20261119-001",
+      "RL-20261203-001"
     ]
   },
   {
@@ -126,7 +127,8 @@
       "RL-20261026-008",
       "RL-20261028-001",
       "RL-20261117-002",
-      "RL-20261120-003"
+      "RL-20261120-003",
+      "RL-20261130-002"
     ]
   },
   {
@@ -690,7 +692,7 @@
     "project": "general",
     "area": "config",
     "title": "Env metadata matches runtime",
-    "rule": "Toolchain versions, Docker build args, pinned CI actions, and `.env.sample`/`.env.sample.json` required flags should not drift from runtime behavior. Services that must run the same version (the dev and test databases) share one definition — a compose anchor carrying the image — so a bump cannot reach only one. Add new env vars to `.env.sample` in the same PR. Removing env-driven behavior sweeps every env-metadata surface (`.env.sample`, `.env.sample.json`, `.devcontainer/docker-compose.yml`) in the same PR. Per-feature AWS credentials use prefixed env vars (`KMS_AWS_*`, `SES_AWS_*`, `CSV_AWS_*`), never the shared root `AWS_*` pair.",
+    "rule": "Toolchain versions, Docker build args, pinned CI actions, and `.env.sample`/`.env.sample.json` required flags should not drift from runtime behavior. Services that must run the same version (the dev and test databases) share one definition — a compose anchor carrying the image — so a bump cannot reach only one. Add new env vars to `.env.sample` in the same PR. Removing env-driven behavior sweeps every env-metadata surface (`.env.sample`, `.env.sample.json`, `.devcontainer/docker-compose.yml`) in the same PR. Per-feature AWS credentials use prefixed env vars (`KMS_AWS_*`, `SES_AWS_*`, `CSV_AWS_*`), never the shared root `AWS_*` pair. A change of where a flag or setting is read from (another Config Service scope) names in the PR what must be configured before the deploy.",
     "check": "Do tool versions and env metadata match runtime behavior, and do services that must match share one definition?",
     "exampleRefs": [
       "examples/configuration.md#change-04-config-05-env-var-rename-keeps-the-old-name-as-a-fallback-for-one-release",
@@ -703,7 +705,8 @@
       "RL-20260619-002",
       "RL-20260710-010",
       "RL-20260923-002",
-      "RL-20261009-001"
+      "RL-20261009-001",
+      "RL-20261203-001"
     ]
   },
   {
@@ -821,10 +824,12 @@
     "project": "general",
     "area": "tests",
     "title": "Fixtures fail loudly",
-    "rule": "Fixtures fail loudly when required deployments/data are absent — no silent skip.",
-    "check": "Do fixtures fail loudly instead of silently skipping?",
+    "rule": "Fixtures fail loudly when required deployments/data are absent — no silent skip. A test that scans the source fails on a case it cannot resolve, excludes single files instead of directories, and parses its input inside the test so that a bad file is reported as a failure.",
+    "check": "Do fixtures and source-scanning tests fail loudly instead of silently skipping?",
     "exampleRefs": [],
-    "reviewLearningIds": []
+    "reviewLearningIds": [
+      "RL-20261130-001"
+    ]
   },
   {
     "id": "TEST-07",
@@ -930,7 +935,7 @@
     "project": "general",
     "area": "logging",
     "title": "Structured logs and asError",
-    "rule": "Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`. A library's error message can contain its input (viem prints calldata), so log a fixed message and the error class for input that must stay out of the logs.",
+    "rule": "Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`. A library's error message can contain its input (viem prints calldata), so log a fixed message and the error class for input that must stay out of the logs. A missing setting found at request time throws a `DataSourceError` with a status, not a plain `Error` that ends as a 500.",
     "check": "Did I use structured log types and error normalization helpers?",
     "exampleRefs": [
       "examples/error-handling.md#style-01-log-04-internal-errors-do-not-leak-into-user-responses",
@@ -940,7 +945,8 @@
       "RL-20251222-001",
       "RL-20251219-001",
       "RL-20261113-010",
-      "RL-20261120-002"
+      "RL-20261120-002",
+      "RL-20261130-003"
     ]
   },
   {

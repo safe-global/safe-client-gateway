@@ -6728,5 +6728,90 @@
       "CHANGE-02",
       "PR-01"
     ]
+  },
+  {
+    "id": "RL-20261130-001",
+    "title": "Source-scanning test could miss the flags it exists to find",
+    "sourceWindowId": "CLOSED-20261126-20261204",
+    "prNumbers": [
+      3854
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4739424128,
+      4739772886,
+      4739424139,
+      4739773705,
+      4739437730,
+      4739774092,
+      4739437743,
+      4739773323
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A spec compares the feature flags read in the source with a declared list. It resolved constants through one map for the whole repository, so two files with the same constant name hid one flag, and it skipped a whole directory to exclude one file that forwards a dynamic key. It also parsed the list while the suite was collected, so a bad file gave a collection error instead of a failing test. The author resolves each constant in its own file or import, excludes only that file, parses inside each test, and checked each fix with a temporary file that makes the test fail.",
+    "ruleIds": [
+      "TEST-06"
+    ]
+  },
+  {
+    "id": "RL-20261203-001",
+    "title": "Reading a flag through another scope was a behavior change nobody mentioned",
+    "sourceWindowId": "CLOSED-20261126-20261204",
+    "prNumbers": [
+      3855
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4742243458,
+      4742353339
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "A service switched to the shared feature-flag service, which reads the chain scoped to the gateway instead of the unscoped one, so the flag has to be enabled for that scope in the Config Service. Review asked to say so; the author confirmed that production already has the entry and added it to the description. A change of where a setting is read from names the setting that must exist before the deploy.",
+    "ruleIds": [
+      "CHANGE-04",
+      "CONFIG-05"
+    ]
+  },
+  {
+    "id": "RL-20261130-002",
+    "title": "Guide still required a check that the PR removed from some routes",
+    "sourceWindowId": "CLOSED-20261126-20261204",
+    "prNumbers": [
+      3844
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [
+      6072730685,
+      6072840047
+    ],
+    "issueCommentIds": [
+      7189914309
+    ],
+    "learning": "A PR dropped the step-up check from four routes on purpose, while the security guide still said that every mutation of that resource needs it. The author added the exception and its reason to the guide, so guide, controller and the test table agree.",
+    "ruleIds": [
+      "PR-02"
+    ]
+  },
+  {
+    "id": "RL-20261130-003",
+    "title": "Missing per-chain URL threw a plain Error",
+    "sourceWindowId": "CLOSED-20261126-20261204",
+    "prNumbers": [
+      3852
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      4718697373,
+      4718697614
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "With a flag on, a chain without its internal service URL threw a plain `Error`, so every request for that chain ended as an unexplained 500. Two review rounds asked for an error that goes through the filters; the merged helper throws a `DataSourceError` with 503 that names the chain, and a spec asserts both.",
+    "ruleIds": [
+      "LOG-04"
+    ]
   }
 ]

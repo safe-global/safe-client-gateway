@@ -205,7 +205,7 @@ same, so nothing shows the loss.
 <a id="change-04"></a>
 ### `CHANGE-04` External contracts versioned
 
-> **general** · scope · 1 example · ↩ `RL-20260108-001` · `RL-20251204-001` · `RL-20260729-003` · `RL-20260827-001` · `RL-20261001-003` · `RL-20261026-002` · `RL-20261119-001`
+> **general** · scope · 1 example · ↩ `RL-20260108-001` · `RL-20251204-001` · `RL-20260729-003` · `RL-20260827-001` · `RL-20261001-003` · `RL-20261026-002` · `RL-20261119-001` · `RL-20261203-001`
 
 **📜 Rule**\
 Changes to released external API contracts must be versioned or explicitly backward-compatible; renames of env vars must keep the old name as a fallback for one release. A response-shape change identifies its consuming client and lands only once that client's compatibility change is merged or confirmed on the PR. A compatibility alias has a defined life — on the next touch of that schema, check the replacement's deploy date and delete the alias rather than carrying it forward. An observability problem is not a reason to change a published contract: filter where the noise is measured. A field superseded by a new one is marked `deprecated: true` in its `@ApiProperty`, naming the replacement, in the PR that adds the replacement. A new key sent to another service states in the PR how every deployed version of that service treats it.
@@ -341,7 +341,7 @@ catches the mistake and write that instead.
 <a id="pr-02"></a>
 ### `PR-02` Docs aligned with behavior
 
-> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003`
+> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003` · `RL-20261130-002`
 
 **📜 Rule**\
 Docs, samples, runbooks, and `.env.sample` must reflect the final behavior of the PR. Docs do not carry exact counts (test totals) that drift with every PR. Swagger descriptions do not restate enum members; let the schema or `enum` metadata carry the value list, interpolate the constant for any limit or value set the text names, and add a response decorator for every outcome the change introduces (a new 422). Operator runbooks are part of the safety contract: a change that alters what is safe to do in which order rewrites them in the same PR, citing symbolic constants rather than repeating literals. A change that alters a pattern the guides document updates those guides in the same PR — including changes arriving via a merge — and the check is whether the rule still describes the code, not merely whether its paths resolve. A guide does not enumerate or restate what another guide owns — it points at the owner and declares open sets open. Module-specific docs live in that module's `README.md`; the root README links them instead of holding them.
@@ -2815,10 +2815,10 @@ Runtime dependency versions are pinned exactly; do not hardcode contract version
 <a id="config-05"></a>
 ### `CONFIG-05` Env metadata matches runtime
 
-> **general** · config · 3 examples · ↩ `RL-20260108-001` · `RL-20251215-003` · `RL-20260619-002` · `RL-20260710-010` · `RL-20260923-002` · `RL-20261009-001`
+> **general** · config · 3 examples · ↩ `RL-20260108-001` · `RL-20251215-003` · `RL-20260619-002` · `RL-20260710-010` · `RL-20260923-002` · `RL-20261009-001` · `RL-20261203-001`
 
 **📜 Rule**\
-Toolchain versions, Docker build args, pinned CI actions, and `.env.sample`/`.env.sample.json` required flags should not drift from runtime behavior. Services that must run the same version (the dev and test databases) share one definition — a compose anchor carrying the image — so a bump cannot reach only one. Add new env vars to `.env.sample` in the same PR. Removing env-driven behavior sweeps every env-metadata surface (`.env.sample`, `.env.sample.json`, `.devcontainer/docker-compose.yml`) in the same PR. Per-feature AWS credentials use prefixed env vars (`KMS_AWS_*`, `SES_AWS_*`, `CSV_AWS_*`), never the shared root `AWS_*` pair.
+Toolchain versions, Docker build args, pinned CI actions, and `.env.sample`/`.env.sample.json` required flags should not drift from runtime behavior. Services that must run the same version (the dev and test databases) share one definition — a compose anchor carrying the image — so a bump cannot reach only one. Add new env vars to `.env.sample` in the same PR. Removing env-driven behavior sweeps every env-metadata surface (`.env.sample`, `.env.sample.json`, `.devcontainer/docker-compose.yml`) in the same PR. Per-feature AWS credentials use prefixed env vars (`KMS_AWS_*`, `SES_AWS_*`, `CSV_AWS_*`), never the shared root `AWS_*` pair. A change of where a flag or setting is read from (another Config Service scope) names in the PR what must be configured before the deploy.
 
 **✅ Check**\
 > Do tool versions and env metadata match runtime behavior, and do services that must match share one definition?
@@ -3510,13 +3510,13 @@ it and the test database stays behind.
 <a id="test-06"></a>
 ### `TEST-06` Fixtures fail loudly
 
-> **general** · tests
+> **general** · tests · ↩ `RL-20261130-001`
 
 **📜 Rule**\
-Fixtures fail loudly when required deployments/data are absent — no silent skip.
+Fixtures fail loudly when required deployments/data are absent — no silent skip. A test that scans the source fails on a case it cannot resolve, excludes single files instead of directories, and parses its input inside the test so that a bad file is reported as a failure.
 
 **✅ Check**\
-> Do fixtures fail loudly instead of silently skipping?
+> Do fixtures and source-scanning tests fail loudly instead of silently skipping?
 
 ---
 
@@ -3892,10 +3892,10 @@ unknown case at the boundary they own.
 <a id="log-04"></a>
 ### `LOG-04` Structured logs and asError
 
-> **general** · logging · 2 examples · ↩ `RL-20251222-001` · `RL-20251219-001` · `RL-20261113-010` · `RL-20261120-002`
+> **general** · logging · 2 examples · ↩ `RL-20251222-001` · `RL-20251219-001` · `RL-20261113-010` · `RL-20261120-002` · `RL-20261130-003`
 
 **📜 Rule**\
-Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`. A library's error message can contain its input (viem prints calldata), so log a fixed message and the error class for input that must stay out of the logs.
+Structured logs use `LogType`; caught values use `asError`. Internal error/exception messages do not flow into user-facing API response fields. Errors thrown from infrastructure include identifying context (which Safe, chainId, constraint key). Every way an input can be invalid, a body that is not JSON included, logs the same monitored `LogType`. A library's error message can contain its input (viem prints calldata), so log a fixed message and the error class for input that must stay out of the logs. A missing setting found at request time throws a `DataSourceError` with a status, not a plain `Error` that ends as a 500.
 
 **✅ Check**\
 > Did I use structured log types and error normalization helpers?
