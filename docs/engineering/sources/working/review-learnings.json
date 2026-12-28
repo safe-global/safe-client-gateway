@@ -2079,7 +2079,8 @@
       3393,
       3600,
       3595,
-      3569
+      3569,
+      3948
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -2110,14 +2111,16 @@
       4256952543,
       4322639007,
       4563072283,
-      4563195834
+      4563195834,
+      4913097231
     ],
     "reviewIds": [],
     "issueCommentIds": [
       5715183373,
-      5716482690
+      5716482690,
+      7703038841
     ],
-    "learning": "Three PRs in one week typed test mocks as `{...} as unknown as MockedObject<T>` and reached into `.mock.calls[i][j]` for assertions; review asked each time for a direct `as MockedObject<T>` cast (the `unknown` hop is redundant and hides missing method fakes) and `toHaveBeenNthCalledWith(...)` over `.mock.calls` indexing. Type mocks as `MockedObject<T>` directly and assert calls with the matcher API. Recurred again in #3247 (plus `as never` casts on arguments — same fix: type the mock/argument properly). The same `as never` escape appeared earlier in #2831 on mocked network payloads (`data: {} as never`); the repo's answer for a `Raw<T>` payload is the `rawify()` helper, not a cast. #3420 shows the tension has not settled: the author added `MockedObject<Pick<IBillingApi, ...>>` on one review comment, reverted it on another (\"it did not add anything\", and it forced `as unknown as IBillingApi`), then restored it for a third. See OQ-TEST-01. Recurred again in #3392, #3451 and #3530: six more `as unknown as MockedObject<T>` mocks, each reduced to a direct `as MockedObject<T>` on request (one reviewer: the `unknown` \"is not needed\"). In #3393 five `mockResolvedValue(... as never)` doubles were replaced with `memberBuilder().build()` and the real return shape. Recurred in #3600, where review cited R-001 for `as unknown as MockedObject<ILoggingService>`; the author dropped the hop wherever a single cast compiles and kept it on three partial third-party objects (`Queue`, `Job`, `Log`) where it does not. And in #3595, where review asked why a new repository mock took `as unknown as` while its neighbours did not; the author removed it. Recurred in #3569, where two assertions indexed into `.mock.calls`.",
+    "learning": "Three PRs in one week typed test mocks as `{...} as unknown as MockedObject<T>` and reached into `.mock.calls[i][j]` for assertions; review asked each time for a direct `as MockedObject<T>` cast (the `unknown` hop is redundant and hides missing method fakes) and `toHaveBeenNthCalledWith(...)` over `.mock.calls` indexing. Type mocks as `MockedObject<T>` directly and assert calls with the matcher API. Recurred again in #3247 (plus `as never` casts on arguments — same fix: type the mock/argument properly). The same `as never` escape appeared earlier in #2831 on mocked network payloads (`data: {} as never`); the repo's answer for a `Raw<T>` payload is the `rawify()` helper, not a cast. #3420 shows the tension has not settled: the author added `MockedObject<Pick<IBillingApi, ...>>` on one review comment, reverted it on another (\"it did not add anything\", and it forced `as unknown as IBillingApi`), then restored it for a third. See OQ-TEST-01. Recurred again in #3392, #3451 and #3530: six more `as unknown as MockedObject<T>` mocks, each reduced to a direct `as MockedObject<T>` on request (one reviewer: the `unknown` \"is not needed\"). In #3393 five `mockResolvedValue(... as never)` doubles were replaced with `memberBuilder().build()` and the real return shape. Recurred in #3600, where review cited R-001 for `as unknown as MockedObject<ILoggingService>`; the author dropped the hop wherever a single cast compiles and kept it on three partial third-party objects (`Queue`, `Job`, `Log`) where it does not. And in #3595, where review asked why a new repository mock took `as unknown as` while its neighbours did not; the author removed it. Recurred in #3569, where two assertions indexed into `.mock.calls`. Recurred in #3948 for one `.mock.calls` assertion.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -2259,7 +2262,8 @@
       3947,
       3920,
       3931,
-      3982
+      3982,
+      3948
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -2286,7 +2290,8 @@
       4857014089,
       4857047632,
       4912287770,
-      4947525579
+      4947525579,
+      4913097220
     ],
     "reviewIds": [
       6374803958,
@@ -2295,9 +2300,10 @@
     "issueCommentIds": [
       5370151787,
       5408604495,
-      5411009613
+      5411009613,
+      7703038841
     ],
-    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset. Recurred in #3895 for a hand-picked time offset. Recurred in four PRs of one week (#3947, #3920, #3931, #3982), mostly for error messages and status codes of mocked failures that no assertion reads.",
+    "learning": "Auth-service specs hardcoded issuer strings and expiry days that are free inputs (faker belongs there), while a request to randomize the token role was correctly declined — `SERVICE_ACCESS` is a mint-time contract constant, not an input; the test instead asserts against the exported constant rather than a string literal. Randomize free inputs with faker; assert contract constants via their exported symbol; never randomize what the contract pins. Seen earlier in #2831, where a spec pinned `const customTimeout = 2000` for a value the test never depends on — review asked for faker there too. Recurred in #3329 on two axes: a guard address pinned to a literal, and a `chainId` pinned to a real chain although the responses were mocked — when the collaborators are mocked, the chain id is a free input too. Two more in this window: #3373 hardcoded `{ status: 400, statusText: 'Bad Request' }` in three new specs whose assertions were about truncation and capping, while the sibling cases in the same file used faker; #3374 minted a prior-session cookie from a hand-written payload that re-typed what `oidcAuthPayloadDtoBuilder()` produces, in the same PR whose unit spec used the builder. Inconsistency inside one diff is the cheapest tell. Two more: #3613 sent `['recipientAllowlist']` literals in e2e specs while the builder already picked from the exported `ExperimentalFeatures` list with faker, and the author switched the specs to the same pick; #3564 pinned `safenetNonce: 60` in the test configuration, where every neighbour uses faker, and the author moved every new Safenet entry to faker. Recurred in #3674: page limits written as literals in cases that are only about the offset. Recurred in #3895 for a hand-picked time offset. Recurred in four PRs of one week (#3947, #3920, #3931, #3982), mostly for error messages and status codes of mocked failures that no assertion reads. Recurred in #3948 for error messages in two specs.",
     "ruleIds": [
       "TEST-01"
     ]
@@ -3467,7 +3473,8 @@
     "id": "RL-20260917-002",
     "title": "One error funnel made a confirmed rejection indistinguishable from an unknown outcome",
     "prNumbers": [
-      3437
+      3437,
+      3958
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -3475,8 +3482,11 @@
       4036359390
     ],
     "reviewIds": [],
-    "issueCommentIds": [],
-    "learning": "The relay refunded the allowance whenever the provider call threw `DataSourceError`, on the reasoning that no `taskId` came back so nothing was submitted. But the datasource funnels timeouts and unparseable responses into that same error, and the provider may well have accepted the transaction before the response was lost — so the refund can return an allowance that was actually spent. The author kept it, for parity with the pre-existing public relay route which counts the same way, and offered a ticket to change both. The lesson stands regardless: a single error funnel per layer is good for callers who only need to fail, and wrong for a caller deciding whether to compensate — those need \"rejected\" separated from \"outcome unknown\" before they undo anything.",
+    "issueCommentIds": [
+      7740048277,
+      7740251011
+    ],
+    "learning": "The relay refunded the allowance whenever the provider call threw `DataSourceError`, on the reasoning that no `taskId` came back so nothing was submitted. But the datasource funnels timeouts and unparseable responses into that same error, and the provider may well have accepted the transaction before the response was lost — so the refund can return an allowance that was actually spent. The author kept it, for parity with the pre-existing public relay route which counts the same way, and offered a ticket to change both. The lesson stands regardless: a single error funnel per layer is good for callers who only need to fail, and wrong for a caller deciding whether to compensate — those need \"rejected\" separated from \"outcome unknown\" before they undo anything. Settled in #3958 for sponsored relays: only an answer of 4xx releases the reserved slots. A timeout, a lost connection, a 5xx or a 2xx that does not parse keeps them until the window ends and logs its own type, because the relay may have been sent. Tests cover each case.",
     "ruleIds": [
       "RESILIENCE-01"
     ],
@@ -4304,18 +4314,25 @@
     "sourceWindowId": "CLOSED-20261001-20261009",
     "prNumbers": [
       3533,
-      3539
+      3539,
+      3956,
+      4005
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4158488793,
-      4164308029
+      4164308029,
+      5003351659,
+      5003374978
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6440636231
+    ],
     "issueCommentIds": [
-      5955430156
+      5955430156,
+      7914153060
     ],
-    "learning": "In #3533 the e2e spec repeated the membership-scoping scenario the encryption integration spec already proved; review asked to trim it to one happy path plus the 403, and the author did. In #3539 the author kept a repository-level test that the schema strips an upstream field, although an e2e also asserts it, because the lower test fails at the layer that does the stripping. A scenario lives at the lowest layer that proves it; the e2e proves the route's wiring once.",
+    "learning": "In #3533 the e2e spec repeated the membership-scoping scenario the encryption integration spec already proved; review asked to trim it to one happy path plus the 403, and the author did. In #3539 the author kept a repository-level test that the schema strips an upstream field, although an e2e also asserts it, because the lower test fails at the layer that does the stripping. A scenario lives at the lowest layer that proves it; the e2e proves the route's wiring once. Recurred in #3956 and #4005, where new e2e cases for 403 and 409 repeated existing ones; the author removed them.",
     "ruleIds": [
       "TEST-02"
     ]
@@ -4384,15 +4401,19 @@
     "title": "Batched results paired back to inputs by array position",
     "sourceWindowId": "CLOSED-20261001-20261009",
     "prNumbers": [
-      3534
+      3534,
+      4000
     ],
     "prState": "merged",
-    "reviewCommentIds": [],
+    "reviewCommentIds": [
+      5001514339,
+      5001681258
+    ],
     "reviewIds": [],
     "issueCommentIds": [
       5948083024
     ],
-    "learning": "`getAllEntitlements` paired each workspace UUID with `responses[index]`, relying on the batched resolver keeping input order. A bot review flagged it; the author keyed `resolvePlanContext`'s result by workspace id and looks each UUID up in the map (32aac11c). Batched results are paired back to their inputs by key, never by array position, so a later sort, dedup or filter cannot misalign them.",
+    "learning": "`getAllEntitlements` paired each workspace UUID with `responses[index]`, relying on the batched resolver keeping input order. A bot review flagged it; the author keyed `resolvePlanContext`'s result by workspace id and looks each UUID up in the map (32aac11c). Batched results are paired back to their inputs by key, never by array position, so a later sort, dedup or filter cannot misalign them. In #4000 pairing by id was not possible, because the input has only an email and the user id comes back from the write. The author pinned the order of the result with a repository spec instead.",
     "ruleIds": [
       "PERF-01"
     ]
@@ -4402,15 +4423,19 @@
     "title": "PR title over the 72-character subject budget and extra body block",
     "sourceWindowId": "CLOSED-20261001-20261009",
     "prNumbers": [
-      3534
+      3534,
+      3948
     ],
     "prState": "merged",
     "reviewCommentIds": [],
-    "reviewIds": [],
+    "reviewIds": [
+      6330708545,
+      6374833350
+    ],
     "issueCommentIds": [
       5947849702
     ],
-    "learning": "An arch review flagged a 77-character PR title over the 72-character subject budget and a trailing `Verification:` block outside the PR template; the author retitled to the suggested 71-character subject and removed the block. The squash-merge subject stays within 72 characters, and the body holds the template's sections only.",
+    "learning": "An arch review flagged a 77-character PR title over the 72-character subject budget and a trailing `Verification:` block outside the PR template; the author retitled to the suggested 71-character subject and removed the block. The squash-merge subject stays within 72 characters, and the body holds the template's sections only. Recurred in #3948 with a title of 73 characters.",
     "ruleIds": [
       "CHANGE-02"
     ]
@@ -4987,16 +5012,19 @@
     "title": "Expected value computed with the function under test",
     "sourceWindowId": "CLOSED-20261008-20261016",
     "prNumbers": [
-      3449
+      3449,
+      3939
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4269287792,
-      4271146715
+      4271146715,
+      4980667489,
+      4998507661
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "The only test touching `guardPolicyKindsOf` built its expectation with the same function (`guardPolicyKindsOf(Object.values(PolicyType))`), and the integration indexer mock ignored the query variables, so `.filter(() => false)` would pass while every guard policy vanished. The author added `policy.utils.spec.ts` with literal cases (42d041e0). A test of a mapping writes its expected values out literally.",
+    "learning": "The only test touching `guardPolicyKindsOf` built its expectation with the same function (`guardPolicyKindsOf(Object.values(PolicyType))`), and the integration indexer mock ignored the query variables, so `.filter(() => false)` would pass while every guard policy vanished. The author added `policy.utils.spec.ts` with literal cases (42d041e0). A test of a mapping writes its expected values out literally. Recurred in #3939: the spec found an address through the mapping under test, so a wrong mapping could not fail. Each type is now paired with the address from the deployments package.",
     "ruleIds": [
       "TEST-08"
     ]
@@ -5029,7 +5057,8 @@
     "sourceWindowId": "CLOSED-20261008-20261016",
     "prNumbers": [
       3449,
-      3841
+      3841,
+      4000
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -5040,9 +5069,13 @@
       4754205879,
       4754232512
     ],
-    "reviewIds": [],
-    "issueCommentIds": [],
-    "learning": "After `enabledModulesPerSafe` became `enforcersPerSafe` and also read both guard slots, its warn still said 'Could not read enabled modules of a Safe' and the `@ApiOperation` description still said only spending-limit or proposer data is omitted (fixed in d0e69f09). The new ERC-20 allowlist DTO copied the spending-limit description 'zero address for native', though native transfers are their own kind (fixed in a5c86ed1). Log messages and Swagger descriptions are rewritten when the behavior they describe widens, and a copied description is checked against the new field. Recurred in #3841: the Swagger text said that the address must be a Safe on each chain, while one is enough, and did not mention the limit.",
+    "reviewIds": [
+      6440635763
+    ],
+    "issueCommentIds": [
+      7913302355
+    ],
+    "learning": "After `enabledModulesPerSafe` became `enforcersPerSafe` and also read both guard slots, its warn still said 'Could not read enabled modules of a Safe' and the `@ApiOperation` description still said only spending-limit or proposer data is omitted (fixed in d0e69f09). The new ERC-20 allowlist DTO copied the spending-limit description 'zero address for native', though native transfers are their own kind (fixed in a5c86ed1). Log messages and Swagger descriptions are rewritten when the behavior they describe widens, and a copied description is checked against the new field. Recurred in #3841: the Swagger text said that the address must be a Safe on each chain, while one is enough, and did not mention the limit. Recurred in #4000: a renewal can answer 200 without sending an email when a limit is reached, which the Swagger text now says.",
     "ruleIds": [
       "PR-02"
     ]
@@ -5987,7 +6020,9 @@
     "prNumbers": [
       3749,
       3671,
-      3672
+      3672,
+      3956,
+      3996
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -5996,12 +6031,16 @@
     ],
     "reviewIds": [
       5893063275,
-      5955212022
+      5955212022,
+      6440636231,
+      6439385409
     ],
     "issueCommentIds": [
-      6856832252
+      6856832252,
+      7914153060,
+      7912330335
     ],
-    "learning": "Three PRs changed during review while their text did not: #3749 told readers to set an environment variable that had been renamed, #3671 still said a removal is stored on chains where it is now rejected, and #3672 kept a title from before its scope changed. Each author updated the text before merge. The squash commit keeps the title and body, so both are checked against the final diff.",
+    "learning": "Three PRs changed during review while their text did not: #3749 told readers to set an environment variable that had been renamed, #3671 still said a removal is stored on chains where it is now rejected, and #3672 kept a title from before its scope changed. Each author updated the text before merge. The squash commit keeps the title and body, so both are checked against the final diff. Recurred in #3956, which still named a closed PR as its merge dependency, and in #3996, whose list of removed flags was outdated.",
     "ruleIds": [
       "CHANGE-02"
     ]
@@ -6176,7 +6215,8 @@
       3672,
       3729,
       3850,
-      3921
+      3921,
+      4005
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6189,13 +6229,17 @@
       4709862296,
       4709924503,
       4855525010,
-      4859694430
+      4859694430,
+      5003351648,
+      5003374640,
+      5003767575,
+      5003782081
     ],
     "reviewIds": [
       5938523037
     ],
     "issueCommentIds": [],
-    "learning": "#3757 counted held and new seats in two services, #3729 copied an attribution DTO into a second module, and #3672 decided what counts as a draft request apart from the mapper that reports drafts. The two draft rules already disagreed: the same request was a draft in one endpoint and refused as queued in the other. Each author moved the definition to one place that both callers use. Recurred in #3850, where two mappers had the same queued check, and in #3921, where a not-found check was written inline beside a file of error predicates.",
+    "learning": "#3757 counted held and new seats in two services, #3729 copied an attribution DTO into a second module, and #3672 decided what counts as a draft request apart from the mapper that reports drafts. The two draft rules already disagreed: the same request was a draft in one endpoint and refused as queued in the other. Each author moved the definition to one place that both callers use. Recurred in #3850, where two mappers had the same queued check, and in #3921, where a not-found check was written inline beside a file of error predicates. Recurred in #4005: a test helper had its own sleep, and the same invite fields were written out in three write branches; they are now built once.",
     "ruleIds": [
       "REUSE-01"
     ]
@@ -6330,7 +6374,8 @@
       3890,
       3893,
       3853,
-      3983
+      3983,
+      3948
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6349,13 +6394,16 @@
       4823755598,
       4828259285,
       4828482845,
-      4947529529
+      4947529529,
+      4913097279
     ],
     "reviewIds": [
       6374347633
     ],
-    "issueCommentIds": [],
-    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec. Recurred in #3888, #3890 and #3853 for schemas, types and messages, and in #3893 for a guard placed outside `routes/guards/`. Recurred in #3983 for constants and helpers in a datasource file.",
+    "issueCommentIds": [
+      7703038841
+    ],
+    "learning": "Three PRs declared a Zod schema, a type or a helper function at module level in a repository file. Review asked to move each to its own file under `entities/` or `helpers/`, and in #3727 the reviewer said that this is a repository guideline and blocks the merge, not a nit. All three were moved, the helper with its own spec. Recurred in #3888, #3890 and #3853 for schemas, types and messages, and in #3893 for a guard placed outside `routes/guards/`. Recurred in #3983 for constants and helpers in a datasource file. Recurred in #3948 for three types in a helper file.",
     "ruleIds": [
       "STYLE-01",
       "TYPE-02"
@@ -6779,7 +6827,8 @@
     "sourceWindowId": "CLOSED-20261119-20261127",
     "prNumbers": [
       3813,
-      3814
+      3814,
+      4005
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6788,11 +6837,13 @@
       4632207448,
       4643163345,
       4645022326,
-      4645111853
+      4645111853,
+      5003351627,
+      5003374300
     ],
     "reviewIds": [],
     "issueCommentIds": [],
-    "learning": "A helper that polls for a lock kept running after Vitest timed the test out, so the test never reached its `finally` and later cleanup blocked on the open transaction; it now takes the test's abort signal and throws (#3813). In #3814 a failed setup left `app` or the database handle undefined, the teardown threw on it, and the test database stayed. Teardown now closes with `app?.close()` and drops the database in `finally` if it was created, in every spec with the same shape.",
+    "learning": "A helper that polls for a lock kept running after Vitest timed the test out, so the test never reached its `finally` and later cleanup blocked on the open transaction; it now takes the test's abort signal and throws (#3813). In #3814 a failed setup left `app` or the database handle undefined, the teardown threw on it, and the test database stayed. Teardown now closes with `app?.close()` and drops the database in `finally` if it was created, in every spec with the same shape. Recurred in #4005: a failing concurrency test released its query runner with the transaction open, so cleanup waited on the lock and hid the real error. It now rolls back before the release.",
     "ruleIds": [
       "TEST-05"
     ]
@@ -6936,7 +6987,8 @@
     "title": "Query param changed its default and error status without a test or a note",
     "sourceWindowId": "CLOSED-20261203-20261211",
     "prNumbers": [
-      3869
+      3869,
+      4005
     ],
     "prState": "merged",
     "reviewCommentIds": [
@@ -6945,9 +6997,13 @@
       4754195468,
       4754220078
     ],
-    "reviewIds": [],
-    "issueCommentIds": [],
-    "learning": "Moving a boolean query param to the Zod pipe changed the answer for an invalid value from 400 to 422, and the PR changed what an omitted value means. Review asked to state the status change in the description and to test the invalid and the missing value, because the spec only sent `true`. The author did both; the default case fails when the default is switched back.",
+    "reviewIds": [
+      6442921394
+    ],
+    "issueCommentIds": [
+      7916893112
+    ],
+    "learning": "Moving a boolean query param to the Zod pipe changed the answer for an invalid value from 400 to 422, and the PR changed what an omitted value means. Review asked to state the status change in the description and to test the invalid and the missing value, because the spec only sent `true`. The author did both; the default case fails when the default is switched back. In #4005 a 409 became a 201; review asked whether a client relies on it, and the author checked web and mobile before the merge.",
     "ruleIds": [
       "CHANGE-04",
       "TEST-09"
@@ -6979,7 +7035,9 @@
     "title": "\"No business checks in repositories\" ignored checks that must be atomic with the write",
     "sourceWindowId": "CLOSED-20261203-20261211",
     "prNumbers": [
-      3778
+      3778,
+      3956,
+      4005
     ],
     "prState": "closed",
     "reviewCommentIds": [
@@ -6988,9 +7046,15 @@
       4598043739,
       4719116534
     ],
-    "reviewIds": [],
-    "issueCommentIds": [],
-    "learning": "A proposed remark moved every precondition out of the repositories, which contradicted the guide that keeps the last-admin conflict there on purpose. The agreed wording names the principle: a check that must hold atomically with its write (last admin, a renewal cooldown) stays in the repository next to that write; other business checks belong in the service. The PR was closed, the principle was not disputed.",
+    "reviewIds": [
+      6440636231,
+      6443429698
+    ],
+    "issueCommentIds": [
+      7914153060,
+      7917682763
+    ],
+    "learning": "A proposed remark moved every precondition out of the repositories, which contradicted the guide that keeps the last-admin conflict there on purpose. The agreed wording names the principle: a check that must hold atomically with its write (last admin, a renewal cooldown) stays in the repository next to that write; other business checks belong in the service. The PR was closed, the principle was not disputed. Applied in #3956 and #4005: the decision which statuses can be invited again stays in the repository, because it reads the row in the transaction of the guarded update. Reviewer and author both called it a conscious exception.",
     "ruleIds": [
       "MOD-02"
     ]
@@ -7283,16 +7347,21 @@
     "title": "Spec imported a mapper from another module's routes",
     "sourceWindowId": "CLOSED-20261203-20261211",
     "prNumbers": [
-      3890
+      3890,
+      4006
     ],
     "prState": "merged",
     "reviewCommentIds": [
       4825030206,
-      4826472208
+      4826472208,
+      5014771270,
+      5014954246
     ],
-    "reviewIds": [],
+    "reviewIds": [
+      6457396704
+    ],
     "issueCommentIds": [],
-    "learning": "A parity test in one module imported the other module's route mapper. Review asked to respect the import boundary in specs too; the author moved the test next to that mapper, where it can import the first module through its `domain/`.",
+    "learning": "A parity test in one module imported the other module's route mapper. Review asked to respect the import boundary in specs too; the author moved the test next to that mapper, where it can import the first module through its `domain/`. Recurred in #4006, where a spec set up a trial through another module's route service and database entity; it now uses that module's domain interface.",
     "ruleIds": [
       "MOD-04"
     ]
@@ -7629,6 +7698,157 @@
     "ruleIds": [
       "PERF-01",
       "PR-02"
+    ]
+  },
+  {
+    "id": "RL-20261221-001",
+    "title": "Recipient refused by a later limit still paid the earlier ones",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3957,
+      4000
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      5001514324,
+      5001680859
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7740049011,
+      7740559372,
+      7913302355
+    ],
+    "learning": "An invitation email passes a cooldown, a limit per invitee and a limit per Workspace. A recipient refused at the last one kept the counts taken before, so an email that was never sent started the cooldown. The claim now gives back everything it took (#3957, closed in favour of #4000). In #4000 a failed enqueue also kept the slots of all recipients; each recipient now claims, enqueues and releases on its own, and the spec checks the counters after a failure.",
+    "ruleIds": [
+      "DB-02"
+    ]
+  },
+  {
+    "id": "RL-20261221-002",
+    "title": "Second counter primitive written beside the atomic one",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      4000
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [
+      6440635763
+    ],
+    "issueCommentIds": [
+      7913302355
+    ],
+    "learning": "A decrement was added to the cache service although it already had a bounded reserve and release, which checks before it counts. The author switched to the existing pair and removed the new method. The counters changed their Redis type with it, so the key prefix changed too and an old string counter cannot fail the new commands after the deploy.",
+    "ruleIds": [
+      "REUSE-01",
+      "CACHE-02"
+    ]
+  },
+  {
+    "id": "RL-20261218-001",
+    "title": "Third-party status overrode a recipient that the Safe had signed",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3959
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [],
+    "reviewIds": [],
+    "issueCommentIds": [
+      7740046810,
+      7839235758
+    ],
+    "learning": "The recipient of an executed bridge transfer was taken from the bridge's status API, with the decoded calldata as fallback. That API can be stale or wrong. The recipient now always comes from the calldata, and the API feeds only status, amounts, the received token and links.",
+    "ruleIds": [
+      "TX-01"
+    ]
+  },
+  {
+    "id": "RL-20261221-003",
+    "title": "Module became unconditional, its keys stayed required only in deployed environments",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3996
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      5000529746,
+      5001242713,
+      5000529758,
+      5001242959
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "After a flag was removed, a module that reads its keys with `getOrThrow` in the constructor always loads, but validation required those keys only in staging and production. A local start passed validation and then failed on the first missing key. Validation now requires them in every environment and the dev container passes them through. A test that accepted a missing key described a configuration that cannot start and was removed; each key has a case for missing and for empty.",
+    "ruleIds": [
+      "CONFIG-02"
+    ]
+  },
+  {
+    "id": "RL-20261221-004",
+    "title": "Removed flags left wrappers, doc sentences and untested paths behind",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3996
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      5000529773,
+      5001243223,
+      5000529792,
+      5001243726
+    ],
+    "reviewIds": [
+      6439385409
+    ],
+    "issueCommentIds": [
+      7912330335
+    ],
+    "learning": "After stale flags were removed, two documents still called the paths feature-flagged, a spec still set a removed flag, a private method only forwarded to another, and branches that now always run had no test through the mapper that calls them. The author fixed each, updated the flag list in the description and added that a rollback now means a revert.",
+    "ruleIds": [
+      "CHANGE-01",
+      "PR-02",
+      "TEST-09"
+    ]
+  },
+  {
+    "id": "RL-20261221-005",
+    "title": "Mock matched by URL only, so the sent parameters were never checked",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3996
+    ],
+    "prState": "merged",
+    "reviewCommentIds": [
+      5000529782,
+      5001243472
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Tests that pass a `value` filter matched the upstream mock by URL and asserted the response, so they would pass without the code that converts the value. Asserting the request parameters showed that one test used a misspelled query key and never reached that code. The author fixed the key and asserts the parameters on each path.",
+    "ruleIds": [
+      "TEST-08"
+    ]
+  },
+  {
+    "id": "RL-20261221-006",
+    "title": "Passthrough encryption mock could not show plaintext in an encrypted column",
+    "sourceWindowId": "CLOSED-20261217-20261228",
+    "prNumbers": [
+      3956
+    ],
+    "prState": "closed",
+    "reviewCommentIds": [
+      5001514686,
+      5002102993
+    ],
+    "reviewIds": [],
+    "issueCommentIds": [],
+    "learning": "Specs mock the encryption service with one that returns its input, so writing `name` instead of `encryptedName` would pass every test. Two write paths had a case with a distinct ciphertext and the new third path had none; the author added it.",
+    "ruleIds": [
+      "TEST-09",
+      "SEC-02"
     ]
   }
 ]

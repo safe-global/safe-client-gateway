@@ -499,3 +499,29 @@ expect(item.fiatTotal).toBe(polygon.fiatTotal);
 
 With equal values the assertion passes whichever chain the code picks, which is
 the one thing the test should prove.
+
+## TEST-09 — A passthrough mock cannot prove encryption
+
+Source: PR #3956 (RL-20261221-006)
+
+### Avoid
+
+```ts
+encryption.encryptName.mockImplementation((name) => Promise.resolve(name));
+// ...
+expect(row.name).toBe(name);
+```
+
+### Prefer
+
+```ts
+const ciphertext = `kms:v1:${faker.string.alphanumeric(16)}`;
+encryption.encryptName.mockResolvedValue(ciphertext);
+// ...
+expect(row.name).toBe(ciphertext);
+```
+
+### Why
+
+When plaintext and ciphertext are equal, a write that skips the encryption passes.
+Repeat the case for every insert and update path.

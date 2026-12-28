@@ -278,3 +278,25 @@ Every other queue reads its options from env vars, so an exception costs a
 guide paragraph and a second pattern to remember. A schema bound keeps the
 protection: a value that could pay twice fails at boot. Set the bound by what
 it protects (here only a "nothing was paid" error is retried), not tighter.
+
+## CONFIG-02 — Validation requires what the app needs to start
+
+Source: PR #3996 (RL-20261221-003)
+
+### Avoid
+
+```ts
+// AuthModule always loads and calls getOrThrow in a constructor
+{ field: 'AUTH_CLIENT_ID', requiredWhen: isDeployed },
+```
+
+### Prefer
+
+```ts
+{ field: 'AUTH_CLIENT_ID' }, // required in every environment
+```
+
+### Why
+
+Otherwise a local start passes validation and then fails on one missing key after
+the other, without the list of what is needed.

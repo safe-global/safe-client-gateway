@@ -69,10 +69,10 @@
 <a id="change-01"></a>
 ### `CHANGE-01` Smallest correct change
 
-> **general** · scope · ↩ `RL-20260703-001` · `RL-20260714-002` · `RL-20260713-004` · `RL-20260810-001` · `RL-20260923-002` · `RL-20261008-006` · `RL-20261009-006` · `RL-20261117-001`
+> **general** · scope · ↩ `RL-20260703-001` · `RL-20260714-002` · `RL-20260713-004` · `RL-20260810-001` · `RL-20260923-002` · `RL-20261008-006` · `RL-20261009-006` · `RL-20261117-001` · `RL-20261221-004`
 
 **📜 Rule**\
-A PR should be the smallest correct change for the behavior; avoid surrounding cleanup, helpers, abstractions, or refactors that the change does not require. When retiring a deprecated surface, remove the entire family (all `/raw` endpoints) in one PR, not a single instance. Removing a provider sweeps every dependent surface (now-dead interface params, feature flags, `.env.sample.json`, devcontainer, launch.json, test overrides) and locks intentional behavior changes in with a test. Before refactoring a path, verify it is used — unused surfaces get removed, not improved. A PR that removes or retypes a shared symbol merges `main` and searches for callers again before it merges, since new ones may have landed.
+A PR should be the smallest correct change for the behavior; avoid surrounding cleanup, helpers, abstractions, or refactors that the change does not require. When retiring a deprecated surface, remove the entire family (all `/raw` endpoints) in one PR, not a single instance. Removing a provider sweeps every dependent surface (now-dead interface params, feature flags, `.env.sample.json`, devcontainer, launch.json, test overrides) and locks intentional behavior changes in with a test. Before refactoring a path, verify it is used — unused surfaces get removed, not improved. A PR that removes or retypes a shared symbol merges `main` and searches for callers again before it merges, since new ones may have landed. Removing a flag also removes the wrappers, test overrides and doc sentences that existed for it, tests the paths that now always run, and says in the description that a rollback means a revert.
 
 **✅ Check**\
 > Is this the smallest correct change for the behavior?
@@ -341,7 +341,7 @@ catches the mistake and write that instead.
 <a id="pr-02"></a>
 ### `PR-02` Docs aligned with behavior
 
-> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003` · `RL-20261130-002` · `RL-20261204-004` · `RL-20261216-006`
+> **general** · scope · 1 example · ↩ `RL-20260128-002` · `RL-20260116-001` · `RL-20260108-002` · `RL-20260108-003` · `RL-20260623-001` · `RL-20251209-003` · `RL-20260723-006` · `RL-20260807-002` · `RL-20260820-001` · `RL-20260921-003` · `RL-20261009-008` · `RL-20261014-005` · `RL-20261016-001` · `RL-20261026-008` · `RL-20261028-001` · `RL-20261117-002` · `RL-20261120-003` · `RL-20261130-002` · `RL-20261204-004` · `RL-20261216-006` · `RL-20261221-004`
 
 **📜 Rule**\
 Docs, samples, runbooks, and `.env.sample` must reflect the final behavior of the PR. Docs do not carry exact counts (test totals) that drift with every PR. Swagger descriptions do not restate enum members; let the schema or `enum` metadata carry the value list, interpolate the constant for any limit or value set the text names, and add a response decorator for every outcome the change introduces (a new 422). Operator runbooks are part of the safety contract: a change that alters what is safe to do in which order rewrites them in the same PR, citing symbolic constants rather than repeating literals. A change that alters a pattern the guides document updates those guides in the same PR — including changes arriving via a merge — and the check is whether the rule still describes the code, not merely whether its paths resolve. A guide does not enumerate or restate what another guide owns — it points at the owner and declares open sets open. Module-specific docs live in that module's `README.md`; the root README links them instead of holding them. An example in a guide is code that exists on `main` and breaks no other rule.
@@ -597,7 +597,7 @@ runs can stay fast and integration runs stay reproducible.
 <a id="reuse-01"></a>
 ### `REUSE-01` Reuse existing helpers
 
-> **general** · naming · 4 examples · ↩ `RL-20260506-003` · `RL-20251216-001` · `RL-20260615-004` · `RL-20251208-001` · `RL-20260921-004` · `RL-20260925-005` · `RL-20261002-004` · `RL-20261009-011` · `RL-20261014-004` · `RL-20261019-003` · `RL-20261028-003` · `RL-20261113-007` · `RL-20261214-003`
+> **general** · naming · 4 examples · ↩ `RL-20260506-003` · `RL-20251216-001` · `RL-20260615-004` · `RL-20251208-001` · `RL-20260921-004` · `RL-20260925-005` · `RL-20261002-004` · `RL-20261009-011` · `RL-20261014-004` · `RL-20261019-003` · `RL-20261028-003` · `RL-20261113-007` · `RL-20261214-003` · `RL-20261221-002`
 
 **📜 Rule**\
 Before adding a small util, search the repo and well-known libraries (`viem.isAddressEqual`, `@/logging/utils.asError`, shared schemas, `safe-deployments`); reuse `LoggingService`, `*Mapper` classes, and `HttpErrorFactory` instead of bare alternates. Cross a seam with the plain value (a timeout in ms, a plaintext address), not a caller-constructed object or caller-derived key (an `AbortSignal`, a blind-index seat key), so it is built in exactly one place. A single-item read that gains a batch variant delegates to it (`(await findByIds([id])).get(id) ?? []`) instead of keeping its own query. Plan and quota gating go through the entitlements model (`assertFeatureGranted`, `assertWithinQuota` on a seeded feature), not a live billing call or a local list of plans. A domain rule (what counts as a draft, which seats are held) has one definition that every caller uses; two copies soon disagree. A limit comes from the constant of the service that is called, not from another service's constant with a similar value.
@@ -2167,10 +2167,10 @@ Unique constraints, status transitions, and races need lifecycle-aware handling:
 <a id="db-02"></a>
 ### `DB-02` Atomic state transitions
 
-> **general** · database · 2 examples · ↩ `RL-20260602-002` · `RL-20260605-002` · `RL-20260819-002` · `RL-20260826-003` · `RL-20260917-001` · `RL-20261001-006` · `RL-20261009-014` · `RL-20261019-002` · `RL-20261028-002` · `RL-20261113-001` · `RL-20261113-006` · `RL-20261113-008` · `RL-20261210-001`
+> **general** · database · 2 examples · ↩ `RL-20260602-002` · `RL-20260605-002` · `RL-20260819-002` · `RL-20260826-003` · `RL-20260917-001` · `RL-20261001-006` · `RL-20261009-014` · `RL-20261019-002` · `RL-20261028-002` · `RL-20261113-001` · `RL-20261113-006` · `RL-20261113-008` · `RL-20261210-001` · `RL-20261221-001`
 
 **📜 Rule**\
-Multi-step status transitions are atomic (single SQL/ORM bulk call or wrapped transaction); do not loop awaits to mutate N rows. Writes that must commit or roll back together must run on the same outer `EntityManager`/transaction — a find-or-create helper invoked inside a transaction must accept and thread the outer `EntityManager` rather than opening its own, or a later failure leaves orphan committed rows. Conversely, do not wrap a single-statement write in a transaction — one statement is already atomic. A staleness or ordering guard is re-checked inside the lock it protects; a value read before the lock is carried in and re-compared, never trusted. The transaction lives with the use case, expensive I/O (KMS, upstream calls) happens before the lock is taken, and any quantity being enforced on — including the set of rows to lock — is read inside it. Paths that take several row locks follow one order, documented on the lock helpers; a write helper that relies on a caller-held lock takes proof of it in its signature (a `LockedSpace` only the lock returns) and says so in its doc comment. A compensating action reverses the exact record the original wrote, carried forward from the charge — never one resolved again at refund time. A quota is charged only for the side effect that happened: claim the item atomically so a concurrent duplicate neither counts nor acts, and release the slot when the side effect fails. A lease that can expire is fenced: each claim writes a new claim id, and completion updates only the row that still carries it. An advisory lock key is shared by the whole database, so it is a distinctive named constant. Storing an existing record again keeps the first row, its author and its dates.
+Multi-step status transitions are atomic (single SQL/ORM bulk call or wrapped transaction); do not loop awaits to mutate N rows. Writes that must commit or roll back together must run on the same outer `EntityManager`/transaction — a find-or-create helper invoked inside a transaction must accept and thread the outer `EntityManager` rather than opening its own, or a later failure leaves orphan committed rows. Conversely, do not wrap a single-statement write in a transaction — one statement is already atomic. A staleness or ordering guard is re-checked inside the lock it protects; a value read before the lock is carried in and re-compared, never trusted. The transaction lives with the use case, expensive I/O (KMS, upstream calls) happens before the lock is taken, and any quantity being enforced on — including the set of rows to lock — is read inside it. Paths that take several row locks follow one order, documented on the lock helpers; a write helper that relies on a caller-held lock takes proof of it in its signature (a `LockedSpace` only the lock returns) and says so in its doc comment. A compensating action reverses the exact record the original wrote, carried forward from the charge — never one resolved again at refund time. A quota is charged only for the side effect that happened: claim the item atomically so a concurrent duplicate neither counts nor acts, and release the slot when the side effect certainly did not happen (RESILIENCE-01). A request refused at one of several limits gives back what it took at the earlier ones. A lease that can expire is fenced: each claim writes a new claim id, and completion updates only the row that still carries it. An advisory lock key is shared by the whole database, so it is a distinctive named constant. Storing an existing record again keeps the first row, its author and its dates.
 
 **✅ Check**\
 > Are multi-step state transitions atomic, do helpers called inside a transaction share the outer EntityManager instead of opening their own, and do multi-row locks follow the documented order?
@@ -2414,7 +2414,7 @@ Redis pipelines and cache marker writes must validate every meaningful result. H
 <a id="cache-02"></a>
 ### `CACHE-02` Cache keys cover all inputs
 
-> **general** · cache · 3 examples · ↩ `RL-20260121-001` · `RL-20260114-001` · `RL-20251215-001` · `RL-20260703-004` · `RL-20260710-008` · `RL-20260715-001` · `RL-20251210-001` · `RL-20261009-003` · `RL-20261116-002` · `RL-20261116-003` · `RL-20261208-008`
+> **general** · cache · 3 examples · ↩ `RL-20260121-001` · `RL-20260114-001` · `RL-20251215-001` · `RL-20260703-004` · `RL-20260710-008` · `RL-20260715-001` · `RL-20251210-001` · `RL-20261009-003` · `RL-20261116-002` · `RL-20261116-003` · `RL-20261208-008` · `RL-20261221-002`
 
 **📜 Rule**\
 Cache keys must include every input that changes the cached value (filters, flags like `useCircuitBreaker`, chain id, env, fiat-code casing). Bounded in-memory caches and expiry refresh need collision/TTL tests. `JSON.stringify` is not stable for keys; sort or canonicalize, and lowercase hex before hashing it into a key. When the cached value's shape changes, bump the key, version the payload, or invalidate on deploy. Cache-key builders use the same enum constants/defaults as the datasource (`Origin.NATIVE`, not a bare string), and key composition gets tests that differing inputs yield differing keys. Keys share one scannable prefix per resource with the identifier in the `CacheDir` field, never interpolated into the prefix. In-memory get-or-create maps store the creation `Promise` so concurrent callers share in-flight work; failed creations self-evict behind an identity guard, synchronous factory throws become rejections, and the destroy-during-pending branch gets a test. Removing a dimension from a key is followed up the call chain so no caller still passes it. A shared in-flight call is keyed by the cache entry alone, so a parameter that does not change the entry cannot split it. An in-process map is not added in front of reads that Redis already caches: it is per pod and nothing invalidates it.
@@ -2600,16 +2600,16 @@ Defaults remain conservative and OSS-generic. Dev-only feature flags require bot
 <a id="config-02"></a>
 ### `CONFIG-02` Config fails fast
 
-> **general** · config · 1 example · ↩ `RL-20260506-004` · `RL-20251219-002` · `RL-20260608-001` · `RL-20260713-002` · `RL-20260714-001` · `RL-20260826-002` · `RL-20261009-004`
+> **general** · config · 2 examples · ↩ `RL-20260506-004` · `RL-20251219-002` · `RL-20260608-001` · `RL-20260713-002` · `RL-20260714-001` · `RL-20260826-002` · `RL-20261009-004` · `RL-20261221-003`
 
 **📜 Rule**\
-Config values and config tests belong in the canonical schema/test locations and fail fast on invalid production input. Validate range bounds (percentages, retries, page sizes); update every `invalidConfiguration` fixture when a new required field is added; reset `process.env.NODE_ENV` mutations in `afterEach`. Predicate-style validators must honor return values. Decorator-time constants need a top-level `process.env` read. Conditionally required env vars extend the shared deployed-env `superRefine` required-fields list with a `requiredWhen` condition — never standalone checks that also fire in local dev — and values a feature needs once enabled are read with `getOrThrow`. Boolean `FF_*` flags parse strictly (`?.toLowerCase() === 'true'`, never `!!`), with a regression test that legacy carried-over values do not enable the flag. Date-shaped config is parsed and validated at startup — a comparison against an `Invalid Date` is false, so a typo silently flips the gate instead of failing — and a gate gets a named domain predicate rather than an inline comparison.
+Config values and config tests belong in the canonical schema/test locations and fail fast on invalid production input. Validate range bounds (percentages, retries, page sizes); update every `invalidConfiguration` fixture when a new required field is added; reset `process.env.NODE_ENV` mutations in `afterEach`. Predicate-style validators must honor return values. Decorator-time constants need a top-level `process.env` read. Conditionally required env vars extend the shared deployed-env `superRefine` required-fields list with a `requiredWhen` condition — never standalone checks that also fire in local dev — and values a feature needs once enabled are read with `getOrThrow`. Boolean `FF_*` flags parse strictly (`?.toLowerCase() === 'true'`, never `!!`), with a regression test that legacy carried-over values do not enable the flag. Date-shaped config is parsed and validated at startup — a comparison against an `Invalid Date` is false, so a typo silently flips the gate instead of failing — and a gate gets a named domain predicate rather than an inline comparison. Keys that an always-loaded module reads at construction are required in every environment, with a case for a missing and an empty value.
 
 **✅ Check**\
 > Does config validation fail at startup?
 
 <details>
-<summary><strong>💡 Example</strong> — <code>examples/configuration.md</code> § <em>config-02-conditionally-required-env-vars-extend-the-deployed-env-required-list</em></summary>
+<summary><strong>💡 Example 1 of 2</strong> — <code>examples/configuration.md</code> § <em>config-02-conditionally-required-env-vars-extend-the-deployed-env-required-list</em></summary>
 
 <br>
 
@@ -2677,6 +2677,37 @@ extendable list keeps every conditionally required var in one place,
 with per-field conditions and messages.
 
 <sub>Source: <a href="examples/configuration.md#config-02-conditionally-required-env-vars-extend-the-deployed-env-required-list">examples/configuration.md#config-02-conditionally-required-env-vars-extend-the-deployed-env-required-list</a></sub>
+
+</details>
+
+<details>
+<summary><strong>💡 Example 2 of 2</strong> — <code>examples/configuration.md</code> § <em>config-02-validation-requires-what-the-app-needs-to-start</em></summary>
+
+<br>
+
+**CONFIG-02 — Validation requires what the app needs to start**
+
+Source: PR #3996 (RL-20261221-003)
+
+### Avoid
+
+```ts
+// AuthModule always loads and calls getOrThrow in a constructor
+{ field: 'AUTH_CLIENT_ID', requiredWhen: isDeployed },
+```
+
+### Prefer
+
+```ts
+{ field: 'AUTH_CLIENT_ID' }, // required in every environment
+```
+
+### Why
+
+Otherwise a local start passes validation and then fails on one missing key after
+the other, without the list of what is needed.
+
+<sub>Source: <a href="examples/configuration.md#config-02-validation-requires-what-the-app-needs-to-start">examples/configuration.md#config-02-validation-requires-what-the-app-needs-to-start</a></sub>
 
 </details>
 
@@ -2993,7 +3024,7 @@ to. One anchor makes the image and startup the same by construction. Keep
 > **general** · performance · 3 examples · ↩ `RL-20260506-006` · `RL-20260603-001` · `RL-20260619-001` · `RL-20260626-001` · `RL-20260710-011` · `RL-20260723-005` · `RL-20260917-003` · `RL-20260925-001` · `RL-20261001-001` · `RL-20261002-007` · `RL-20261014-002` · `RL-20261116-004` · `RL-20261207-002` · `RL-20261208-007` · `RL-20261216-006`
 
 **📜 Rule**\
-Batch repeated DB/API work, cap user limits, and keep independent I/O parallel. `Promise.all` over independent items must use `allSettled` if one failure should not sink the page; likewise a selection added to an existing upstream query is gated to the requests that need it (GraphQL `@include`), so its failure cannot fail reads that worked before. Batched results are paired back to their inputs by id (a `Map`), never by array position. Remove event listeners (`res.once`, stream cleanup) to prevent leaks. Objects derived only from constructor-time config (Zod schemas, clients, compiled regexes) are built once in the constructor, not per request. Validate/filter request entries before spending shared external-API rate-limit budget on them. When an inner loop matches on a derived value, precompute it into a map keyed by that value instead of recomputing per candidate. Before parallelizing a chain of guards, check whether rejection order is load-bearing — it decides both what you pay for and which status the caller sees. To stay under an upstream rate limit, run independent calls in config-sized `Promise.all` batches (the shared `batched()` helper), not one at a time; a loop over a rate-limited third party may stay sequential when its callers already run in parallel and a comment at the loop names the limit. A performance change states its measured before and after in the PR description. A client's list that causes one upstream call per entry is deduplicated and bounded inside the service instead of rejected, and nothing about the full list is decided from the bounded part. Use `Promise.all` and let the job retry where a partial result would be stored as complete.
+Batch repeated DB/API work, cap user limits, and keep independent I/O parallel. `Promise.all` over independent items must use `allSettled` if one failure should not sink the page; likewise a selection added to an existing upstream query is gated to the requests that need it (GraphQL `@include`), so its failure cannot fail reads that worked before. Batched results are paired back to their inputs by id (a `Map`), not by array position; where input and result share no key, a repository test pins the order. Remove event listeners (`res.once`, stream cleanup) to prevent leaks. Objects derived only from constructor-time config (Zod schemas, clients, compiled regexes) are built once in the constructor, not per request. Validate/filter request entries before spending shared external-API rate-limit budget on them. When an inner loop matches on a derived value, precompute it into a map keyed by that value instead of recomputing per candidate. Before parallelizing a chain of guards, check whether rejection order is load-bearing — it decides both what you pay for and which status the caller sees. To stay under an upstream rate limit, run independent calls in config-sized `Promise.all` batches (the shared `batched()` helper), not one at a time; a loop over a rate-limited third party may stay sequential when its callers already run in parallel and a comment at the loop names the limit. A performance change states its measured before and after in the PR description. A client's list that causes one upstream call per entry is deduplicated and bounded inside the service instead of rejected, and nothing about the full list is decided from the bounded part. Use `Promise.all` and let the job retry where a partial result would be stored as complete.
 
 **✅ Check**\
 > Did I batch repeated DB/API work, cap user limits, and keep independent I/O parallel (in config-sized batches where an upstream rate-limits), without one part's failure sinking the rest?
@@ -3536,10 +3567,10 @@ Implementation-selection changes (provider, mapper, datasource) need full-pipeli
 <a id="test-08"></a>
 ### `TEST-08` Test names match assertions
 
-> **general** · tests · 5 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002` · `RL-20261120-004` · `RL-20261207-003` · `RL-20261214-002`
+> **general** · tests · 5 examples · ↩ `RL-20260602-005` · `RL-20260615-002` · `RL-20260702-001` · `RL-20260729-001` · `RL-20260812-001` · `RL-20260907-001` · `RL-20260923-001` · `RL-20260928-003` · `RL-20261002-009` · `RL-20261014-003` · `RL-20261014-008` · `RL-20261113-011` · `RL-20261118-002` · `RL-20261120-004` · `RL-20261207-003` · `RL-20261214-002` · `RL-20261221-005`
 
 **📜 Rule**\
-Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call. A test for an error path proves that the request reached that path, because an earlier incomplete mock can produce the same status. A `not.toHaveBeenCalled` proves something only if the request could have reached that call, and `toHaveBeenCalledBefore` compares only the first calls. Where a test proves which row, chain or source was used, every candidate has its own value.
+Test descriptions and generated data reflect the actual assertion: `it('should return false when there is no source swap')` not `'when bridging to a different chain'`. Avoid redundant `expect(success).toBe(true); if (success) { ... }`. Fixture values reflect domain semantics even when unasserted — an admin's `invitedBy` is `null`, not a random int. Test helpers are named after the state they produce (`createActiveMember` vs `createPendingMember`), with the same terminology used across specs. Invalid-input fixtures are invalid by construction (a literal or constructive generator), never a random sample that is only usually invalid. Removing a key from a schema does not fail specs that still set it — a stripping parser silently drops it — so grep the old key across specs and fixtures as part of the removal. A negative invariant is asserted negatively and over the whole collection, never by positively asserting some other value at index 0. Test data derives from the source of truth, except when that constant is what the test pins — then the cases are written out literally, with a comment saying why. A test named for a path (a cache hit, a flag-on branch) asserts the precondition that puts it there, with fake clocks set before fixtures that stamp time. When an assertion is about a field, pin that field in the fixture (`.with('flag', true)`) instead of asserting back whatever faker generated; a scenario that needs a value the test configuration randomizes pins it in its config override. `toBeDefined()` on a result does not prove a write: assert the exact result and the call. A test for an error path proves that the request reached that path, because an earlier incomplete mock can produce the same status. A `not.toHaveBeenCalled` proves something only if the request could have reached that call, and `toHaveBeenCalledBefore` compares only the first calls. Where a test proves which row, chain or source was used, every candidate has its own value. An upstream mock that matches by URL alone does not prove what was sent: assert the parameters.
 
 **✅ Check**\
 > Do test names, fixtures, and generated data match the assertions and the domain semantics?
@@ -3752,16 +3783,16 @@ the one thing the test should prove.
 <a id="test-09"></a>
 ### `TEST-09` Cover edges and determinism
 
-> **general** · tests · 3 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002` · `RL-20261123-002` · `RL-20261204-001` · `RL-20261204-002` · `RL-20261208-001` · `RL-20261216-005`
+> **general** · tests · 4 examples · ↩ `RL-20260123-001` · `RL-20260113-001` · `RL-20251223-002` · `RL-20260615-004` · `RL-20260717-004` · `RL-20251208-003` · `RL-20260810-002` · `RL-20260916-001` · `RL-20260928-004` · `RL-20261009-004` · `RL-20261009-013` · `RL-20261009-015` · `RL-20261014-001` · `RL-20261026-001` · `RL-20261026-007` · `RL-20261113-001` · `RL-20261113-005` · `RL-20261118-001` · `RL-20261119-002` · `RL-20261123-002` · `RL-20261204-001` · `RL-20261204-002` · `RL-20261208-001` · `RL-20261216-005` · `RL-20261221-004` · `RL-20261221-006`
 
 **📜 Rule**\
-Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first. A comparison with a boundary has a case exactly on it. A changed query param is tested with a missing and an invalid value. When one of two overlapping checks is removed, the one that stays gets its own case.
+Edge cases, observability calls, cache invalidation branches, production/default config branches, and deterministic ordering need tests when they are part of the behavior. Cache-invalidation tests pair every cleared-cache assertion with a negative assertion that unrelated caches stay untouched. Merge/dedup precedence tests use distinct objects sharing the same key — identical objects pass under either precedence. Behavior added to one method of a sibling set (`get`/`post`/`delete`) is covered on every sibling, and specs written for an approach abandoned during review are deleted rather than left to pass vacuously. Every gate, scoping filter or safety setting, including a widened gated list (versions, chains, providers) and a framework option read as metadata (`@Processor({ maxStalledCount: 0 })`, a queue's global concurrency), has a case that fails when it is removed — the negative case proving it still rejects, a second owner in a per-owner fixture — not only the positive one. Each factor gets its own case changing exactly that input (`it.each` over the field that differs), so a broken factor cannot hide behind another. A concurrency test proves a call is blocked by observing the lock wait (`pg_stat_activity`), not by a fixed sleep. A claim about upstream behaviour is settled against the host the deployed service resolves (in-cluster), not a curl against the public edge. A check over a list has a case where the bad item is not the first. A comparison with a boundary has a case exactly on it. A changed query param is tested with a missing and an invalid value. When one of two overlapping checks is removed, the one that stays gets its own case. Each write path to an encrypted column has a case whose mock returns a distinct ciphertext, because a passthrough mock hides plaintext.
 
 **✅ Check**\
 > Do tests cover edge cases, side effects, and deterministic behavior, and does every gate, filter or safety setting have a case that fails without it?
 
 <details>
-<summary><strong>💡 Example 1 of 3</strong> — <code>examples/testing.md</code> § <em>test-09-cover-the-negative-paths-around-safety-critical-extraction</em></summary>
+<summary><strong>💡 Example 1 of 4</strong> — <code>examples/testing.md</code> § <em>test-09-cover-the-negative-paths-around-safety-critical-extraction</em></summary>
 
 <br>
 
@@ -3805,7 +3836,7 @@ noise.
 </details>
 
 <details>
-<summary><strong>💡 Example 2 of 3</strong> — <code>examples/testing.md</code> § <em>test-09-prove-a-lock-wait-by-observing-it-not-by-sleeping</em></summary>
+<summary><strong>💡 Example 2 of 4</strong> — <code>examples/testing.md</code> § <em>test-09-prove-a-lock-wait-by-observing-it-not-by-sleeping</em></summary>
 
 <br>
 
@@ -3854,7 +3885,7 @@ asserts the lock wait itself.
 </details>
 
 <details>
-<summary><strong>💡 Example 3 of 3</strong> — <code>examples/testing.md</code> § <em>test-09-a-sum-test-needs-values-that-float-gets-wrong</em></summary>
+<summary><strong>💡 Example 3 of 4</strong> — <code>examples/testing.md</code> § <em>test-09-a-sum-test-needs-values-that-float-gets-wrong</em></summary>
 
 <br>
 
@@ -3880,6 +3911,41 @@ expect(sumFiat(['0.1', '0.2'])).toBe('0.3');
 fails when the exact sum is replaced by a float one.
 
 <sub>Source: <a href="examples/testing.md#test-09-a-sum-test-needs-values-that-float-gets-wrong">examples/testing.md#test-09-a-sum-test-needs-values-that-float-gets-wrong</a></sub>
+
+</details>
+
+<details>
+<summary><strong>💡 Example 4 of 4</strong> — <code>examples/testing.md</code> § <em>test-09-a-passthrough-mock-cannot-prove-encryption</em></summary>
+
+<br>
+
+**TEST-09 — A passthrough mock cannot prove encryption**
+
+Source: PR #3956 (RL-20261221-006)
+
+### Avoid
+
+```ts
+encryption.encryptName.mockImplementation((name) => Promise.resolve(name));
+// ...
+expect(row.name).toBe(name);
+```
+
+### Prefer
+
+```ts
+const ciphertext = `kms:v1:${faker.string.alphanumeric(16)}`;
+encryption.encryptName.mockResolvedValue(ciphertext);
+// ...
+expect(row.name).toBe(ciphertext);
+```
+
+### Why
+
+When plaintext and ciphertext are equal, a write that skips the encryption passes.
+Repeat the case for every insert and update path.
+
+<sub>Source: <a href="examples/testing.md#test-09-a-passthrough-mock-cannot-prove-encryption">examples/testing.md#test-09-a-passthrough-mock-cannot-prove-encryption</a></sub>
 
 </details>
 
@@ -4090,7 +4156,7 @@ Redirect and callback targets are strictly validated for protocol, domain, crede
 <a id="sec-02"></a>
 ### `SEC-02` Bounded sensitive fields
 
-> **general** · security · 3 examples · ↩ `RL-20251219-001` · `RL-20260604-003` · `RL-20261016-010` · `RL-20261019-006` · `RL-20261208-004`
+> **general** · security · 3 examples · ↩ `RL-20251219-001` · `RL-20260604-003` · `RL-20261016-010` · `RL-20261019-006` · `RL-20261208-004` · `RL-20261221-006`
 
 **📜 Rule**\
 Secrets, unverified payloads, encrypted material, and sensitive response fields are bounded and explicitly selected. Job IDs and externally exposed IDs are random UUIDs, not sequential. Filenames in shared object stores include a uniqueness suffix beyond a timestamp. Predicates that use `if (a && !a.flag)` must model the "doesn't exist" branch explicitly. Flags that persist request payloads to external/third-party services default to the least-retentive option (`save_if_fails`, not `save: true`). User-submitted rows are bounded in count and lifetime: a table whose rows serve a purpose that ends ships with its pruning.
@@ -4577,10 +4643,10 @@ client that the item does not exist.
 <a id="tx-01"></a>
 ### `TX-01` Decode what the transaction executes
 
-> transactions · 1 example · ↩ `RL-20261026-005` · `RL-20261120-001` · `RL-20261207-006`
+> transactions · 1 example · ↩ `RL-20261026-005` · `RL-20261120-001` · `RL-20261207-006` · `RL-20261218-001`
 
 **📜 Rule**\
-A decoded call counts as a transaction's effect only when the transaction performs it: unpack a MultiSend batch only when the Safe delegatecalls an official MultiSend or MultiSendCallOnly deployment (`getAllMultiSendDeployments`), and never decide by the calldata selector alone. Specs build that exact outer operation and target. A batch is decoded completely or rejected as invalid input: re-encode the result and compare it byte for byte, before any step classifies the batch. An empty or truncated batch is not a harmless one. A hash named in calldata (`approveHash`) is compared with the hash computed from the transaction it stands for before anything is stored under it.
+A decoded call counts as a transaction's effect only when the transaction performs it: unpack a MultiSend batch only when the Safe delegatecalls an official MultiSend or MultiSendCallOnly deployment (`getAllMultiSendDeployments`), and never decide by the calldata selector alone. Specs build that exact outer operation and target. A batch is decoded completely or rejected as invalid input: re-encode the result and compare it byte for byte, before any step classifies the batch. An empty or truncated batch is not a harmless one. A hash named in calldata (`approveHash`) is compared with the hash computed from the transaction it stands for before anything is stored under it. A value that the Safe signed (a recipient) is shown from the decoded calldata; a third party's status API fills only status fields.
 
 **✅ Check**\
 > Does code that reads a queued or executed transaction's effect check its operation and target against official deployments, not only the calldata selector, and does it reject a batch that does not decode completely?
@@ -4630,7 +4696,7 @@ on a part of the batch, while the whole batch is what gets executed.
 > resilience · 5 examples · ↩ `RL-20251215-002` · `RL-20260626-002` · `RL-20260818-001` · `RL-20260917-002` · `RL-20260924-001` · `RL-20261016-003` · `RL-20261113-008` · `RL-20261118-003`
 
 **📜 Rule**\
-Circuit breakers, retries, and rate limiters classify failures intentionally (include network/timeout errors, not only HTTP 5xx); scope policy keys per-service (hostname or service base URL), not per full URL; do not record policy-blocked attempts as policy failures; distinguish absolute timestamps from durations in stale-cleanup math; and keep the error type observed by callers consistent regardless of whether the policy path is taken. When adding a throwing call inside an existing try/catch, extend the catch's rethrow list so intentional domain errors (e.g. `LimitReachedError` → 429) are not re-wrapped into 5xx. Fail-open plus a manual recovery path is two mechanisms for one job: a non-blocking automation fails loudly instead, and removing the recovery path means revisiting the fail-open. A caller that compensates needs "rejected" separated from "outcome unknown"; one error funnel per layer serves callers that only fail, not callers that undo. Trip and recovery thresholds are asymmetric on purpose: HALF_OPEN closes only after the full consecutive-success threshold, never the reduced reopen threshold — check the failure rates upstreams actually show before retuning either. Every outbound call is bounded by a timeout, scripts included, and one layer owns retries: an SDK client called from a retrying job sets `maxAttempts: 1` (the SES client precedent). Once the main write is committed, a failing follow-up step is logged and the created id is still returned, since a 5xx invites a duplicate; a step that can be retried is idempotent, and an item counts as done only after its write succeeded.
+Circuit breakers, retries, and rate limiters classify failures intentionally (include network/timeout errors, not only HTTP 5xx); scope policy keys per-service (hostname or service base URL), not per full URL; do not record policy-blocked attempts as policy failures; distinguish absolute timestamps from durations in stale-cleanup math; and keep the error type observed by callers consistent regardless of whether the policy path is taken. When adding a throwing call inside an existing try/catch, extend the catch's rethrow list so intentional domain errors (e.g. `LimitReachedError` → 429) are not re-wrapped into 5xx. Fail-open plus a manual recovery path is two mechanisms for one job: a non-blocking automation fails loudly instead, and removing the recovery path means revisiting the fail-open. A caller that compensates needs "rejected" separated from "outcome unknown": only a 4xx answer releases a reservation, while a timeout, a 5xx or an unreadable 2xx keeps it; one error funnel per layer serves callers that only fail, not callers that undo. Trip and recovery thresholds are asymmetric on purpose: HALF_OPEN closes only after the full consecutive-success threshold, never the reduced reopen threshold — check the failure rates upstreams actually show before retuning either. Every outbound call is bounded by a timeout, scripts included, and one layer owns retries: an SDK client called from a retrying job sets `maxAttempts: 1` (the SES client precedent). Once the main write is committed, a failing follow-up step is logged and the created id is still returned, since a 5xx invites a duplicate; a step that can be retried is idempotent, and an item counts as done only after its write succeeded.
 
 **✅ Check**\
 > For new resilience code: did I list the failure types I count, scope the key per-service, leave blocked-by-policy out of the failure counter, and make sure the policy-on path throws the same error type as the policy-off path?
