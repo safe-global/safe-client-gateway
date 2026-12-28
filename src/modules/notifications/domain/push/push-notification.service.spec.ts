@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker';
 import type { Job } from 'bullmq';
 import type { Address, Hash } from 'viem';
 import type { MockedObject } from 'vitest';
+import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { JobType } from '#/datasources/job-queue/types/job-types';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { pageBuilder } from '#/domain/entities/__tests__/page.builder';
@@ -86,9 +87,19 @@ function createSafe(
 
 describe('PushNotificationService (Unit)', () => {
   let service: PushNotificationService;
+  const maxEarlySubscriberLookups = faker.number.int({ min: 1, max: 5 });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    const configurationService = new FakeConfigurationService();
+    configurationService.set(
+      'pushNotifications.subscriberLookupTimeoutMilliseconds',
+      faker.number.int({ min: 10, max: 50 }),
+    );
+    configurationService.set(
+      'pushNotifications.maxEarlySubscriberLookups',
+      maxEarlySubscriberLookups,
+    );
 
     service = new PushNotificationService(
       mockJobQueueService,
@@ -97,10 +108,128 @@ describe('PushNotificationService (Unit)', () => {
       mockDelegatesRepository,
       mockMessagesRepository,
       mockNotificationsRepository,
+      configurationService,
     );
   });
 
   describe('enqueueEvent', () => {
+    beforeEach(() => {
+      mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+        createSubscriber(),
+      ]);
+    });
+
+    it.each([
+      [
+        'fails',
+        (): Promise<never> => Promise.reject(new Error(faker.lorem.sentence())),
+      ],
+      ['takes too long', (): Promise<never> => new Promise(() => {})],
+    ])(
+      'should log and still queue the job if the subscriber lookup %s',
+      async (_, lookup) => {
+        const event = incomingTokenEventBuilder().build();
+        mockNotificationsRepository.getSubscribersBySafe.mockImplementation(
+          lookup,
+        );
+
+        await service.enqueueEvent(event);
+
+        expect(mockLoggingService.warn).toHaveBeenCalledWith({
+          type: LogType.NotificationError,
+          event: expect.stringContaining('Failed to look up subscribers'),
+          chainId: event.chainId,
+          safeAddress: event.address,
+        });
+        expect(mockJobQueueService.addJob).toHaveBeenCalledWith(
+          JobType.PUSH_NOTIFICATION_EVENT,
+          { event },
+        );
+      },
+    );
+
+    it('should queue the job without a lookup while all places are taken', async () => {
+      const lookups = Array.from({ length: maxEarlySubscriberLookups }, () =>
+        Promise.withResolvers<Array<ReturnType<typeof createSubscriber>>>(),
+      );
+      for (const { promise } of lookups) {
+        mockNotificationsRepository.getSubscribersBySafe.mockReturnValueOnce(
+          promise,
+        );
+      }
+      // Each stops waiting, but its lookup goes on
+      await Promise.all(
+        lookups.map(() =>
+          service.enqueueEvent(incomingTokenEventBuilder().build()),
+        ),
+      );
+      const event = incomingTokenEventBuilder().build();
+
+      await service.enqueueEvent(event);
+
+      expect(
+        mockNotificationsRepository.getSubscribersBySafe,
+      ).toHaveBeenCalledTimes(maxEarlySubscriberLookups);
+      expect(mockJobQueueService.addJob).toHaveBeenLastCalledWith(
+        JobType.PUSH_NOTIFICATION_EVENT,
+        { event },
+      );
+
+      lookups[0].resolve([]);
+      await lookups[0].promise;
+      await service.enqueueEvent(incomingTokenEventBuilder().build());
+
+      expect(
+        mockNotificationsRepository.getSubscribersBySafe,
+      ).toHaveBeenCalledTimes(maxEarlySubscriberLookups + 1);
+    });
+
+    it('should queue every job if more events arrive at once than there are places', async () => {
+      const events = Array.from({ length: maxEarlySubscriberLookups + 2 }, () =>
+        incomingTokenEventBuilder().build(),
+      );
+
+      await Promise.all(events.map((event) => service.enqueueEvent(event)));
+
+      expect(
+        mockNotificationsRepository.getSubscribersBySafe,
+      ).toHaveBeenCalledTimes(maxEarlySubscriberLookups);
+      expect(mockJobQueueService.addJob).toHaveBeenCalledTimes(events.length);
+    });
+
+    it.each([
+      ['at once', false],
+      ['after nobody waits for them any more', true],
+    ])('should free the places of lookups that fail %s', async (_, isLate) => {
+      const lookups = Array.from({ length: maxEarlySubscriberLookups }, () =>
+        Promise.withResolvers<never>(),
+      );
+      for (const { promise } of lookups) {
+        mockNotificationsRepository.getSubscribersBySafe.mockReturnValueOnce(
+          promise,
+        );
+      }
+      const enqueued = Promise.all(
+        lookups.map(() =>
+          service.enqueueEvent(incomingTokenEventBuilder().build()),
+        ),
+      );
+      if (isLate) {
+        await enqueued;
+      }
+      for (const { reject } of lookups) {
+        reject(new Error(faker.lorem.sentence()));
+      }
+      await enqueued;
+      await Promise.allSettled(lookups.map(({ promise }) => promise));
+
+      await service.enqueueEvent(incomingTokenEventBuilder().build());
+
+      expect(
+        mockNotificationsRepository.getSubscribersBySafe,
+      ).toHaveBeenCalledTimes(maxEarlySubscriberLookups + 1);
+    });
+
     it('should call addJob with PUSH_NOTIFICATION_EVENT and the event', async () => {
       const event = incomingTokenEventBuilder().build();
       mockJobQueueService.addJob.mockResolvedValue({} as Job);
