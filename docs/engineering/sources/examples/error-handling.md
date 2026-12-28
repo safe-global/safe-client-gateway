@@ -171,3 +171,30 @@ await expect(target.create(request)).rejects.toThrow(new ForbiddenException());
 The message tells a caller who may not belong to the workspace which Safes
 it holds. The status already says "not allowed"; naming the failed check only
 helps someone probing resources they cannot see.
+
+## DATA-02 — A failed primary read wins over the fallback's 404
+
+Source: PR #3774 (RL-20261118-003)
+
+### Avoid
+
+```ts
+return await queue.get(id).catch(() => history.get(id)); // 404 when queue is down
+```
+
+### Prefer
+
+```ts
+try {
+  return await queue.get(id);
+} catch (queueError) {
+  return await history.get(id).catch((error) => {
+    throw isUnavailable(queueError) ? queueError : error; // 429 or 5xx
+  });
+}
+```
+
+### Why
+
+The queue may hold the item. Its failure means "unknown", and a 404 tells the
+client that the item does not exist.

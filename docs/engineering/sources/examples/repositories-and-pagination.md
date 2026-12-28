@@ -338,3 +338,29 @@ private isScopedToOwner(row: { chainId: string; owner: Address }, owner: OwnerRe
 The scoping rule is what stops one owner's rows showing up on another. Kept
 in one predicate, a fix to the comparison (casing, chain id) reaches every row
 type, and one set of tests covers it.
+
+## DB-02 — Completion is fenced by the claim it belongs to
+
+Source: PR #3756 (RL-20261113-006)
+
+### Avoid
+
+```ts
+await manager.update(Job, { id, status: 'RUNNING' }, { status: 'DONE' });
+```
+
+### Prefer
+
+```ts
+const { affected } = await manager.update(
+  Job,
+  { id, status: 'RUNNING', claimId },
+  { status: 'DONE' },
+);
+return affected === 1;
+```
+
+### Why
+
+After the lease expires another worker claims the row. Matching on the status
+alone lets the first worker complete a job that the second is still running.
