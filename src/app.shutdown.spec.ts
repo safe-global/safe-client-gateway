@@ -81,6 +81,11 @@ describe('limitShutdownTime', () => {
       expect(enableShutdownHooks).toHaveBeenCalledTimes(count);
       // Without a listener, development instances stop at once
       expect(listeners.has('SIGTERM')).toBe(!isDevelopment);
+      listeners.get('SIGTERM')?.();
+      vi.advanceTimersByTime(timeout - 1);
+      expect(process.exit).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(process.exit).toHaveBeenCalledTimes(count);
     },
   );
 });
