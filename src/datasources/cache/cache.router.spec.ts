@@ -481,6 +481,19 @@ describe('CacheRouter', () => {
     });
   });
 
+  describe('getNotificationSubscribersCacheKey', () => {
+    it('should not change, as two releases share it during a deploy', () => {
+      expect(
+        CacheRouter.getNotificationSubscribersCacheKey({
+          chainId: '1',
+          safeAddress: '0x0000000000000000000000000000000000000001',
+        }),
+      ).toBe(
+        '1_notification_subscribers_0x0000000000000000000000000000000000000001',
+      );
+    });
+  });
+
   describe('getSafeQueueDelegatesCacheKey', () => {
     const chainId = '1';
     const safeAddress = getAddress(faker.finance.ethereumAddress());

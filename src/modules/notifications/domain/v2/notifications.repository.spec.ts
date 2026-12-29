@@ -44,8 +44,19 @@ describe('NotificationsRepositoryV2', () => {
     getOrThrow: vi.fn(),
   } as MockedObject<ConfigService>;
 
+  // No clear is repeated or given up while a test runs
+  const defaultSettings: Record<string, number> = {
+    'pushNotifications.getSubscribersBySafeTtlMilliseconds': 60_000,
+    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 900_000,
+    'pushNotifications.clearSubscribersRetryDelayMilliseconds': 60_000,
+    'pushNotifications.clearSubscribersWaitMilliseconds': 1,
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
+    mockConfigService.getOrThrow.mockImplementation(
+      (key: string) => defaultSettings[key],
+    );
     cacheService = new FakeCacheService();
     notificationsRepository = new NotificationsRepositoryV2(
       mockPushNotificationsApi,
@@ -479,8 +490,14 @@ describe('NotificationsRepositoryV2', () => {
       const deviceId = faker.number.int({ min: 1 });
       mockEntityManager.findOne.mockResolvedValue({ id: deviceId });
       mockEntityManager.find.mockResolvedValue([]);
+      const deviceUuid = fakeUuid();
 
-      await notificationsRepository.deleteDevice(fakeUuid());
+      await notificationsRepository.deleteDevice(deviceUuid);
+
+      expect(mockEntityManager.findOne).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        expect.objectContaining({ where: { device_uuid: deviceUuid } }),
+      );
 
       expect(mockEntityManager.delete).toHaveBeenCalledExactlyOnceWith(
         NotificationDevice,
