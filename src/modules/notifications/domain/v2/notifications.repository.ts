@@ -31,11 +31,11 @@ import { NotificationDevice } from '#/modules/notifications/datasources/entities
 import { NotificationSubscription } from '#/modules/notifications/datasources/entities/notification-subscription.entity.db';
 import { NotificationSubscriptionNotificationType } from '#/modules/notifications/datasources/entities/notification-subscription-notification-type.entity.db';
 import { NotificationType } from '#/modules/notifications/datasources/entities/notification-type.entity.db';
-import type { ChainSafeAddress } from '#/modules/notifications/domain/v2/entities/chain-safe-address.entity';
 import type { UpsertSubscriptionsDto } from '#/modules/notifications/domain/v2/entities/upsert-subscriptions.dto.entity';
 import { RepeatedClears } from '#/modules/notifications/domain/v2/helpers/repeated-clears.helper';
 import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
 import type { NotificationTypeResponseDto } from '#/modules/notifications/routes/v2/entities/notification-type-response.dto.entity';
+import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe-address.entity';
 
 @Injectable()
 export class NotificationsRepositoryV2
@@ -186,7 +186,10 @@ export class NotificationsRepositoryV2
           // A new token is used for every Safe the device is subscribed to
           ...(device.isChanged
             ? await this.getSafesByDevice(entityManager, device.id)
-            : args.upsertSubscriptionsDto.safes),
+            : args.upsertSubscriptionsDto.safes.map(({ chainId, address }) => ({
+                chainId,
+                safeAddress: address,
+              }))),
         );
         return device.device_uuid;
       },
@@ -326,7 +329,7 @@ export class NotificationsRepositoryV2
     });
     return subscriptions.map((subscription) => ({
       chainId: subscription.chain_id,
-      address: subscription.safe_address,
+      safeAddress: subscription.safe_address,
     }));
   }
 
@@ -493,7 +496,10 @@ export class NotificationsRepositoryV2
         }
 
         await subscriptionRepository.remove(subscription);
-        changedSafes.push({ chainId: args.chainId, address: args.safeAddress });
+        changedSafes.push({
+          chainId: args.chainId,
+          safeAddress: args.safeAddress,
+        });
       },
     );
   }
@@ -544,7 +550,7 @@ export class NotificationsRepositoryV2
         changedSafes.push(
           ...subscriptions.map((subscription) => ({
             chainId: subscription.chain_id,
-            address: subscription.safe_address,
+            safeAddress: subscription.safe_address,
           })),
         );
       },
@@ -610,9 +616,10 @@ export class NotificationsRepositoryV2
   private async clearSubscribers(
     safes: ReadonlyArray<ChainSafeAddress>,
   ): Promise<void> {
-    const keys = safes.flatMap(({ chainId, address }) => {
+    const keys = safes.flatMap((safe) => {
+      const { chainId } = safe;
       // Rows and events have the checksummed address, a request may not
-      const safeAddress = getAddress(address);
+      const safeAddress = getAddress(safe.safeAddress);
       return [
         this.getSubscribersBySafeCacheKey({ chainId, safeAddress }),
         // The next release reads the subscribers from this key. Clearing it from

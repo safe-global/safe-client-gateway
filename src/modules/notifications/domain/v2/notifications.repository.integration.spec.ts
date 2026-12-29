@@ -27,13 +27,14 @@ import { NotificationSubscription } from '#/modules/notifications/datasources/en
 import { NotificationSubscriptionNotificationType } from '#/modules/notifications/datasources/entities/notification-subscription-notification-type.entity.db';
 import { NotificationType } from '#/modules/notifications/datasources/entities/notification-type.entity.db';
 import { deleteAllSubscriptionsDtoBuilder } from '#/modules/notifications/domain/v2/entities/__tests__/delete-all-subscriptions.dto.builder';
-import type { ChainSafeAddress } from '#/modules/notifications/domain/v2/entities/chain-safe-address.entity';
 import { NotificationType as NotificationTypeEnum } from '#/modules/notifications/domain/v2/entities/notification.entity';
 import type { UpsertSubscriptionsDto } from '#/modules/notifications/domain/v2/entities/upsert-subscriptions.dto.entity';
 import { NotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository';
 import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
 import { upsertSubscriptionsDtoBuilder } from '#/modules/notifications/routes/v2/entities/__tests__/upsert-subscriptions.dto.builder';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
+
+type SubscribedSafe = UpsertSubscriptionsDto['safes'][number];
 
 describe('NotificationsRepositoryV2', () => {
   const mockLoggingService = {
@@ -263,14 +264,14 @@ describe('NotificationsRepositoryV2', () => {
     await truncateTables();
   });
 
-  function getNextCacheKey(safe: ChainSafeAddress): string {
+  function getNextCacheKey(safe: SubscribedSafe): string {
     return CacheRouter.getNotificationSubscribersCacheKey({
       chainId: safe.chainId,
       safeAddress: safe.address,
     });
   }
 
-  function countSubscriptions(safe: ChainSafeAddress): Promise<number> {
+  function countSubscriptions(safe: SubscribedSafe): Promise<number> {
     return dataSource.getRepository(NotificationSubscription).countBy({
       chain_id: safe.chainId,
       safe_address: safe.address,
@@ -280,7 +281,7 @@ describe('NotificationsRepositoryV2', () => {
   describe('the cache key of the next release', () => {
     async function subscribe(): Promise<{
       deviceUuid: UUID;
-      safe: ChainSafeAddress;
+      safe: SubscribedSafe;
     }> {
       const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
       await notificationsRepositoryService.upsertSubscriptions({
@@ -296,7 +297,7 @@ describe('NotificationsRepositoryV2', () => {
     describe.each([
       [
         'deleteSubscription',
-        (deviceUuid: UUID, safe: ChainSafeAddress): Promise<void> =>
+        (deviceUuid: UUID, safe: SubscribedSafe): Promise<void> =>
           notificationsRepositoryService.deleteSubscription({
             deviceUuid,
             chainId: safe.chainId,
@@ -305,7 +306,7 @@ describe('NotificationsRepositoryV2', () => {
       ],
       [
         'deleteAllSubscriptions',
-        (deviceUuid: UUID, safe: ChainSafeAddress): Promise<void> =>
+        (deviceUuid: UUID, safe: SubscribedSafe): Promise<void> =>
           notificationsRepositoryService.deleteAllSubscriptions({
             subscriptions: [
               { deviceUuid, chainId: safe.chainId, safeAddress: safe.address },
@@ -420,7 +421,7 @@ describe('NotificationsRepositoryV2', () => {
   describe('clearing the cached subscribers', () => {
     const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
 
-    function getQueryCacheKey(safe: ChainSafeAddress): string {
+    function getQueryCacheKey(safe: SubscribedSafe): string {
       return CacheRouter.getOrnCacheKey(
         'getSubscribersBySafe',
         safe.chainId,
