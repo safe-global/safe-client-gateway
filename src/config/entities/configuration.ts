@@ -787,6 +787,13 @@ export default () => ({
       process.env.PUSH_NOTIFICATIONS_GET_SUBSCRIBERS_BY_SAFE_TTL_MILLISECONDS ||
       60 * 1_000
     ),
+    // How long a change to the subscribers waits for the cache to be cleared. It
+    // is stored by then, and a clear that fails is repeated in the background.
+    clearSubscribersWaitMilliseconds: 500,
+    clearSubscribersRetryDelayMilliseconds: 5_000,
+    // Longer than subscribers are cached in this and in the next release. A
+    // longer cache time extends it.
+    clearSubscribersGiveUpAfterMilliseconds: 15 * 60 * 1_000,
     oauth2TokenTtlBufferInSeconds: Number.parseInt(
       process.env.PUSH_NOTIFICATIONS_API_OAUTH2_TOKEN_TTL_BUFFER_IN_SECONDS ??
         `${120}`,
