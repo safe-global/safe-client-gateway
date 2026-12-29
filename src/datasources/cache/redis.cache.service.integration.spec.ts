@@ -308,6 +308,16 @@ describe('RedisCacheService', () => {
     expect(await redisClient.pTTL(invalidationKey)).toBeGreaterThan(0);
   });
 
+  it('Sends the source of a script only until Redis holds it', async () => {
+    await redisCacheService.deleteByKey(faker.string.uuid());
+    const evalScript = vi.spyOn(redisClient, 'eval');
+
+    await redisCacheService.deleteByKey(faker.string.uuid());
+
+    expect(evalScript).not.toHaveBeenCalled();
+    evalScript.mockRestore();
+  });
+
   it('Deletes requested together share one script call and settle on their own', async () => {
     const [present, missing, refused] = faker.helpers.multiple(
       () => faker.string.uuid(),

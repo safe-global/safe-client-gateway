@@ -228,6 +228,22 @@ describe('RedisCacheService', () => {
       });
     });
 
+    it('rejects every delete that shares a failed script', async () => {
+      const error = new Error(faker.lorem.sentence());
+      evalShaMock.mockRejectedValue(error);
+
+      const results = await Promise.allSettled(
+        faker.helpers
+          .multiple(() => faker.string.uuid(), { count: 3 })
+          .map((key) => target.deleteByKey(key)),
+      );
+
+      expect(evalShaMock).toHaveBeenCalledOnce();
+      expect(results).toEqual(
+        results.map(() => ({ status: 'rejected', reason: error })),
+      );
+    });
+
     it('sends the pending deletes before it closes the connection', async () => {
       const quit = vi.fn();
       Object.assign(redisClientMock, { quit });
