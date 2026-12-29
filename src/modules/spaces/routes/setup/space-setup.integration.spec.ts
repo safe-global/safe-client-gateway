@@ -49,7 +49,10 @@ import { SPACE_SETUP_CHECKOUT_FAILED_MESSAGE } from '#/modules/spaces/domain/set
 import { ISpaceSetupApplier } from '#/modules/spaces/domain/setup/space-setup-applier.interface';
 import { SETUP_APPLY_LEASE_SECONDS } from '#/modules/spaces/domain/setup/space-setup-claim.rules';
 import { createSpaceSetupDtoBuilder } from '#/modules/spaces/routes/entities/__tests__/create-space-setup.dto.builder';
-import type { CreateSpaceSetupDto } from '#/modules/spaces/routes/entities/space-setup.dto.entity';
+import {
+  type CreateSpaceSetupDto,
+  SPACE_ID_RETURN_URL_PLACEHOLDER,
+} from '#/modules/spaces/routes/entities/space-setup.dto.entity';
 import { SpacesCreationRateLimitGuard } from '#/modules/spaces/routes/guards/spaces-creation-rate-limit.guard';
 import { emailInviteUserDtoBuilder } from '#/modules/spaces/routes/members/entities/__tests__/invite-user.dto.builder';
 import {
@@ -301,6 +304,61 @@ describe('Workspace setup', () => {
           });
         });
     });
+
+    it('hands the checkout the return URL, with the new Workspace id in it', async () => {
+      const accessToken = await signIn();
+      const plan = offerTrialPlan();
+      const returnUrl = `${new URL('/welcome/survey', postLoginRedirectUri)}?spaceId=${SPACE_ID_RETURN_URL_PLACEHOLDER}&sessionId={CHECKOUT_SESSION_ID}`;
+
+      const { body: created } = await postSetup(accessToken, {
+        ...setupBody(plan),
+        returnUrl,
+      }).expect(201);
+
+      expect(networkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: `${billingBaseUri}/api/v1/payment-links/${plan.id}/checkout`,
+          data: {
+            upstreamCustomerId: stripDashes(created.spaceId),
+            returnUrl: returnUrl.replace(
+              SPACE_ID_RETURN_URL_PLACEHOLDER,
+              created.spaceId,
+            ),
+          },
+        }),
+      );
+    });
+
+    it.each([
+      {
+        reason: 'relative',
+        status: 422,
+        returnUrl: (): string => '/welcome',
+      },
+      {
+        reason: 'over 2048 characters',
+        status: 422,
+        returnUrl: (): string =>
+          new URL(`/${'a'.repeat(2048)}`, postLoginRedirectUri).toString(),
+      },
+      {
+        reason: 'on another origin',
+        status: 400,
+        returnUrl: (): string => faker.internet.url(),
+      },
+    ])(
+      'answers $status to a return URL that is $reason, and writes nothing',
+      async ({ status, returnUrl }) => {
+        const accessToken = await signIn();
+
+        await postSetup(accessToken, {
+          ...setupBody(offerTrialPlan()),
+          returnUrl: returnUrl(),
+        }).expect(status);
+
+        await expect(countSpaces(accessToken)).resolves.toBe(0);
+      },
+    );
 
     it('stores the payload as one JSON blob, not in plaintext columns', async () => {
       const accessToken = await signIn();

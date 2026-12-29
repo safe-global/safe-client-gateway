@@ -182,13 +182,13 @@ Use the `NameSchema` family for short structured fields — a Safe name, a conta
 
 ### Redirects via allowlist
 
-**Rule:** Validate a redirect target's shape with `RedirectUrlSchema` (`src/validation/entities/schemas/redirect-url.schema.ts`) and then resolve it against a same-origin/allowlisted-domain check before use; never call `res.redirect(<user input>)`/`reply.redirect(<user input>)` with a value that skipped either step.
+**Rule:** Validate a redirect target's shape with `RedirectUrlSchema` — or `AbsoluteRedirectUrlSchema` where the target is required and absolute, such as a billing `returnUrl` — (`src/validation/entities/schemas/redirect-url.schema.ts`) and then resolve it against a same-origin/allowlisted-domain check before use; never call `res.redirect(<user input>)`/`reply.redirect(<user input>)` with a value that skipped either step.
 
 **Why:** an unvalidated or unchecked redirect target is an open-redirect vector — a link through this service's own domain that a phishing page can hide behind for legitimacy.
 
-**Canonical example:** `LogoutDtoSchema` (`src/modules/auth/routes/entities/logout.dto.entity.ts`) validates the request body's `redirect_url` with `RedirectUrlSchema`, which bounds its length and rejects control characters. `src/modules/auth/utils/auth-redirect.helper.ts`'s `resolveAndValidateRedirectUrl`/`isAllowedRedirectUrl` then resolve that value and require an exact origin match in production (or an explicit `auth.allowedRedirectDomain`, or a subdomain of it, over `https:` outside production), before `src/modules/auth/routes/auth.controller.ts`'s `logoutWithRedirect` passes the result to `res.redirect`.
+**Canonical example:** `LogoutDtoSchema` (`src/modules/auth/routes/entities/logout.dto.entity.ts`) validates the request body's `redirect_url` with `RedirectUrlSchema`, which bounds its length and rejects control characters. `src/modules/auth/utils/auth-redirect.helper.ts`'s `resolveAndValidateRedirectUrl`/`isAllowedRedirectUrl` then resolve that value and require an exact match with the origin of `auth.postLoginRedirectUri` (outside production, when `auth.allowedRedirectDomain` is set, the target must instead be on that domain or a subdomain of it, over `https:` and without an explicit port), before `src/modules/auth/routes/auth.controller.ts`'s `logoutWithRedirect` passes the result to `res.redirect`.
 
-Outside production, the same allowlist also accepts `localhost`/`127.0.0.1`/`[::1]` over plain `http:` — the RFC 8252 loopback exception that lets a local frontend authenticate against a deployed environment — but only for those exact hostnames, and never in production.
+Outside production, when `auth.allowedRedirectDomain` is set, the same allowlist also accepts `localhost`/`127.0.0.1`/`[::1]` over `http:` or `https:` — the RFC 8252 loopback exception that lets a local frontend authenticate against a deployed environment — but only for those exact hostnames, and never in production.
 
 ### Domain freshness in verifiers
 

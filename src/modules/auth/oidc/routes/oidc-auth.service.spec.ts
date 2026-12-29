@@ -888,7 +888,7 @@ describe('OidcAuthService', () => {
 
       expect(() => target.createOidcAuthorizationRequest(path)).toThrow(
         new HttpExceptionNoLog(
-          'redirect_url exceeds max length',
+          'Redirect URL exceeds max length',
           HttpStatus.BAD_REQUEST,
           'Bad Request',
         ),

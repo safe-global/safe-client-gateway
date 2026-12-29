@@ -23,6 +23,7 @@ import {
   InviteUserSchema,
 } from '#/modules/users/domain/entities/invite-user.entity';
 import { OpaqueIdSchema } from '#/validation/entities/schemas/opaque-id.schema';
+import { AbsoluteRedirectUrlSchema } from '#/validation/entities/schemas/redirect-url.schema';
 
 /** Replaced in `returnUrl` with the Workspace id; it survives URL validation only in the query. */
 export const SPACE_ID_RETURN_URL_PLACEHOLDER = '{SPACE_ID}';
@@ -34,7 +35,7 @@ export const CreateSpaceSetupSchema = z.object({
   addressBookItems: z.array(AddressBookItemSchema),
   invites: z.array(InviteUserSchema),
   survey: SpaceSetupSurveySchema.nullable(),
-  returnUrl: z.url(),
+  returnUrl: AbsoluteRedirectUrlSchema,
 });
 
 export const SPACE_SETUP_STATUS_DTO_VALUES = ['pending', 'applied'] as const;
