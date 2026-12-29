@@ -32,6 +32,8 @@ import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction
  */
 @Injectable()
 export class SafeCallVerifier {
+  private static readonly MAX_LOGGED_REASON_LENGTH = 200;
+
   private readonly timeoutMs: number;
 
   constructor(
@@ -64,12 +66,22 @@ export class SafeCallVerifier {
     const signal = AbortSignal.timeout(this.timeoutMs);
     try {
       // Read first: at worst a call is held under an earlier nonce, never under a later one.
-      const nonce = await this.getNonce(client, args.safe, signal);
+      const nonce = this.isRecovery(args)
+        ? null
+        : await this.getNonce(client, args.safe, signal);
       await this.assertExecutes(client, args, signal);
       return { safe: args.safe, nonce };
     } catch (error) {
       throw this.toDenial(args, error);
     }
+  }
+
+  /** Only a recovery goes to a module, neither the Safe nor a MultiSend. */
+  private isRecovery(args: { safe: Address; to: Address; data: Hex }): boolean {
+    return (
+      args.to !== args.safe &&
+      !this.relayTransactionHelper.isMultiSend(args.data)
+    );
   }
 
   private async getNonce(
@@ -98,11 +110,12 @@ export class SafeCallVerifier {
     // No `account`: the zero address can never be an owner or a module, so
     // the call only succeeds on the authorization it carries.
     const result = await client.call({ to, data, requestOptions: { signal } });
+    if (result.data !== undefined) {
+      this.assertSucceeded(result.data, safeTxHash);
+      return;
+    }
     // A MultiSend, already known to be official, returns nothing.
-    if (
-      result.data !== undefined ||
-      this.relayTransactionHelper.isMultiSend(data)
-    ) {
+    if (this.relayTransactionHelper.isMultiSend(data)) {
       return;
     }
     // So does a due recovery, but also a module that ignores the call.
@@ -119,17 +132,53 @@ export class SafeCallVerifier {
     }
   }
 
+  /** A Safe can catch the failure of its transaction and return `false`. */
+  private assertSucceeded(data: Hex, safeTxHash?: Hex): void {
+    const isSuccess = decodeFunctionResult({
+      abi: safeAbi,
+      functionName: 'execTransaction',
+      data,
+    });
+    if (!isSuccess) {
+      throw new RelaySimulationFailedError(
+        safeTxHash,
+        'Safe transaction fails',
+      );
+    }
+  }
+
   private toDenial(
     args: { chainId: string; to: Address; safeTxHash?: Hex },
     error: unknown,
   ): RelaySimulationFailedError | RelayVerificationUnavailableError {
     const denial = this.toSimulationFailure(args.safeTxHash, error);
+    const reason =
+      denial?.reason?.slice(0, SafeCallVerifier.MAX_LOGGED_REASON_LENGTH) ??
+      SafeCallVerifier.describe(error);
     this.loggingService.warn({
       type: LogType.TxRelayEligibility,
-      // The error's name only: its message can include the RPC URL and the calldata.
-      message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: ${denial?.reason ?? asError(error).name}`,
+      message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: ${reason}`,
     });
     return denial ?? new RelayVerificationUnavailableError();
+  }
+
+  /** Without any message: it can include the RPC URL and the calldata. */
+  private static describe(error: unknown): string {
+    const { name } = asError(error);
+    if (!(error instanceof BaseError)) {
+      return name;
+    }
+    const cause = asError(
+      error.walk(
+        (wrapped) =>
+          wrapped instanceof BaseError && !(wrapped.cause instanceof BaseError),
+      ),
+    ).name;
+    const response = error.walk(
+      (wrapped) =>
+        (wrapped as { status?: number } | null)?.status !== undefined,
+    ) as { status?: number } | null;
+    return `${name}, cause ${cause}, status ${response?.status ?? 'none'}`;
   }
 
   /** `null` when the error does not tell whether the call would execute. */
