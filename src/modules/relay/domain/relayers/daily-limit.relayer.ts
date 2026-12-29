@@ -53,6 +53,16 @@ export class DailyLimitRelayer implements IRelayer {
     const { safe, addresses } =
       await this.limitAddressesMapper.resolveTarget(args);
 
+    const limits = addresses.map((address) => ({
+      address,
+      limit: this.limit,
+    }));
+    await this.sponsoredRelayLimiter.assertWithinLimits({
+      chainId: args.chainId,
+      safe,
+      limits,
+    });
+
     // No Safe exists yet for a Safe creation or a signer deployment.
     const authorization =
       safe === null
@@ -63,10 +73,7 @@ export class DailyLimitRelayer implements IRelayer {
       {
         chainId: args.chainId,
         authorization,
-        limits: addresses.map((address) => ({
-          address,
-          limit: this.limit,
-        })),
+        limits,
         windowSeconds: this.ttlSeconds,
       },
       () =>

@@ -825,10 +825,11 @@ export class CacheRouter {
   static getRelayInProgressCacheDir(args: {
     chainId: string;
     safe: Address;
-    nonce: bigint;
+    /** `null` for a recovery, which does not use the Safe's nonce. */
+    nonce: bigint | null;
   }): CacheDir {
     return new CacheDir(
-      `${args.chainId}_${CacheRouter.RELAY_IN_PROGRESS_KEY}_${args.safe}_${args.nonce}`,
+      `${args.chainId}_${CacheRouter.RELAY_IN_PROGRESS_KEY}_${args.safe}_${args.nonce ?? 'recovery'}`,
       '',
     );
   }

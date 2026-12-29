@@ -8,6 +8,7 @@ import { ApiProperty } from '@nestjs/swagger';
 export const RELAY_ERROR_CODES = [
   'SIMULATION_FAILED',
   'INDETERMINATE_SIMULATION',
+  'MAX_GAS_LIMIT_EXCEEDED',
 ] as const;
 export type RelayErrorCode = (typeof RELAY_ERROR_CODES)[number];
 

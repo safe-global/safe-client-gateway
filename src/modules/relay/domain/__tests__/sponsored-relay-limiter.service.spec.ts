@@ -622,6 +622,15 @@ describe('SponsoredRelayLimiter', () => {
       );
     }
 
+    function getInProgress(authorization: {
+      safe: Address;
+      nonce: bigint;
+    }): Promise<string | null> {
+      return cacheService.hGet(
+        CacheRouter.getRelayInProgressCacheDir({ chainId, ...authorization }),
+      );
+    }
+
     it('is refused while a relay for the same nonce is in progress', async () => {
       const target = createTarget();
       const reservation = safeReservation();
@@ -680,8 +689,45 @@ describe('SponsoredRelayLimiter', () => {
       await expect(
         target.relayWithinLimits(reservation, relay),
       ).rejects.toThrow(DataSourceError);
+      // Deleted, so that the retry holds the nonce for the full time.
+      await expect(
+        getInProgress(reservation.authorization),
+      ).resolves.toBeNull();
       await expect(target.relayWithinLimits(reservation, relay)).resolves.toBe(
         taskId,
+      );
+    });
+
+    it('keeps holding the nonce when the relay may have been sent', async () => {
+      const target = createTarget();
+      const reservation = safeReservation();
+      // The relay API reports a timeout or a lost connection as a 503.
+      const error = new DataSourceError(faker.lorem.sentence(), 503);
+
+      await expect(
+        target.relayWithinLimits(reservation, vi.fn().mockRejectedValue(error)),
+      ).rejects.toThrow(error);
+
+      await expect(
+        target.relayWithinLimits(reservation, vi.fn()),
+      ).rejects.toThrow(
+        new RelayAlreadyInProgressError(reservation.authorization.safe),
+      );
+    });
+
+    it('does not hold the nonce for a recovery, only a second recovery', async () => {
+      const target = createTarget();
+      const transaction = safeReservation(undefined, 3);
+      const { safe } = transaction.authorization;
+      const recovery = { ...transaction, authorization: { safe, nonce: null } };
+      const relay = vi.fn().mockResolvedValue(faker.string.uuid());
+
+      await target.relayWithinLimits(recovery, relay);
+      await target.relayWithinLimits(transaction, relay);
+
+      expect(relay).toHaveBeenCalledTimes(2);
+      await expect(target.relayWithinLimits(recovery, relay)).rejects.toThrow(
+        new RelayAlreadyInProgressError(safe),
       );
     });
 
@@ -694,13 +740,8 @@ describe('SponsoredRelayLimiter', () => {
       ).rejects.toThrow(new RelayLimitReachedError(safe, 0, 0));
 
       await expect(
-        cacheService.hGet(
-          CacheRouter.getRelayInProgressCacheDir({
-            chainId,
-            ...reservation.authorization,
-          }),
-        ),
-      ).resolves.toBe('0');
+        getInProgress(reservation.authorization),
+      ).resolves.toBeNull();
     });
 
     it('does not share its count with creations naming the Safe as an owner', async () => {
@@ -721,6 +762,109 @@ describe('SponsoredRelayLimiter', () => {
       await expect(
         target.getAddressCount({ chainId, address: safe }),
       ).resolves.toBe(0);
+    });
+  });
+
+  describe('assertWithinLimits', () => {
+    const targets = [
+      {
+        target: 'a Safe',
+        isOnSafe: true,
+        getSlot: CacheRouter.getRelayCacheDir,
+      },
+      {
+        target: 'no Safe',
+        isOnSafe: false,
+        getSlot: CacheRouter.getRelayCreationCacheDir,
+      },
+    ];
+
+    it.each(targets)(
+      'accepts a relay on $target below every limit, without reserving it',
+      async ({ isOnSafe }) => {
+        const address = fakeAddress();
+        const hIncrementIfBelow = vi.spyOn(cacheService, 'hIncrementIfBelow');
+
+        await expect(
+          createTarget().assertWithinLimits({
+            chainId,
+            safe: isOnSafe ? address : null,
+            limits: [{ address, limit: 1 }],
+          }),
+        ).resolves.toBeUndefined();
+
+        expect(hIncrementIfBelow).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(targets)(
+      'refuses a relay on $target when an address is at its limit',
+      async ({ isOnSafe, getSlot }) => {
+        const [first, second] = [fakeAddress(), fakeAddress()];
+        await cacheService.hIncrementIfBelow(
+          getSlot({ chainId, address: second }),
+          1,
+          windowSeconds,
+        );
+
+        await expect(
+          createTarget().assertWithinLimits({
+            chainId,
+            safe: isOnSafe ? first : null,
+            limits: [
+              { address: first, limit: 1 },
+              { address: second, limit: 1 },
+            ],
+          }),
+        ).rejects.toThrow(new RelayLimitReachedError(second, 1, 1));
+
+        expect(mockLoggingService.info).toHaveBeenCalledWith({
+          type: LogType.SponsoredRelayDenied,
+          chainId,
+          reason: SponsoredRelayDenialReason.AddressLimitReached,
+          address: second,
+          addressCount: 1,
+          addressLimit: 1,
+          chainCap,
+        });
+      },
+    );
+
+    it('refuses a relay once the chain cap is reached', async () => {
+      configurationService.set('relay.sponsorship.chainCap', 1);
+      const address = fakeAddress();
+      await cacheService.hIncrementIfBelow(
+        CacheRouter.getSponsoredRelaysCacheDir(chainId),
+        1,
+        windowSeconds,
+      );
+
+      await expect(
+        createTarget().assertWithinLimits({
+          chainId,
+          safe: address,
+          limits: [{ address, limit: 1 }],
+        }),
+      ).rejects.toThrow(new RelayLimitReachedError(address, 1, 1));
+    });
+
+    it('refuses every relay when sponsorship is disabled', async () => {
+      configurationService.set('relay.sponsorship.enabled', false);
+      const address = fakeAddress();
+
+      await expect(
+        createTarget().assertWithinLimits({
+          chainId,
+          safe: address,
+          limits: [{ address, limit: 1 }],
+        }),
+      ).rejects.toThrow(new RelayLimitReachedError(address, 0, 0));
+    });
+
+    it('refuses a relay that limits no address', async () => {
+      await expect(
+        createTarget().assertWithinLimits({ chainId, safe: null, limits: [] }),
+      ).rejects.toThrow(new InvalidTransferError());
     });
   });
 

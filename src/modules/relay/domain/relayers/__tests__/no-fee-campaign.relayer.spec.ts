@@ -267,6 +267,30 @@ describe('NoFeeCampaignRelayer', () => {
     ).resolves.toEqual({ remaining: limit, limit });
   });
 
+  it('refuses an address at its limit without verifying the call', async () => {
+    const target = createTarget();
+    const address = fakeAddress();
+    mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+      safe: address,
+      addresses: [address],
+    });
+    mockRelayApi.relay.mockResolvedValue(
+      rawify({ taskId: faker.string.uuid() }),
+    );
+    for (let i = 0; i < limit; i++) {
+      await target.relay(relayArgs);
+    }
+    mockSafeCallVerifier.verify.mockClear();
+    mockSafeCallVerifier.assertWithinGasLimit.mockClear();
+
+    await expect(target.relay(relayArgs)).rejects.toThrow(
+      new RelayLimitReachedError(address, limit, limit),
+    );
+
+    expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
+    expect(mockSafeCallVerifier.assertWithinGasLimit).not.toHaveBeenCalled();
+  });
+
   it('relays a call that acts on no existing Safe without verifying it', async () => {
     const target = createTarget();
     const address = fakeAddress();
@@ -355,8 +379,25 @@ describe('NoFeeCampaignRelayer', () => {
         new ExceedsMaxGasLimitError(gasLimit, BigInt(maxGasLimit)),
       );
 
+      expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
       expect(mockSafeCallVerifier.assertWithinGasLimit).not.toHaveBeenCalled();
       expect(mockRelayApi.relay).not.toHaveBeenCalled();
+    });
+
+    it('relays a call that declares exactly the maximum', async () => {
+      const target = createTarget();
+      const address = fakeAddress();
+      mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
+        safe: address,
+        addresses: [address],
+      });
+      mockRelayApi.relay.mockResolvedValue(
+        rawify({ taskId: faker.string.uuid() }),
+      );
+
+      await target.relay({ ...relayArgs, gasLimit: BigInt(maxGasLimit) });
+
+      expect(mockRelayApi.relay).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -373,6 +414,7 @@ describe('NoFeeCampaignRelayer', () => {
       new RelayLimitReachedError(address, 0, 0),
     );
 
+    expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
     expect(mockRelayApi.relay).not.toHaveBeenCalled();
     await expect(
       target.getRelaysRemaining({ chainId, address }),
@@ -400,6 +442,7 @@ describe('NoFeeCampaignRelayer', () => {
       await target.relay(relayArgs);
     }
     mockRelayApi.relay.mockClear();
+    mockSafeCallVerifier.verify.mockClear();
     const address = fakeAddress();
     mockLimitAddressesMapper.resolveTarget.mockResolvedValue({
       safe: address,
@@ -410,6 +453,7 @@ describe('NoFeeCampaignRelayer', () => {
       new RelayLimitReachedError(address, chainCap, chainCap),
     );
 
+    expect(mockSafeCallVerifier.verify).not.toHaveBeenCalled();
     expect(mockRelayApi.relay).not.toHaveBeenCalled();
     await expect(
       target.getRelaysRemaining({ chainId, address }),

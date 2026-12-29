@@ -76,6 +76,18 @@ export class NoFeeCampaignRelayer implements IRelayer {
       throw new ExceedsMaxGasLimitError(args.gasLimit, maxGasLimit);
     }
 
+    const limits = await Promise.all(
+      addresses.map(async (address) => ({
+        address,
+        limit: await this.getAddressLimit({ chainId: args.chainId, address }),
+      })),
+    );
+    await this.sponsoredRelayLimiter.assertWithinLimits({
+      chainId: args.chainId,
+      safe,
+      limits,
+    });
+
     // No Safe exists yet for a Safe creation or a signer deployment.
     const authorization =
       safe === null
@@ -83,13 +95,6 @@ export class NoFeeCampaignRelayer implements IRelayer {
         : await this.safeCallVerifier.verify({ ...args, safe });
     // Not concurrent: only an authorized call is worth an estimate.
     await this.safeCallVerifier.assertWithinGasLimit({ ...args, maxGasLimit });
-
-    const limits = await Promise.all(
-      addresses.map(async (address) => ({
-        address,
-        limit: await this.getAddressLimit({ chainId: args.chainId, address }),
-      })),
-    );
 
     return this.sponsoredRelayLimiter.relayWithinLimits(
       {

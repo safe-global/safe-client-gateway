@@ -7,6 +7,8 @@ import {
   encodeFunctionData,
   getAddress,
   type Hex,
+  HttpRequestError,
+  http,
   RpcRequestError,
   toHex,
 } from 'viem';
@@ -16,6 +18,7 @@ import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { FakeBlockchainApiManager } from '#/modules/blockchain/datasources/__tests__/fake.blockchain-api.manager';
+import { DelayModifierAbi } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
 import { RelayVerificationUnavailableError } from '#/modules/relay/domain/errors/relay-verification-unavailable.error';
@@ -31,6 +34,12 @@ const mockRelayTransactionHelper = {
 } as unknown as MockedObject<RelayTransactionHelper>;
 
 const nonceCall = encodeFunctionData({ abi: safeAbi, functionName: 'nonce' });
+const cooldownCall = encodeFunctionData({
+  abi: DelayModifierAbi,
+  functionName: 'txCooldown',
+});
+const succeeded = toHex(true, { size: 32 });
+const failed = toHex(false, { size: 32 });
 
 function fakeHex(): Hex {
   return faker.string.hexadecimal({ length: 64 }) as Hex;
@@ -87,7 +96,7 @@ describe('SafeCallVerifier', () => {
               }
               return data === nonceCall && to === args.safe
                 ? Promise.resolve(toHex(nonce, { size: 32 }))
-                : ethCall({ to, data });
+                : ethCall({ to, data, from });
             },
           },
           { retryCount: 0 },
@@ -95,17 +104,18 @@ describe('SafeCallVerifier', () => {
       }),
     );
     target = createTarget(faker.number.int({ min: 5_000, max: 10_000 }));
+    const safe = getAddress(faker.finance.ethereumAddress());
     args = {
       chainId: faker.string.numeric(),
-      safe: getAddress(faker.finance.ethereumAddress()),
-      to: getAddress(faker.finance.ethereumAddress()),
+      safe,
+      to: safe,
       data: fakeHex(),
       safeTxHash: fakeHex(),
     };
   });
 
   it("returns the Safe's nonce for a call that succeeds without a sender on the uncached RPC", async () => {
-    ethCall.mockResolvedValue(fakeHex());
+    ethCall.mockResolvedValue(succeeded);
 
     await expect(target.verify(args)).resolves.toEqual({
       safe: args.safe,
@@ -118,10 +128,20 @@ describe('SafeCallVerifier', () => {
     expect(ethCall).toHaveBeenCalledExactlyOnceWith({
       to: args.to,
       data: args.data,
+      from: undefined,
     });
   });
 
+  it('denies a Safe transaction that fails without a revert', async () => {
+    ethCall.mockResolvedValue(failed);
+
+    await expect(target.verify(args)).rejects.toThrow(
+      new RelaySimulationFailedError(args.safeTxHash, 'Safe transaction fails'),
+    );
+  });
+
   it('accepts a MultiSend that returns nothing', async () => {
+    args.to = getAddress(faker.finance.ethereumAddress());
     mockRelayTransactionHelper.isMultiSend.mockReturnValue(true);
     ethCall.mockResolvedValue('0x');
 
@@ -131,14 +151,38 @@ describe('SafeCallVerifier', () => {
     });
   });
 
-  it('accepts a call that returns nothing from a Delay Modifier', async () => {
-    ethCall.mockImplementation(({ data }) =>
-      Promise.resolve(data === args.data ? '0x' : fakeHex()),
-    );
+  describe('a recovery', () => {
+    beforeEach(() => {
+      args.to = getAddress(faker.finance.ethereumAddress());
+    });
 
-    await expect(target.verify(args)).resolves.toEqual({
-      safe: args.safe,
-      nonce,
+    it("is accepted without the Safe's nonce when the module returns true", async () => {
+      ethCall.mockResolvedValue(succeeded);
+
+      await expect(target.verify(args)).resolves.toEqual({
+        safe: args.safe,
+        nonce: null,
+      });
+    });
+
+    it('is accepted when a Delay Modifier returns nothing', async () => {
+      ethCall.mockImplementation(({ to, data }) =>
+        Promise.resolve(
+          to === args.to && data === cooldownCall ? fakeHex() : '0x',
+        ),
+      );
+
+      await expect(target.verify(args)).resolves.toEqual({
+        safe: args.safe,
+        nonce: null,
+      });
+
+      expect(ethCall).toHaveBeenCalledTimes(2);
+      expect(ethCall).toHaveBeenLastCalledWith({
+        to: args.to,
+        data: cooldownCall,
+        from: undefined,
+      });
     });
   });
 
@@ -161,6 +205,39 @@ describe('SafeCallVerifier', () => {
     );
   });
 
+  it('shortens a long revert reason in the log', async () => {
+    const reason = faker.string.alpha(1_000);
+    ethCall.mockRejectedValue(rpcError(3, `execution reverted: ${reason}`));
+
+    await expect(target.verify(args)).rejects.toThrow(
+      RelaySimulationFailedError,
+    );
+
+    const [{ message }] = mockLoggingService.warn.mock.calls[0] as [
+      { message: string },
+    ];
+    expect(message).toContain('Execution reverted with reason: ');
+    expect(message).not.toContain(reason);
+  });
+
+  it("logs the status of the RPC's response", async () => {
+    const status = faker.internet.httpStatusCode({
+      types: ['clientError', 'serverError'],
+    });
+    ethCall.mockRejectedValue(
+      new HttpRequestError({ status, url: faker.internet.url() }),
+    );
+
+    await expect(target.verify(args)).rejects.toThrow(
+      new RelayVerificationUnavailableError(),
+    );
+
+    expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+      type: LogType.TxRelayEligibility,
+      message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: CallExecutionError, cause HttpRequestError, status ${status}`,
+    });
+  });
+
   it('denies a call it cannot verify, logging neither the RPC URL nor the calldata', async () => {
     ethCall.mockRejectedValue(rpcError(-32_005, faker.lorem.sentence()));
 
@@ -170,7 +247,7 @@ describe('SafeCallVerifier', () => {
 
     expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
       type: LogType.TxRelayEligibility,
-      message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: CallExecutionError`,
+      message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: CallExecutionError, cause RpcRequestError, status none`,
     });
   });
 
@@ -219,6 +296,11 @@ describe('SafeCallVerifier', () => {
         await expect(
           target.assertWithinGasLimit({ ...args, maxGasLimit }),
         ).rejects.toThrow(new ExceedsMaxGasLimitError(estimate, maxGasLimit));
+
+        expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+          type: LogType.TxRelayEligibility,
+          message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: estimated gas ${estimate} exceeds the maximum of ${maxGasLimit}`,
+        });
       },
     );
 
@@ -258,17 +340,31 @@ describe('SafeCallVerifier', () => {
 
       expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
         type: LogType.TxRelayEligibility,
-        message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: EstimateGasExecutionError`,
+        message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: EstimateGasExecutionError, cause RpcRequestError, status none`,
       });
     });
 
-    it('gives up when the chain does not estimate in time', async () => {
-      target = createTarget(1);
-      ethEstimateGas.mockReturnValue(new Promise(() => {}));
+    it('aborts the only request when the chain does not estimate in time', async () => {
+      target = createTarget(10);
+      const signals: Array<AbortSignal> = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_, init) =>
+          new Promise((_, reject) => {
+            const signal = init?.signal as AbortSignal;
+            signals.push(signal);
+            signal.addEventListener('abort', () => reject(signal.reason));
+          }),
+      );
+      blockchainApiManager.getUncachedApi.mockResolvedValue(
+        createPublicClient({ transport: http(faker.internet.url()) }),
+      );
 
       await expect(
         target.assertWithinGasLimit({ ...args, maxGasLimit }),
       ).rejects.toThrow(new RelayVerificationUnavailableError());
+
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(true);
     });
   });
 });
