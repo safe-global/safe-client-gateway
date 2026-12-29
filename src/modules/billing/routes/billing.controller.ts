@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
+  ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
   ApiExcludeEndpoint,
@@ -24,7 +25,6 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { z } from 'zod';
 import type { SubscriptionStatusFilter } from '#/datasources/billing-api/entities/subscription.entity';
 import { SubscriptionStatusFilterSchema } from '#/datasources/billing-api/entities/subscription.entity';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
@@ -52,10 +52,10 @@ import { Auth } from '#/routes/common/auth/auth.decorator';
 import { ElevationGuard } from '#/routes/common/auth/elevation.guard';
 import { SpaceIdPipe } from '#/routes/common/pipes/space-id.pipe';
 import { OpaqueIdSchema } from '#/validation/entities/schemas/opaque-id.schema';
+import { AbsoluteRedirectUrlSchema } from '#/validation/entities/schemas/redirect-url.schema';
 import { UuidSchema } from '#/validation/entities/schemas/uuid.schema';
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
 
-const ReturnUrlSchema = z.url();
 const opaqueIdPipe = new ValidationPipe(OpaqueIdSchema);
 // The second binding of `spaceId`: the UUID itself, which reaches the upstream
 // customer URL.
@@ -139,14 +139,23 @@ export class BillingController {
   })
   @ApiOkResponse({ type: UrlResponse })
   @ApiQuery({ name: 'returnUrl', required: true })
+  @ApiBadRequestResponse({
+    description:
+      'The returnUrl is not on an allowed domain, or too long once encoded',
+  })
   @ApiForbiddenResponse({ description: 'Not an admin' })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'Malformed returnUrl: not an absolute URL, too long, or with control characters',
+  })
   @UseGuards(AuthGuard)
   @Get('/spaces/:spaceId/session-url')
   public async getSessionUrl(
     @Param('spaceId', SpaceIdPipe) spaceId: Space['id'],
     @Param('spaceId') spaceUuid: Space['uuid'],
     @Auth() authPayload: AuthPayload,
-    @Query('returnUrl', new ValidationPipe(ReturnUrlSchema)) returnUrl: string,
+    @Query('returnUrl', new ValidationPipe(AbsoluteRedirectUrlSchema))
+    returnUrl: string,
   ): Promise<UrlResponse> {
     return await this.billingService.getSessionUrl({
       spaceId,
@@ -194,6 +203,10 @@ export class BillingController {
   })
   @ApiOkResponse({ type: CheckoutSessionResult })
   @ApiQuery({ name: 'returnUrl', required: true })
+  @ApiBadRequestResponse({
+    description:
+      'The returnUrl is not on an allowed domain, or too long once encoded',
+  })
   @ApiForbiddenResponse({
     description:
       'Not an admin, or a payment link this workspace is not offered',
@@ -202,6 +215,10 @@ export class BillingController {
     description:
       "This plan doesn't offer enough Safe seats for the workspace's current Safes",
   })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'Malformed paymentLinkId, or malformed returnUrl: not an absolute URL, too long, or with control characters',
+  })
   @UseGuards(AuthGuard, ElevationGuard)
   @Get('/spaces/:spaceId/payment-links/:paymentLinkId/checkout-url')
   public async getCheckoutUrl(
@@ -209,7 +226,8 @@ export class BillingController {
     @Param('spaceId') spaceUuid: Space['uuid'],
     @Param('paymentLinkId', opaqueIdPipe) paymentLinkId: string,
     @Auth() authPayload: AuthPayload,
-    @Query('returnUrl', new ValidationPipe(ReturnUrlSchema)) returnUrl: string,
+    @Query('returnUrl', new ValidationPipe(AbsoluteRedirectUrlSchema))
+    returnUrl: string,
   ): Promise<CheckoutSessionResult> {
     return await this.billingService.createCheckoutUrl({
       paymentLinkId,

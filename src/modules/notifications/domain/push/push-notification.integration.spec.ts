@@ -202,6 +202,64 @@ describe('Push notification queue integration', () => {
     });
   });
 
+  describe('events nobody would be notified of', () => {
+    it('should not enqueue a job for a Safe without subscribers', async () => {
+      const addJob = vi.spyOn(queue, 'add');
+      notificationsRepository.getSubscribersBySafe.mockResolvedValue([]);
+
+      await pushNotificationService.enqueueEvent(
+        incomingEtherEventBuilder().build(),
+      );
+
+      expect(addJob).not.toHaveBeenCalled();
+    });
+
+    it('should neither enqueue a job nor look up subscribers for an untrusted token', async () => {
+      const addJob = vi.spyOn(queue, 'add');
+
+      await pushNotificationService.enqueueEvent(
+        incomingTokenEventBuilder().with('trusted', false).build(),
+      );
+
+      expect(addJob).not.toHaveBeenCalled();
+      expect(
+        notificationsRepository.getSubscribersBySafe,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should enqueue a job if the subscribers could not be looked up', async () => {
+      const event = executedTransactionEventBuilder().build();
+      const addJob = vi.spyOn(queue, 'add');
+      notificationsRepository.getSubscribersBySafe
+        .mockRejectedValueOnce(new Error(faker.lorem.sentence()))
+        .mockResolvedValue([]);
+
+      await pushNotificationService.enqueueEvent(event);
+
+      expect(addJob).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('should notify the subscribers of the moment the job runs', async () => {
+    const [unsubscribed, subscribed] = createSubscribers(2);
+    notificationsRepository.enqueueNotification.mockResolvedValue();
+    notificationsRepository.getSubscribersBySafe
+      .mockResolvedValueOnce([unsubscribed])
+      .mockResolvedValue([subscribed]);
+
+    await pushNotificationService.enqueueEvent(
+      executedTransactionEventBuilder().build(),
+    );
+
+    await vi.waitFor(() =>
+      expect(
+        notificationsRepository.enqueueNotification,
+      ).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ deviceUuid: subscribed.deviceUuid }),
+      ),
+    );
+  });
+
   describe('pass-through events', () => {
     it.each([
       ['DELETED_MULTISIG_TRANSACTION', deletedMultisigTransactionEventBuilder],

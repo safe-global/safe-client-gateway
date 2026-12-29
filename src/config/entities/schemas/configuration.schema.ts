@@ -368,6 +368,16 @@ export const RootConfigurationSchema = z
       .int()
       .min(0)
       .optional(),
+    PUSH_NOTIFICATIONS_SUBSCRIBER_LOOKUP_TIMEOUT_MILLISECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
+    PUSH_NOTIFICATIONS_MAX_EARLY_SUBSCRIBER_LOOKUPS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .optional(),
     PUSH_NOTIFICATIONS_API_OAUTH2_TOKEN_TTL_BUFFER_IN_SECONDS: z.coerce
       .number()
       .min(1)

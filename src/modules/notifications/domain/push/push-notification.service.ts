@@ -2,8 +2,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
+import { IConfigurationService } from '#/config/configuration.service.interface';
 import { JobType } from '#/datasources/job-queue/types/job-types';
 import { LogType } from '#/domain/common/entities/log-type.entity';
+import { promiseWithTimeout } from '#/domain/common/utils/promise';
 import { IJobQueueService } from '#/domain/interfaces/job-queue.interface';
 import {
   type ILoggingService,
@@ -46,6 +48,10 @@ import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface
 
 @Injectable()
 export class PushNotificationService implements IPushNotificationService {
+  private readonly subscriberLookupTimeoutMilliseconds: number;
+  private readonly maxEarlySubscriberLookups: number;
+  private earlySubscriberLookups = 0;
+
   constructor(
     @Inject(IJobQueueService)
     private readonly jobQueueService: IJobQueueService,
@@ -59,14 +65,29 @@ export class PushNotificationService implements IPushNotificationService {
     private readonly messagesRepository: IMessagesRepository,
     @Inject(INotificationsRepositoryV2)
     private readonly notificationsRepository: INotificationsRepositoryV2,
-  ) {}
+    @Inject(IConfigurationService)
+    configurationService: IConfigurationService,
+  ) {
+    this.subscriberLookupTimeoutMilliseconds =
+      configurationService.getOrThrow<number>(
+        'pushNotifications.subscriberLookupTimeoutMilliseconds',
+      );
+    this.maxEarlySubscriberLookups = configurationService.getOrThrow<number>(
+      'pushNotifications.maxEarlySubscriberLookups',
+    );
+  }
+
   /**
-   * Enqueues a push notification event for processing.
+   * Enqueues a push notification event for processing, unless nobody would be
+   * notified: most events belong to Safes without subscribers.
    * Errors are logged internally — callers are guaranteed this will not throw.
    *
    * @param event - The webhook {@link Event} to process
    */
   async enqueueEvent(event: Event): Promise<void> {
+    if (!(this.shouldNotify(event) && (await this.hasSubscribers(event)))) {
+      return;
+    }
     try {
       await this.jobQueueService.addJob(JobType.PUSH_NOTIFICATION_EVENT, {
         event,
@@ -85,19 +106,7 @@ export class PushNotificationService implements IPushNotificationService {
    * @returns Number of delivery jobs created.
    */
   async processEvent(event: Event): Promise<number> {
-    if (!this.isEventToNotify(event)) {
-      return 0;
-    }
-
-    // Drop transfers the Transaction Service flagged as untrusted.
-    if (event.type === TransactionEventType.INCOMING_TOKEN && !event.trusted) {
-      this.loggingService.debug({
-        type: LogType.NotificationSpamTokenDropped,
-        eventType: event.type,
-        chainId: event.chainId,
-        address: event.address,
-        tokenAddress: event.tokenAddress,
-      });
+    if (!this.shouldNotify(event)) {
       return 0;
     }
 
@@ -195,13 +204,68 @@ export class PushNotificationService implements IPushNotificationService {
   }
 
   /**
-   * Checks if the event is notifiable.
+   * Checks if the event is notifiable. Transfers that the Transaction Service
+   * flagged as untrusted are not.
    *
    * @param event - The webhook {@link Event} to check
    * @returns True if the event is notifiable, false otherwise
    */
-  private isEventToNotify(event: Event): event is EventToNotify {
+  private shouldNotify(event: Event): event is EventToNotify {
+    if (event.type === TransactionEventType.INCOMING_TOKEN && !event.trusted) {
+      this.loggingService.debug({
+        type: LogType.NotificationSpamTokenDropped,
+        eventType: event.type,
+        chainId: event.chainId,
+        address: event.address,
+        tokenAddress: event.tokenAddress,
+      });
+      return false;
+    }
     return NOTIFIABLE_EVENT_TYPES.has(event.type);
+  }
+
+  /**
+   * @returns False only if the Safe is known to have no subscribers. A lookup
+   * that fails, takes too long or finds no free place counts as true, as the
+   * job repeats it.
+   */
+  private async hasSubscribers(event: EventToNotify): Promise<boolean> {
+    if (this.earlySubscriberLookups >= this.maxEarlySubscriberLookups) {
+      return true;
+    }
+    try {
+      const subscribers = await promiseWithTimeout(
+        this.lookUpSubscribers(event),
+        this.subscriberLookupTimeoutMilliseconds,
+      );
+      return subscribers.length > 0;
+    } catch (error) {
+      this.loggingService.warn({
+        type: LogType.NotificationError,
+        event: `Failed to look up subscribers: ${asError(error).message}`,
+        chainId: event.chainId,
+        safeAddress: event.address,
+      });
+      return true;
+    }
+  }
+
+  /**
+   * Keeps its place until the lookup itself settles, also when nobody waits for
+   * it any more, so that lookups cannot pile up in the connection pool.
+   */
+  private async lookUpSubscribers(
+    event: EventToNotify,
+  ): ReturnType<INotificationsRepositoryV2['getSubscribersBySafe']> {
+    this.earlySubscriberLookups++;
+    try {
+      return await this.notificationsRepository.getSubscribersBySafe({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      });
+    } finally {
+      this.earlySubscriberLookups--;
+    }
   }
 
   /**

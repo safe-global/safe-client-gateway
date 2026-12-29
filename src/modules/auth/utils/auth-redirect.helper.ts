@@ -2,6 +2,10 @@
 import { HttpStatus } from '@nestjs/common';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
+import {
+  REDIRECT_URL_MAX_LENGTH,
+  REDIRECT_URL_TOO_LONG_MESSAGE,
+} from '#/validation/entities/schemas/redirect-url.schema';
 
 const AUTH0_LOGOUT_PATH = '/v2/logout';
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -85,12 +89,15 @@ export function getRedirectConfig(
  *   control character or whitespace, resolves it against the post-login
  *   URI (supporting both absolute and relative paths) and validates the
  *   result via {@link isAllowedRedirectUrl}.
+ * - The length limit applies to the result: resolving a relative path and
+ *   percent-encoding both make the URL longer.
  *
  * @param config - Pre-loaded redirect configuration (from {@link getRedirectConfig}).
  * @param redirectUrl - Optional redirect URL supplied by the client.
  * @returns The resolved absolute URL string.
  * @throws {HttpExceptionNoLog} 400 if the URL is malformed, ambiguous, carries
- *   credentials or targets a disallowed scheme, domain or origin.
+ *   credentials, targets a disallowed scheme, domain or origin, or is too long
+ *   once resolved.
  */
 export function resolveAndValidateRedirectUrl(
   config: RedirectConfig,
@@ -100,6 +107,21 @@ export function resolveAndValidateRedirectUrl(
     return config.postLoginRedirectUri;
   }
 
+  const resolvedUrl = resolveAllowedRedirectUrl(config, redirectUrl);
+  if (resolvedUrl.length > REDIRECT_URL_MAX_LENGTH) {
+    throw new HttpExceptionNoLog(
+      REDIRECT_URL_TOO_LONG_MESSAGE,
+      HttpStatus.BAD_REQUEST,
+      'Bad Request',
+    );
+  }
+  return resolvedUrl;
+}
+
+function resolveAllowedRedirectUrl(
+  config: RedirectConfig,
+  redirectUrl: string,
+): string {
   try {
     if (AMBIGUOUS_URL_CHARACTERS.test(redirectUrl)) {
       throw new Error();

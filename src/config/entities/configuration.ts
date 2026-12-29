@@ -775,6 +775,19 @@ export default () => ({
     clearSubscribersRetryDelayMilliseconds: 5_000,
     // Longer than subscribers are cached. A longer cache time extends it.
     clearSubscribersGiveUpAfterMilliseconds: 15 * 60 * 1_000,
+    // How long an event waits to learn whether its Safe has subscribers. Then
+    // its job is queued anyway.
+    subscriberLookupTimeoutMilliseconds: Number.parseInt(
+      process.env.PUSH_NOTIFICATIONS_SUBSCRIBER_LOOKUP_TIMEOUT_MILLISECONDS ??
+        `${2_000}`,
+      10,
+    ),
+    // How many of those lookups run at once. They share the connection pool with
+    // the lookups of the worker and with requests.
+    maxEarlySubscriberLookups: Number.parseInt(
+      process.env.PUSH_NOTIFICATIONS_MAX_EARLY_SUBSCRIBER_LOOKUPS ?? `${2}`,
+      10,
+    ),
     oauth2TokenTtlBufferInSeconds: Number.parseInt(
       process.env.PUSH_NOTIFICATIONS_API_OAUTH2_TOKEN_TTL_BUFFER_IN_SECONDS ??
         `${120}`,
