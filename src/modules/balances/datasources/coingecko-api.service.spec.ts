@@ -39,7 +39,6 @@ const mockNetworkService = vi.mocked({
 const mockLoggingService = {
   debug: vi.fn(),
   error: vi.fn(),
-  warn: vi.fn(),
 } as MockedObject<ILoggingService>;
 
 const mockInMemoryCache = {
@@ -188,7 +187,7 @@ describe('CoingeckoAPI', () => {
     });
   });
 
-  it('should return an empty array and warn if the chain has no pricesProvider.chainName', async () => {
+  it('should return no token prices, without an error, if the chain has no pricesProvider.chainName', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -209,33 +208,26 @@ describe('CoingeckoAPI', () => {
 
     expect(result).toStrictEqual([]);
     expect(mockLoggingService.error).not.toHaveBeenCalled();
-    expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.warn).toHaveBeenCalledWith(
+    expect(mockLoggingService.debug).toHaveBeenCalledExactlyOnceWith(
       `Chain ${chain.chainId} has no pricesProvider.chainName, token prices are unavailable`,
     );
   });
 
-  it('should warn once per chain without pricesProvider.chainName', async () => {
-    const pricesProvider = pricesProviderBuilder()
-      .with('chainName', null)
-      .build();
-    const chains = [5, 6].map((length) =>
-      chainBuilder()
-        .with('chainId', faker.string.numeric({ length, exclude: '0' }))
-        .with('pricesProvider', pricesProvider)
-        .build(),
-    );
-    const tokenAddresses = [faker.finance.ethereumAddress()];
-    const fiatCode = faker.finance.currencyCode();
+  it('should return no token prices and log an error if CoinGecko fails', async () => {
+    const chain = chainBuilder().build();
+    const tokenAddress = faker.finance.ethereumAddress();
+    mockCacheService.hGet.mockResolvedValue(null);
+    mockNetworkService.get.mockRejectedValue(new Error(faker.lorem.words()));
 
-    for (const chain of [...chains, ...chains]) {
-      await service.getTokenPrices({ chain, tokenAddresses, fiatCode });
-    }
+    const result = await service.getTokenPrices({
+      chain,
+      tokenAddresses: [tokenAddress],
+      fiatCode: faker.finance.currencyCode(),
+    });
 
-    expect(mockLoggingService.warn.mock.calls).toStrictEqual(
-      chains.map(({ chainId }) => [
-        `Chain ${chainId} has no pricesProvider.chainName, token prices are unavailable`,
-      ]),
+    expect(result).toStrictEqual([]);
+    expect(mockLoggingService.error).toHaveBeenCalledExactlyOnceWith(
+      `Error getting token prices: Error: Error getting ${tokenAddress.toLowerCase()} price from provider `,
     );
   });
 
@@ -1125,6 +1117,22 @@ describe('CoingeckoAPI', () => {
     );
   });
 
+  it('should return no native coin price and log an error if CoinGecko fails', async () => {
+    const chain = chainBuilder().build();
+    const error = new Error(faker.lorem.words());
+    mockCacheFirstDataSource.get.mockRejectedValue(error);
+
+    const result = await service.getNativeCoinPrice({
+      chain,
+      fiatCode: faker.finance.currencyCode(),
+    });
+
+    expect(result).toBeNull();
+    expect(mockLoggingService.error).toHaveBeenCalledExactlyOnceWith(
+      `Error getting native coin price: ${error} `,
+    );
+  });
+
   it('should return the native coin price (using an API key)', async () => {
     const chain = chainBuilder().build();
     const fiatCode = faker.finance.currencyCode();
@@ -1223,7 +1231,7 @@ describe('CoingeckoAPI', () => {
     );
   });
 
-  it('should return null and warn if the chain has no pricesProvider.nativeCoin', async () => {
+  it('should return no native coin price, without an error, if the chain has no pricesProvider.nativeCoin', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -1236,32 +1244,8 @@ describe('CoingeckoAPI', () => {
 
     expect(result).toBeNull();
     expect(mockLoggingService.error).not.toHaveBeenCalled();
-    expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.warn).toHaveBeenCalledWith(
+    expect(mockLoggingService.debug).toHaveBeenCalledExactlyOnceWith(
       `Chain ${chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
-    );
-  });
-
-  it('should warn once per chain without pricesProvider.nativeCoin', async () => {
-    const pricesProvider = pricesProviderBuilder()
-      .with('nativeCoin', null)
-      .build();
-    const chains = [5, 6].map((length) =>
-      chainBuilder()
-        .with('chainId', faker.string.numeric({ length, exclude: '0' }))
-        .with('pricesProvider', pricesProvider)
-        .build(),
-    );
-    const fiatCode = faker.finance.currencyCode();
-
-    for (const chain of [...chains, ...chains]) {
-      await service.getNativeCoinPrice({ chain, fiatCode });
-    }
-
-    expect(mockLoggingService.warn.mock.calls).toStrictEqual(
-      chains.map(({ chainId }) => [
-        `Chain ${chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
-      ]),
     );
   });
 
