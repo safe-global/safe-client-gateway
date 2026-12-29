@@ -14,6 +14,8 @@ export type BillingServiceState = {
   /** Keyed by the upstream customer id: the space UUID without dashes. */
   subscriptionsByCustomer: Map<string, Array<Subscription>>;
   isCheckoutDown: boolean;
+  /** When set, the payment links answer this error instead of the catalog. */
+  catalogError: { status: number; message: string } | null;
 };
 
 export function emptyBillingServiceState(): BillingServiceState {
@@ -21,6 +23,7 @@ export function emptyBillingServiceState(): BillingServiceState {
     catalog: [],
     subscriptionsByCustomer: new Map(),
     isCheckoutDown: false,
+    catalogError: null,
   };
 }
 
@@ -39,6 +42,14 @@ export function mockBillingService(args: {
   const { networkService, billingBaseUri, state } = args;
   networkService.get.mockImplementation(({ url, networkRequest }) => {
     if (url === `${billingBaseUri}/api/v1/payment-links`) {
+      if (state.catalogError) {
+        const { status, message } = state.catalogError;
+        return Promise.reject(
+          new NetworkResponseError(new URL(url), { status } as Response, {
+            message,
+          }),
+        );
+      }
       const isSpaceSpecific =
         (networkRequest?.params as { customerId?: string } | undefined)
           ?.customerId !== undefined;
