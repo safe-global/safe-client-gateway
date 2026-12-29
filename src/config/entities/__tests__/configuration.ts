@@ -372,6 +372,11 @@ export default (): ReturnType<typeof configuration> => ({
       min: 60_000,
       max: 600_000,
     }),
+    subscriberLookupTimeoutMilliseconds: faker.number.int({
+      min: 1_000,
+      max: 5_000,
+    }),
+    maxEarlySubscriberLookups: faker.number.int({ min: 1, max: 5 }),
     oauth2TokenTtlBufferInSeconds: faker.number.int({ min: 30, max: 100 }),
     queue: {
       removeOnComplete: {
