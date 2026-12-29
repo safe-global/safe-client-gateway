@@ -2,6 +2,7 @@
 import {
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -35,6 +36,7 @@ export const NotificationSubscriptionSchema = RowSchema.extend({
   'push_notification_device',
   'signer_address',
 ])
+@Index('idx_notification_subscriptions_device_id', ['push_notification_device'])
 export class NotificationSubscription
   implements z.infer<typeof NotificationSubscriptionSchema>
 {

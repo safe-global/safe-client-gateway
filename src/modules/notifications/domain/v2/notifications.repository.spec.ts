@@ -6,6 +6,8 @@ import type { ConfigService } from '@nestjs/config';
 import { IsNull } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
+import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { mockEntityManager } from '#/datasources/db/v2/__tests__/entity-manager.mock';
 import { mockPostgresDatabaseService } from '#/datasources/db/v2/__tests__/postgresql-database.service.mock';
 import { mockRepository } from '#/datasources/db/v2/__tests__/repository.mock';
@@ -20,14 +22,13 @@ import { NotificationSubscription } from '#/modules/notifications/datasources/en
 import type { NotificationType } from '#/modules/notifications/datasources/entities/notification-type.entity.db';
 import { deleteAllSubscriptionsDtoBuilder } from '#/modules/notifications/domain/v2/entities/__tests__/delete-all-subscriptions.dto.builder';
 import { NotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository';
-import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
 import { upsertSubscriptionsDtoBuilder } from '#/modules/notifications/routes/v2/entities/__tests__/upsert-subscriptions.dto.builder';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
 describe('NotificationsRepositoryV2', () => {
-  let notificationsRepository: INotificationsRepositoryV2;
+  let cacheService: FakeCacheService;
+  let notificationsRepository: NotificationsRepositoryV2;
   const notificationTypeRepository = { ...mockRepository };
-  const notificationDeviceRepository = { ...mockRepository };
   const notificationSubscriptionRepository = { ...mockRepository };
   const notificationSubscriptionsRepository = { ...mockRepository };
   const mockLoggingService = {
@@ -43,13 +44,26 @@ describe('NotificationsRepositoryV2', () => {
     getOrThrow: vi.fn(),
   } as MockedObject<ConfigService>;
 
+  // No clear is repeated or given up while a test runs
+  const defaultSettings: Record<string, number> = {
+    'pushNotifications.getSubscribersBySafeTtlMilliseconds': 60_000,
+    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 900_000,
+    'pushNotifications.clearSubscribersRetryDelayMilliseconds': 60_000,
+    'pushNotifications.clearSubscribersWaitMilliseconds': 1,
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
+    mockConfigService.getOrThrow.mockImplementation(
+      (key: string) => defaultSettings[key],
+    );
+    cacheService = new FakeCacheService();
     notificationsRepository = new NotificationsRepositoryV2(
       mockPushNotificationsApi,
       mockLoggingService,
       mockPostgresDatabaseService,
       mockConfigService,
+      cacheService,
     );
   });
 
@@ -67,7 +81,7 @@ describe('NotificationsRepositoryV2', () => {
             id: deviceId,
           },
         ],
-        raw: vi.fn(),
+        raw: [],
       });
       mockEntityManager.findOneOrFail.mockResolvedValue({
         id: deviceId,
@@ -377,14 +391,14 @@ describe('NotificationsRepositoryV2', () => {
         mockNotificationSubscription,
       );
 
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionRepository,
       );
 
       const args = {
         deviceUuid: fakeUuid(),
         chainId: faker.number.int({ min: 0 }).toString(),
-        safeAddress: faker.string.hexadecimal({ length: 32 }) as Address,
+        safeAddress: getAddress(faker.finance.ethereumAddress()),
       };
 
       await notificationsRepository.deleteSubscription(args);
@@ -411,7 +425,7 @@ describe('NotificationsRepositoryV2', () => {
 
     it('Should not call remove if no subscription is found', async () => {
       notificationSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionRepository,
       );
 
@@ -441,7 +455,7 @@ describe('NotificationsRepositoryV2', () => {
 
     it('Should throw NotFoundException if no subscription is found', async () => {
       notificationSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionRepository,
       );
 
@@ -473,44 +487,130 @@ describe('NotificationsRepositoryV2', () => {
 
   describe('deleteDevice()', () => {
     it('Should delete a device successfully', async () => {
-      notificationDeviceRepository.delete.mockResolvedValue({
-        affected: 1,
-        raw: [],
-      });
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
-        notificationDeviceRepository,
-      );
-
+      const deviceId = faker.number.int({ min: 1 });
+      mockEntityManager.findOne.mockResolvedValue({ id: deviceId });
+      mockEntityManager.find.mockResolvedValue([]);
       const deviceUuid = fakeUuid();
 
       await notificationsRepository.deleteDevice(deviceUuid);
 
-      expect(notificationDeviceRepository.delete).toHaveBeenCalled();
-      expect(notificationDeviceRepository.delete).toHaveBeenCalledWith({
-        device_uuid: deviceUuid,
-      });
+      expect(mockEntityManager.findOne).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        expect.objectContaining({ where: { device_uuid: deviceUuid } }),
+      );
+
+      expect(mockEntityManager.delete).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        { id: deviceId },
+      );
     });
 
     it('Should throw if a device uuid does not exist', async () => {
-      notificationDeviceRepository.delete.mockResolvedValue({
-        affected: 0,
-        raw: [],
-      });
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
-        notificationDeviceRepository,
+      mockEntityManager.findOne.mockResolvedValue(null);
+
+      await expect(
+        notificationsRepository.deleteDevice(fakeUuid()),
+      ).rejects.toThrow(new NotFoundException('No Device Found!'));
+
+      expect(mockEntityManager.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('onApplicationShutdown()', () => {
+    beforeEach(() => {
+      mockEntityManager.findOne.mockResolvedValue({ id: 1 });
+      mockEntityManager.find.mockResolvedValue([
+        notificationSubscriptionBuilder().build(),
+      ]);
+    });
+
+    it.each([
+      ['fails', (): Promise<number> => Promise.reject(new Error())],
+      ['never answers', (): Promise<number> => new Promise(() => {})],
+    ])(
+      'Should stop and log what is left if the cache %s',
+      async (_, deleteByKey) => {
+        vi.spyOn(cacheService, 'deleteByKey').mockImplementation(deleteByKey);
+        await notificationsRepository.deleteDevice(fakeUuid());
+
+        await notificationsRepository.onApplicationShutdown();
+
+        expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith(
+          'Stopping with 2 subscriber cache keys that could not be cleared',
+        );
+      },
+    );
+
+    it('Should log nothing if all is cleared', async () => {
+      await notificationsRepository.deleteDevice(fakeUuid());
+
+      await notificationsRepository.onApplicationShutdown();
+
+      expect(mockLoggingService.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a clear that keeps failing', () => {
+    const minimumMilliseconds = faker.number.int({ min: 10_000, max: 60_000 });
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['the configured time', 1, minimumMilliseconds],
+      [
+        'twice the cache time if that is longer',
+        minimumMilliseconds,
+        minimumMilliseconds * 2,
+      ],
+    ])('Should be given up after %s', async (_, cacheTime, giveUpAfter) => {
+      const settings: Record<string, number> = {
+        'pushNotifications.getSubscribersBySafeTtlMilliseconds': cacheTime,
+        'pushNotifications.clearSubscribersGiveUpAfterMilliseconds':
+          minimumMilliseconds,
+        'pushNotifications.clearSubscribersRetryDelayMilliseconds': 1,
+        'pushNotifications.clearSubscribersWaitMilliseconds': 1,
+      };
+      mockConfigService.getOrThrow.mockImplementation(
+        (key: string) => settings[key],
       );
-
-      const deviceUuid = fakeUuid();
-
-      const result = notificationsRepository.deleteDevice(deviceUuid);
-
-      await expect(result).rejects.toThrow(
-        new NotFoundException('No Device Found!'),
+      // Its own, as the clears that other tests left open also log
+      const loggingService = {
+        warn: vi.fn(),
+      } as MockedObject<ILoggingService>;
+      const repository = new NotificationsRepositoryV2(
+        mockPushNotificationsApi,
+        loggingService,
+        mockPostgresDatabaseService,
+        mockConfigService,
+        cacheService,
       );
-      expect(notificationDeviceRepository.delete).toHaveBeenCalled();
-      expect(notificationDeviceRepository.delete).toHaveBeenCalledWith({
-        device_uuid: deviceUuid,
-      });
+      const deleteByKey = vi
+        .spyOn(cacheService, 'deleteByKey')
+        .mockRejectedValue(new Error(faker.lorem.sentence()));
+      const subscription = notificationSubscriptionBuilder().build();
+      mockEntityManager.findOne.mockResolvedValue({ id: 1 });
+      mockEntityManager.find.mockResolvedValue([subscription]);
+      const start = Date.now();
+      await repository.deleteDevice(fakeUuid());
+
+      // `waitFor` moves the clock on while it polls
+      vi.setSystemTime(start + giveUpAfter - 5_000);
+      const tries = deleteByKey.mock.calls.length;
+      await vi.waitFor(() =>
+        expect(deleteByKey.mock.calls.length).toBeGreaterThan(tries + 2),
+      );
+      expect(loggingService.warn).not.toHaveBeenCalled();
+
+      vi.setSystemTime(start + giveUpAfter);
+      await vi.waitFor(() =>
+        expect(loggingService.warn).toHaveBeenCalledTimes(2),
+      );
     });
   });
 
@@ -540,7 +640,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -578,7 +678,7 @@ describe('NotificationsRepositoryV2', () => {
       ];
 
       notificationSubscriptionsRepository.find.mockResolvedValue([]);
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -595,7 +695,7 @@ describe('NotificationsRepositoryV2', () => {
       expect(notificationSubscriptionsRepository.remove).not.toHaveBeenCalled();
     });
 
-    it('Should clear cache for each subscription after deletion', async () => {
+    it('Should clear the cache of all subscriptions after deletion', async () => {
       const mockSubscriptions = Array.from({ length: 2 }, () =>
         notificationSubscriptionBuilder().build(),
       );
@@ -615,7 +715,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -623,12 +723,19 @@ describe('NotificationsRepositoryV2', () => {
         subscriptions: deleteAllSubscriptionsDto,
       };
 
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+
       await notificationsRepository.deleteAllSubscriptions(args);
 
-      expect(
-        notificationSubscriptionsRepository.manager.connection.queryResultCache
-          ?.remove,
-      ).toHaveBeenCalledTimes(mockSubscriptions.length);
+      for (const subscription of mockSubscriptions) {
+        expect(deleteByKey).toHaveBeenCalledWith(
+          CacheRouter.getOrnCacheKey(
+            'getSubscribersBySafe',
+            subscription.chain_id,
+            subscription.safe_address,
+          ),
+        );
+      }
     });
 
     it('Should handle empty subscriptions array', async () => {
@@ -637,7 +744,7 @@ describe('NotificationsRepositoryV2', () => {
       };
 
       notificationSubscriptionsRepository.find.mockResolvedValue([]);
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -668,7 +775,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -707,7 +814,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -746,7 +853,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 
@@ -799,7 +906,7 @@ describe('NotificationsRepositoryV2', () => {
       notificationSubscriptionsRepository.find.mockResolvedValue(
         mockSubscriptions,
       );
-      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      mockEntityManager.getRepository.mockReturnValue(
         notificationSubscriptionsRepository,
       );
 

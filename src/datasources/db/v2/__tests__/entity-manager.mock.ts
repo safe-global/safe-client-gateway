@@ -6,7 +6,9 @@ import { mockPostgresDataSource } from '#/datasources/db/v2/__tests__/postgresql
 import { mockQueryBuilder } from '#/datasources/db/v2/__tests__/querybuilder.mock';
 
 export const mockEntityManager = {
+  delete: vi.fn(),
   find: vi.fn(),
+  findOne: vi.fn(),
   findOneOrFail: vi.fn(),
   query: vi.fn(),
   upsert: vi.fn(),

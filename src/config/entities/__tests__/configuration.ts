@@ -363,6 +363,15 @@ export default (): ReturnType<typeof configuration> => ({
       privateKey: faker.string.alphanumeric(),
     },
     getSubscribersBySafeTtlMilliseconds: faker.number.int({ min: 1, max: 100 }),
+    clearSubscribersWaitMilliseconds: faker.number.int({ min: 100, max: 500 }),
+    clearSubscribersRetryDelayMilliseconds: faker.number.int({
+      min: 1,
+      max: 10,
+    }),
+    clearSubscribersGiveUpAfterMilliseconds: faker.number.int({
+      min: 60_000,
+      max: 600_000,
+    }),
     oauth2TokenTtlBufferInSeconds: faker.number.int({ min: 30, max: 100 }),
     queue: {
       removeOnComplete: {
