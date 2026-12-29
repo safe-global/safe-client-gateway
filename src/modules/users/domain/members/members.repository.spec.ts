@@ -359,9 +359,7 @@ describe('MembersRepository', () => {
             inviteExpiresAt,
           }),
         ).rejects.toThrow(
-          new UniqueConstraintError(
-            `${wallet.address} is already in this workspace or has a pending invite.`,
-          ),
+          new UniqueConstraintError('The invite changed, please try again.'),
         );
         expect(entityManager.update).toHaveBeenCalledExactlyOnceWith(
           DbMember,

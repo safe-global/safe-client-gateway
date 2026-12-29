@@ -1072,7 +1072,7 @@ describe('MembersRepository', () => {
               }),
             signal,
           }),
-        ).rejects.toBeInstanceOf(UniqueConstraintError);
+        ).rejects.toThrow('The invite changed, please try again.');
         await expect(
           dbMembersRepository.findOneOrFail({
             where: { id: declinedMemberId },
@@ -1120,7 +1120,7 @@ describe('MembersRepository', () => {
               }),
             signal,
           }),
-        ).rejects.toBeInstanceOf(UniqueConstraintError);
+        ).rejects.toThrow('The invite changed, please try again.');
 
         await expect(
           dbMembersRepository.findOneOrFail({ where: { id: memberId } }),
@@ -1156,7 +1156,7 @@ describe('MembersRepository', () => {
             }),
           signal,
         }),
-      ).rejects.toBeInstanceOf(UniqueConstraintError);
+      ).rejects.toThrow('The invite changed, please try again.');
     });
 
     it('should invite by email, creating a PENDING placeholder user', async () => {

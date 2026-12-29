@@ -407,9 +407,12 @@ export class MembersRepository implements IMembersRepository {
         { id: existingMember.id, status },
         { ...inviteData, status: 'INVITED' },
       );
-      if (affected) {
-        return { reinvite: true };
+      if (!affected) {
+        throw new UniqueConstraintError(
+          'The invite changed, please try again.',
+        );
       }
+      return { reinvite: true };
     }
 
     throw duplicateInviteError();
