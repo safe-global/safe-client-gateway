@@ -81,7 +81,6 @@ export class ZerionPositionsApi implements IPositionsApi {
     chain: Chain;
     safeAddress: Address;
     fiatCode: string;
-    refresh?: string;
   }): Promise<Raw<Array<Position>>> {
     if (!this.fiatCodes.includes(args.fiatCode.toUpperCase())) {
       throw new DataSourceError(
@@ -97,7 +96,6 @@ export class ZerionPositionsApi implements IPositionsApi {
     const cacheDir = CacheRouter.getZerionPositionsCacheDir({
       safeAddress: args.safeAddress,
       fiatCode: args.fiatCode,
-      refresh: args.refresh,
     });
     const chainName = await this._getChainName(args.chain);
 

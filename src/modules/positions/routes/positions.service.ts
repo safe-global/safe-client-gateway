@@ -37,15 +37,11 @@ export class PositionsService {
     chainId: string;
     safeAddress: Address;
     fiatCode: string;
-    refresh?: boolean;
   }): Promise<Array<Protocol>> {
-    const { chainId, refresh } = args;
-    const chain = await this.chainsRepository.getChain(chainId);
-    const refreshKey = refresh ? Date.now().toString() : '';
+    const chain = await this.chainsRepository.getChain(args.chainId);
     const domainPositions = await this.positionsRepository.getPositions({
       ...args,
       chain,
-      refresh: refreshKey,
     });
     const positions = domainPositions.map((position) =>
       this._mapPosition(position, chain.nativeCurrency),

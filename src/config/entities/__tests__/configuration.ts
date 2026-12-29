@@ -482,7 +482,7 @@ export default (): ReturnType<typeof configuration> => ({
     cgwServiceKey: 'CGW',
   },
   policies: {
-    maxConfigurationRequestsPerSpaceSafe: faker.number.int({
+    maxConfigurationRequestsPerSpace: faker.number.int({
       min: 1,
       max: 100,
     }),

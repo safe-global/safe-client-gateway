@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import {
-  Controller,
-  DefaultValuePipe,
-  Get,
-  Param,
-  ParseBoolPipe,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, Param, UseGuards } from '@nestjs/common';
 import {
   ApiOkResponse,
-  ApiQuery,
   ApiTags,
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
@@ -31,14 +22,6 @@ export class PositionsController {
   constructor(private readonly positionsService: PositionsService) {}
 
   @ApiOkResponse({ type: Protocol, isArray: true })
-  @ApiQuery({
-    name: 'refresh',
-    required: false,
-    type: Boolean,
-    description:
-      'Cache busting parameter. Set to true to invalidate cache and fetch fresh data from Zerion',
-    example: true,
-  })
   @ApiTooManyRequestsResponse({ description: 'Rate limit reached' })
   @UseGuards(PositionsRateLimitGuard)
   @Get('chains/:chainId/safes/:safeAddress/positions/:fiatCode')
@@ -47,14 +30,11 @@ export class PositionsController {
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
     @Param('fiatCode') fiatCode: string,
-    @Query('refresh', new DefaultValuePipe(false), ParseBoolPipe)
-    refresh: boolean,
   ): Promise<Array<Protocol>> {
     return this.positionsService.getPositions({
       chainId,
       safeAddress,
       fiatCode,
-      refresh,
     });
   }
 }

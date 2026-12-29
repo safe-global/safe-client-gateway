@@ -236,11 +236,10 @@ export class CacheRouter {
   static getZerionPositionsCacheDir(args: {
     safeAddress: Address;
     fiatCode: string;
-    refresh?: string;
   }): CacheDir {
     return new CacheDir(
       CacheRouter.getZerionPositionsCacheKey(args),
-      `${args.fiatCode.toUpperCase()}_${args.refresh ?? ''}`,
+      args.fiatCode.toUpperCase(),
     );
   }
 

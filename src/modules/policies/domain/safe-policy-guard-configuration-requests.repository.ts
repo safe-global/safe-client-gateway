@@ -26,7 +26,10 @@ export class SafePolicyGuardConfigurationRequestsRepository
   ) {}
 
   public async create(
-    args: Omit<DomainPolicyConfigurationRequest, 'id' | 'createdAt'>,
+    args: Omit<
+      DomainPolicyConfigurationRequest,
+      'id' | 'createdAt' | 'deletedAt'
+    >,
   ): Promise<void> {
     const safeAddressIndex = this.spaceEncryptionService.safeAddressIndex(
       args.safeAddress,
@@ -55,6 +58,11 @@ export class SafePolicyGuardConfigurationRequestsRepository
         safeAddressIndex,
       });
     });
+  }
+
+  public async countBySpace(spaceId: number): Promise<number> {
+    const repository = await this.db.getRepository(PolicyConfigurationRequest);
+    return repository.countBy({ spaceId });
   }
 
   /** The roots stored for {@link args.safe} in one Space, without configurations. */
@@ -86,6 +94,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
         root: true,
         configurations: true,
         createdAt: true,
+        deletedAt: true,
       },
       where: { ...this.safeRefMatch(args), root: args.root },
     });
@@ -134,14 +143,17 @@ export class SafePolicyGuardConfigurationRequestsRepository
     });
   }
 
-  /** Deletes the request stored under {@link args.root}, matched like {@link create}. */
+  /** Marks the request stored under {@link args.root} as deleted, matched like {@link create}. */
   public async delete(args: {
     spaceId: number;
     safe: SafeRef;
     root: Hex;
   }): Promise<void> {
     const repository = await this.db.getRepository(PolicyConfigurationRequest);
-    await repository.delete({ ...this.safeRefMatch(args), root: args.root });
+    await repository.update(
+      { ...this.safeRefMatch(args), root: args.root },
+      { deletedAt: () => 'CURRENT_TIMESTAMP' },
+    );
   }
 
   /**
@@ -151,7 +163,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
   private toConfiguration(
     row: Pick<
       PolicyConfigurationRequest,
-      'chainId' | 'root' | 'configurations' | 'createdAt'
+      'chainId' | 'root' | 'configurations' | 'createdAt' | 'deletedAt'
     >,
     safe: SafeRef,
   ): SafePolicyGuardConfiguration {
@@ -161,6 +173,7 @@ export class SafePolicyGuardConfigurationRequestsRepository
       root: row.root,
       configurations: row.configurations,
       createdAt: row.createdAt,
+      deletedAt: row.deletedAt,
     });
   }
 

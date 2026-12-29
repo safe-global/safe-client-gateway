@@ -33,34 +33,14 @@ describe('PositionsController', () => {
         chainId,
         safeAddress,
         fiatCode,
-        false,
       );
 
       expect(service.getPositions).toHaveBeenCalledWith({
         chainId,
         safeAddress,
         fiatCode,
-        refresh: false,
       });
       expect(result).toBe(mockProtocols);
-    });
-
-    it('should pass refresh=true to service', async () => {
-      const chainId = faker.string.numeric();
-      const safeAddress = getAddress(faker.finance.ethereumAddress());
-      const fiatCode = faker.finance.currencyCode();
-      const mockProtocols: Array<Protocol> = [];
-
-      service.getPositions.mockResolvedValue(mockProtocols);
-
-      await controller.getPositions(chainId, safeAddress, fiatCode, true);
-
-      expect(service.getPositions).toHaveBeenCalledWith({
-        chainId,
-        safeAddress,
-        fiatCode,
-        refresh: true,
-      });
     });
 
     it('should return the protocols from service', async () => {
@@ -78,7 +58,6 @@ describe('PositionsController', () => {
         chainId,
         safeAddress,
         fiatCode,
-        false,
       );
 
       expect(result).toEqual(mockProtocols);
