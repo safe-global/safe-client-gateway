@@ -890,6 +890,28 @@ describe('SponsoredRelayLimiter', () => {
       );
     });
 
+    it('returns the creations a Safe owns when asked for them', async () => {
+      const target = createTarget();
+      const address = fakeAddress();
+      mockSafeRepository.isSafe.mockResolvedValue(true);
+      await target.relayWithinLimits(
+        {
+          chainId,
+          authorization: null,
+          limits: [{ address, limit: 1 }],
+          windowSeconds,
+        },
+        vi.fn().mockResolvedValue(faker.string.uuid()),
+      );
+
+      await expect(target.getAddressCount({ chainId, address })).resolves.toBe(
+        0,
+      );
+      await expect(
+        target.getAddressCount({ chainId, address, isCreation: true }),
+      ).resolves.toBe(1);
+    });
+
     it('fails when it cannot tell whether the address is a Safe', async () => {
       const error = new DataSourceError(faker.lorem.sentence(), 503);
       mockSafeRepository.isSafe.mockRejectedValue(error);

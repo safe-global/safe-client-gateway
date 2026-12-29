@@ -41,6 +41,7 @@ import { RelaysRemaining } from '#/modules/relay/routes/entities/relays-remainin
 import { RelayDtoSchema } from '#/modules/relay/routes/entities/schemas/relay.dto.schema';
 import { RelayService } from '#/modules/relay/routes/relay.service';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
+import { BooleanStringSchema } from '#/validation/entities/schemas/boolean-string.schema';
 import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 import { OpaqueIdSchema } from '#/validation/entities/schemas/opaque-id.schema';
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
@@ -204,7 +205,8 @@ export class RelayController {
     summary: 'Get remaining relays',
     description:
       'Retrieves the free relays left for a specific Safe on the given chain: ' +
-      'the no-fee campaign quota where the chain lists NO_FEE_CAMPAIGN, otherwise the daily limit where it lists FREE_DAILY_LIMIT.',
+      'the no-fee campaign quota where the chain lists NO_FEE_CAMPAIGN, otherwise the daily limit where it lists FREE_DAILY_LIMIT. ' +
+      'Safe creations are counted separately, against each owner of the new Safe.',
   })
   @ApiParam({
     name: 'chainId',
@@ -215,13 +217,22 @@ export class RelayController {
   @ApiParam({
     name: 'safeAddress',
     type: 'string',
-    description: 'Safe contract address (0x prefixed hex string)',
+    description:
+      'Address of the Safe, or of an owner of a Safe to create (0x prefixed hex string)',
   })
   @ApiQuery({
     name: 'safeTxHash',
     required: false,
     description:
       'Safe transaction hash (0x prefixed hex string). Ignored; kept so existing clients do not break.',
+  })
+  @ApiQuery({
+    name: 'creation',
+    required: false,
+    type: Boolean,
+    description:
+      'Set to true for the free Safe creations left for an owner. ' +
+      'By default a Safe gets its transactions, and any other address its creations.',
   })
   @ApiOkResponse({
     type: RelaysRemaining,
@@ -239,11 +250,14 @@ export class RelayController {
     safeAddress: Address,
     @Query('safeTxHash', new ValidationPipe(HexSchema.optional()))
     safeTxHash?: Hex,
+    @Query('creation', new ValidationPipe(BooleanStringSchema.optional()))
+    isCreation?: boolean,
   ): Promise<RelaysRemaining> {
     return await this.relayService.getRelaysRemaining({
       chainId,
       safeAddress,
       safeTxHash,
+      isCreation,
     });
   }
 }

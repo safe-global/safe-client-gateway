@@ -30,6 +30,7 @@ export class DailyLimitRelayer implements IRelayer {
   async canRelay(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
   }): Promise<RelayEligibility> {
     const [currentCount, isAvailable] = await Promise.all([
       this.getRelayCount(args),
@@ -89,6 +90,7 @@ export class DailyLimitRelayer implements IRelayer {
   async getRelaysRemaining(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
   }): Promise<{ remaining: number; limit: number }> {
     const { result, currentCount, limit } = await this.canRelay(args);
     return { remaining: result ? limit - currentCount : 0, limit };
@@ -97,6 +99,7 @@ export class DailyLimitRelayer implements IRelayer {
   private getRelayCount(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
   }): Promise<number> {
     return this.sponsoredRelayLimiter.getAddressCount(args);
   }
