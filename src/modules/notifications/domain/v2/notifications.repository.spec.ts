@@ -51,8 +51,9 @@ describe('NotificationsRepositoryV2', () => {
       max: 100_000,
     }),
     'pushNotifications.clearSubscribersWaitMilliseconds': 100,
-    'pushNotifications.clearSubscribersRetryDelayMilliseconds': 1,
-    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 60_000,
+    // No clear is repeated or given up while a test runs
+    'pushNotifications.clearSubscribersRetryDelayMilliseconds': 60_000,
+    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 900_000,
     'pushNotifications.subscriberWriteWindowMilliseconds': faker.number.int({
       min: 1,
       max: 100,
@@ -574,8 +575,14 @@ describe('NotificationsRepositoryV2', () => {
     it('Should delete a device successfully', async () => {
       const deviceId = faker.number.int({ min: 1 });
       mockEntityManager.findOne.mockResolvedValue({ id: deviceId });
+      const deviceUuid = fakeUuid();
 
-      await notificationsRepository.deleteDevice(fakeUuid());
+      await notificationsRepository.deleteDevice(deviceUuid);
+
+      expect(mockEntityManager.findOne).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        expect.objectContaining({ where: { device_uuid: deviceUuid } }),
+      );
 
       expect(mockEntityManager.delete).toHaveBeenCalledExactlyOnceWith(
         NotificationDevice,
