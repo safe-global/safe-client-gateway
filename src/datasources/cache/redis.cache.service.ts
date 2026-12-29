@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { ClientOfflineError, MultiErrorReply } from 'redis';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
@@ -24,7 +24,7 @@ import {
 
 @Injectable()
 export class RedisCacheService
-  implements ICacheService, ICacheReadiness, OnModuleDestroy
+  implements ICacheService, ICacheReadiness, OnApplicationShutdown
 {
   private readonly quitTimeoutInSeconds: number = 2;
   private readonly defaultExpirationTimeInSeconds: number;
@@ -317,25 +317,31 @@ export class RedisCacheService
   }
 
   /**
-   * Closes the connection to Redis when the module associated with this service
-   * is destroyed. This tries to gracefully close the connection. If the Redis
-   * instance is not responding it invokes {@link forceQuit}.
+   * Closes the connection to Redis once the HTTP server has closed, as a request
+   * can still change data and has to clear its cache. This tries to gracefully
+   * close the connection. If the Redis instance is not responding it invokes
+   * {@link forceQuit}.
    */
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     this.loggingService.warn({
       type: LogType.CacheEvent,
       source: 'RedisCacheService',
       event: 'Closing Redis connection',
     });
+    if (!this.client.isReady) {
+      // `quit` would wait for a connection, and give up a pending one unclosed
+      this.client.destroy();
+      return;
+    }
     const forceQuitTimeout = setTimeout(() => {
       this.forceQuit();
     }, this.quitTimeoutInSeconds * 1000);
     try {
       await this.client.quit();
     } catch {
-      // `quit` throws `ClientClosedError` if the connection is already closed
-      // (e.g. the socket dropped). Fall back to a force close.
-      this.forceQuit();
+      // `quit` rejects if the connection has already closed, also by `forceQuit`.
+      // `destroy` does nothing then.
+      this.client.destroy();
     } finally {
       clearTimeout(forceQuitTimeout);
     }
@@ -345,17 +351,13 @@ export class RedisCacheService
    * Forces the closing of the Redis connection associated with this service.
    */
   private forceQuit(): void {
-    // `destroy` throws `ClientClosedError` when the socket is no longer open.
-    // As this runs in a `setTimeout` callback, an uncaught throw here would
-    // crash the process, so guard against it.
-    if (!this.client.isOpen) {
-      return;
-    }
     this.loggingService.warn({
       type: LogType.CacheEvent,
       source: 'RedisCacheService',
       event: 'Forcing Redis connection close',
     });
+    // Not guarded by `isOpen`, which is false as soon as `quit` was called. An
+    // uncaught throw in this `setTimeout` callback would crash the process.
     try {
       this.client.destroy();
     } catch {

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
+import { once } from 'node:events';
+import { type AddressInfo, connect, createServer } from 'node:net';
 import { faker } from '@faker-js/faker';
+import { createClient } from 'redis';
 import type { MockedObject } from 'vitest';
 import { fakeJson } from '#/__tests__/faker';
 import { redisClientFactory } from '#/__tests__/redis-client.factory';
 import type { IConfigurationService } from '#/config/configuration.service.interface';
+import configuration from '#/config/entities/configuration';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
 import { MAX_TTL } from '#/datasources/cache/constants';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
@@ -514,12 +518,71 @@ describe('RedisCacheService', () => {
   });
 
   it('When Module gets destroyed, redis connection is closed', async () => {
-    await redisCacheService.onModuleDestroy();
+    await redisCacheService.onApplicationShutdown();
 
     // Connection is closed, this is expected to throw an error
     await expect(redisCacheService.ping()).rejects.toThrow();
     // Connection is reopened after this test execution
     redisClient = await redisClientFactory({ database: redisDatabase });
+  });
+
+  it('closes the connection if Redis does not answer', async () => {
+    const { host, port } = configuration().redis;
+    let isSilent = false;
+    const server = createServer((socket) => {
+      const redis = connect(Number(port), host);
+      socket.on('data', (data) => !isSilent && redis.write(data));
+      redis.on('data', (data) => socket.write(data));
+      socket.on('close', () => redis.destroy());
+    });
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const client: RedisClientType = createClient({
+      socket: { port: (server.address() as AddressInfo).port },
+    });
+    client.on('error', () => {});
+    await client.connect();
+    const target = new RedisCacheService(
+      client,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+    isSilent = true;
+
+    await target.onApplicationShutdown();
+
+    expect(client.isOpen).toBe(false);
+    expect(mockLoggingService.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'Forcing Redis connection close' }),
+    );
+    // Waits until the client has closed its socket
+    server.close();
+    await once(server, 'close');
+  });
+
+  it('cancels a pending connection', async () => {
+    const server = createServer();
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const client: RedisClientType = createClient({
+      socket: { port: (server.address() as AddressInfo).port },
+    });
+    client.on('error', () => {});
+    // Never ready, as the server does not answer
+    client.connect().catch(() => {});
+    await once(server, 'connection');
+    const target = new RedisCacheService(
+      client,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+
+    await target.onApplicationShutdown();
+
+    expect(client.isOpen).toBe(false);
+    // Waits until the client has closed its socket
+    server.close();
+    await once(server, 'close');
   });
 
   it('creates a missing key and increments its value', async () => {
