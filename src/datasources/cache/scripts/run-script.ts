@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { createHash } from 'node:crypto';
 import memoize from 'lodash/memoize';
 import { ErrorReply } from 'redis';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
+import { hashSha1 } from '#/domain/common/utils/utils';
 
 // Bounded by the number of scripts in this folder.
-const getSha1 = memoize((script: string): string =>
-  createHash('sha1').update(script).digest('hex'),
-);
+const getSha1 = memoize(hashSha1);
 
 /**
  * Runs a script by its digest, so its source only travels to a Redis server
  * that does not hold it yet.
+ *
+ * Used instead of `defineScript` of node-redis, which registers every script on
+ * the client and adds it to {@link RedisClientType}.
  */
 export async function runScript(
   client: RedisClientType,
