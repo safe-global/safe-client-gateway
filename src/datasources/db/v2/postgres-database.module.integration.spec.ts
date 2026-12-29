@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { join } from 'node:path';
+import {
+  type BeforeApplicationShutdown,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -13,6 +18,24 @@ import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.s
 import { TestLoggingModule } from '#/logging/__tests__/test.logging.module';
 
 describe('PostgresDatabaseModuleV2', () => {
+  let lateQuery: Promise<unknown> | undefined;
+
+  @Injectable()
+  class LateQuery implements BeforeApplicationShutdown {
+    constructor(
+      @Inject(PostgresDatabaseService)
+      private readonly postgresDatabaseService: PostgresDatabaseService,
+    ) {}
+
+    // Runs after every `onModuleDestroy` and before the HTTP server closes
+    public async beforeApplicationShutdown(): Promise<void> {
+      lateQuery = this.postgresDatabaseService.transaction((entityManager) =>
+        entityManager.query('SELECT 1'),
+      );
+      await Promise.allSettled([lateQuery]);
+    }
+  }
+
   let moduleRef: TestingModule;
   let postgresqlService: PostgresDatabaseService;
 
@@ -64,6 +87,7 @@ describe('PostgresDatabaseModuleV2', () => {
         DatabaseInitializeHook,
         DatabaseShutdownHook,
         PostgresDatabaseService,
+        LateQuery,
       ],
     }).compile();
 
@@ -72,14 +96,19 @@ describe('PostgresDatabaseModuleV2', () => {
     );
   });
 
-  afterAll(async () => {
-    await moduleRef.close();
-  });
-
   it('Should establish a successful connection', async () => {
     const connection = await postgresqlService.initializeDatabaseConnection();
 
     await connection.query('SELECT now() as current_timestamp');
     await postgresqlService.destroyDatabaseConnection();
+  });
+
+  it('Should stay open for the last requests of an app that stops', async () => {
+    const connection = await postgresqlService.initializeDatabaseConnection();
+
+    await moduleRef.close();
+
+    await expect(lateQuery).resolves.toBeDefined();
+    expect(connection.isInitialized).toBe(false);
   });
 });

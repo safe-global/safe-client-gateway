@@ -187,7 +187,7 @@ describe('CoingeckoAPI', () => {
     });
   });
 
-  it('should return an empty array and log error if pricesProvider.chainName is not defined', async () => {
+  it('should return no token prices, without an error, if the chain has no pricesProvider.chainName', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -207,9 +207,27 @@ describe('CoingeckoAPI', () => {
     });
 
     expect(result).toStrictEqual([]);
-    expect(mockLoggingService.error).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.error).toHaveBeenCalledWith(
-      `Error getting token prices: Error: pricesProvider.chainName is not defined `,
+    expect(mockLoggingService.error).not.toHaveBeenCalled();
+    expect(mockLoggingService.debug).toHaveBeenCalledExactlyOnceWith(
+      `Chain ${chain.chainId} has no pricesProvider.chainName, token prices are unavailable`,
+    );
+  });
+
+  it('should return no token prices and log an error if CoinGecko fails', async () => {
+    const chain = chainBuilder().build();
+    const tokenAddress = faker.finance.ethereumAddress();
+    mockCacheService.hGet.mockResolvedValue(null);
+    mockNetworkService.get.mockRejectedValue(new Error(faker.lorem.words()));
+
+    const result = await service.getTokenPrices({
+      chain,
+      tokenAddresses: [tokenAddress],
+      fiatCode: faker.finance.currencyCode(),
+    });
+
+    expect(result).toStrictEqual([]);
+    expect(mockLoggingService.error).toHaveBeenCalledExactlyOnceWith(
+      `Error getting token prices: Error: Error getting ${tokenAddress.toLowerCase()} price from provider `,
     );
   });
 
@@ -1099,6 +1117,22 @@ describe('CoingeckoAPI', () => {
     );
   });
 
+  it('should return no native coin price and log an error if CoinGecko fails', async () => {
+    const chain = chainBuilder().build();
+    const error = new Error(faker.lorem.words());
+    mockCacheFirstDataSource.get.mockRejectedValue(error);
+
+    const result = await service.getNativeCoinPrice({
+      chain,
+      fiatCode: faker.finance.currencyCode(),
+    });
+
+    expect(result).toBeNull();
+    expect(mockLoggingService.error).toHaveBeenCalledExactlyOnceWith(
+      `Error getting native coin price: ${error} `,
+    );
+  });
+
   it('should return the native coin price (using an API key)', async () => {
     const chain = chainBuilder().build();
     const fiatCode = faker.finance.currencyCode();
@@ -1197,7 +1231,7 @@ describe('CoingeckoAPI', () => {
     );
   });
 
-  it('should return null and log error if pricesProvider.nativeCoin is not defined', async () => {
+  it('should return no native coin price, without an error, if the chain has no pricesProvider.nativeCoin', async () => {
     const chain = chainBuilder()
       .with(
         'pricesProvider',
@@ -1209,9 +1243,9 @@ describe('CoingeckoAPI', () => {
     const result = await service.getNativeCoinPrice({ chain, fiatCode });
 
     expect(result).toBeNull();
-    expect(mockLoggingService.error).toHaveBeenCalledTimes(1);
-    expect(mockLoggingService.error).toHaveBeenCalledWith(
-      `Error getting native coin price: Error: pricesProvider.nativeCoinId is not defined `,
+    expect(mockLoggingService.error).not.toHaveBeenCalled();
+    expect(mockLoggingService.debug).toHaveBeenCalledExactlyOnceWith(
+      `Chain ${chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
     );
   });
 

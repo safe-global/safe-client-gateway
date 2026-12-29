@@ -21,6 +21,7 @@ export default (): ReturnType<typeof configuration> => ({
     isDevelopment: faker.datatype.boolean(),
     runMigrations: true,
     port: faker.internet.port().toString(),
+    shutdownTimeoutMilliseconds: faker.number.int({ min: 1_000, max: 5_000 }),
     host: process.env.APPLICATION_HOST || '0.0.0.0',
     allowCors: faker.datatype.boolean(),
   },
@@ -362,6 +363,15 @@ export default (): ReturnType<typeof configuration> => ({
       privateKey: faker.string.alphanumeric(),
     },
     getSubscribersBySafeTtlMilliseconds: faker.number.int({ min: 1, max: 100 }),
+    clearSubscribersWaitMilliseconds: faker.number.int({ min: 100, max: 500 }),
+    clearSubscribersRetryDelayMilliseconds: faker.number.int({
+      min: 1,
+      max: 10,
+    }),
+    clearSubscribersGiveUpAfterMilliseconds: faker.number.int({
+      min: 60_000,
+      max: 600_000,
+    }),
     subscriberLookupTimeoutMilliseconds: faker.number.int({
       min: 1_000,
       max: 5_000,

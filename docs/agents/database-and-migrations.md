@@ -62,20 +62,7 @@ This targets `SELECT`; an `INSERT`/`UPDATE`'s `RETURNING *` returns only the row
 
 **Why:** neither cache invalidates itself on a write. The TypeORM query cache has no automatic invalidation at all — see `docs/agents/ARCHITECTURE.md`'s Persistence section — and `CachedQueryResolver` sits on the same Redis cache `CacheFirstDataSource` uses, governed by `docs/agents/caching-and-performance.md`'s Invalidation via deleteByKey only rule. Either way, a cached read with no paired removal keeps serving a stale row for the rest of its TTL after a write that should have changed it.
 
-**Canonical example:** `src/modules/notifications/domain/v2/notifications.repository.ts`'s `getSubscribersBySafe` calls `.find` with `cache: { id: subscriptionsCacheKey, milliseconds: cacheTtl }`; its private `removeGetSubscribersBySafeCache` is called from every one of the repository's top-level mutating entry points — `upsertSubscriptions`, `deleteSubscription`, `deleteAllSubscriptions`, and `deleteDevice`:
-
-```ts
-for (const safe of args.safes) {
-  const subscriptionsCacheKey = this.getSubscribersBySafeCacheKey({
-    chainId: safe.chainId,
-    safeAddress: safe.address,
-  });
-
-  await args.entityManager.connection.queryResultCache?.remove([
-    subscriptionsCacheKey,
-  ]);
-}
-```
+**Canonical example:** `src/modules/notifications/domain/v2/notifications.repository.ts`'s `getSubscribersBySafe` calls `.find` with `cache: { id: subscriptionsCacheKey, milliseconds: cacheTtl }`; its private `clearSubscribers` is called from every one of the repository's top-level mutating entry points — `upsertSubscriptions`, `deleteSubscription`, `deleteAllSubscriptions`, and `deleteDevice`. It runs after the commit, as a reader can cache the previous rows until then. A read that is already running can still store them after the clear, until the TTL is over. A failed clear never fails the write: `RepeatedClears` repeats it until it succeeds or the entry has expired, and tries it a last time when the instance stops.
 
 The `CachedQueryResolver` variant: `src/modules/targeted-messaging/datasources/targeted-messaging.datasource.ts`'s `getTargetedSafe`/`getSubmission` read through `this.cachedQueryResolver.get`, keyed by `CacheRouter.getTargetedSafeCacheDir`/`getSubmissionCacheDir`; the mutating `createTargetedSafes`/`createSubmission` each call `this.cacheService.deleteByKey` on the narrower `CacheRouter.getTargetedSafeCacheKey`/`getSubmissionCacheKey` right after their write.
 

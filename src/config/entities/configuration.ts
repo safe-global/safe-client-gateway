@@ -37,6 +37,9 @@ export default () => ({
     // Defaults to true.
     runMigrations: process.env.RUN_MIGRATIONS?.toLowerCase() !== 'false',
     port: process.env.APPLICATION_PORT || '3000',
+    // The process ends itself when it has not stopped after this time. Shorter
+    // than the 30 seconds after which platforms kill it by default.
+    shutdownTimeoutMilliseconds: 25_000,
     host: process.env.APPLICATION_HOST || '0.0.0.0',
     allowCors: process.env.ALLOW_CORS?.toLowerCase() === 'true',
   },
@@ -784,6 +787,13 @@ export default () => ({
       process.env.PUSH_NOTIFICATIONS_GET_SUBSCRIBERS_BY_SAFE_TTL_MILLISECONDS ||
       60 * 1_000
     ),
+    // How long a change to the subscribers waits for the cache to be cleared. It
+    // is stored by then, and a clear that fails is repeated in the background.
+    clearSubscribersWaitMilliseconds: 500,
+    clearSubscribersRetryDelayMilliseconds: 5_000,
+    // Longer than subscribers are cached in this and in the next release. A
+    // longer cache time extends it.
+    clearSubscribersGiveUpAfterMilliseconds: 15 * 60 * 1_000,
     // How long an event waits to learn whether its Safe has subscribers. Then
     // its job is queued anyway.
     subscriberLookupTimeoutMilliseconds: Number.parseInt(
