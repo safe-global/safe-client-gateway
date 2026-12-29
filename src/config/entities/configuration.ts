@@ -37,6 +37,9 @@ export default () => ({
     // Defaults to true.
     runMigrations: process.env.RUN_MIGRATIONS?.toLowerCase() !== 'false',
     port: process.env.APPLICATION_PORT || '3000',
+    // The process ends itself when it has not stopped after this time. Shorter
+    // than the 30 seconds after which platforms kill it by default.
+    shutdownTimeoutMilliseconds: 25_000,
     host: process.env.APPLICATION_HOST || '0.0.0.0',
     allowCors: process.env.ALLOW_CORS?.toLowerCase() === 'true',
   },

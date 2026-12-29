@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { ClientOfflineError, MultiErrorReply } from 'redis';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
@@ -24,7 +24,7 @@ import {
 
 @Injectable()
 export class RedisCacheService
-  implements ICacheService, ICacheReadiness, OnModuleDestroy
+  implements ICacheService, ICacheReadiness, OnApplicationShutdown
 {
   private readonly quitTimeoutInSeconds: number = 2;
   private readonly defaultExpirationTimeInSeconds: number;
@@ -317,11 +317,12 @@ export class RedisCacheService
   }
 
   /**
-   * Closes the connection to Redis when the module associated with this service
-   * is destroyed. This tries to gracefully close the connection. If the Redis
-   * instance is not responding it invokes {@link forceQuit}.
+   * Closes the connection to Redis once the HTTP server has closed, as a request
+   * can still change data and has to clear its cache. This tries to gracefully
+   * close the connection. If the Redis instance is not responding it invokes
+   * {@link forceQuit}.
    */
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     this.loggingService.warn({
       type: LogType.CacheEvent,
       source: 'RedisCacheService',

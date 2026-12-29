@@ -514,7 +514,7 @@ describe('RedisCacheService', () => {
   });
 
   it('When Module gets destroyed, redis connection is closed', async () => {
-    await redisCacheService.onModuleDestroy();
+    await redisCacheService.onApplicationShutdown();
 
     // Connection is closed, this is expected to throw an error
     await expect(redisCacheService.ping()).rejects.toThrow();
