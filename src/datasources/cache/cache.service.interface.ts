@@ -40,7 +40,14 @@ export interface ICacheService {
    */
   hDecrementIfPositive(cacheDir: CacheDir): Promise<void>;
 
-  deleteByKey(key: string): Promise<number>;
+  /**
+   * Deletes `key`, and makes {@link hSetIfFresh} refuse values that were
+   * requested until now.
+   *
+   * @param refuseForMs - how much longer to refuse them. Pass it before a slow
+   * change, whose previous state could otherwise be cached until it is done.
+   */
+  deleteByKey(key: string, refuseForMs?: number): Promise<number>;
 
   getInvalidationTimeMs(key: string): Promise<number | null>;
 

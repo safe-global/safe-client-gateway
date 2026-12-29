@@ -165,7 +165,6 @@ export default (): ReturnType<typeof configuration> => ({
       manualInitialization: true,
       migrationsRun: false,
       migrationsTableName: '_migrations',
-      cache: false,
     },
     connection: {
       postgres: {
@@ -372,6 +371,7 @@ export default (): ReturnType<typeof configuration> => ({
       min: 60_000,
       max: 600_000,
     }),
+    subscriberWriteWindowMilliseconds: faker.number.int({ min: 1, max: 100 }),
     oauth2TokenTtlBufferInSeconds: faker.number.int({ min: 30, max: 100 }),
     queue: {
       removeOnComplete: {

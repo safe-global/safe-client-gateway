@@ -307,28 +307,6 @@ export default () => ({
       // The name of the table where migrations are stored. Uses the environment variable value or defaults to '_migrations'.
       migrationsTableName:
         process.env.ORM_MIGRATION_TABLE_NAME || '_migrations',
-      cache:
-        process.env.ORM_CACHE_ENABLED?.toLowerCase() === 'true'
-          ? {
-              type: 'redis',
-              options: {
-                socket: {
-                  host: process.env.REDIS_HOST || 'localhost',
-                  port: process.env.REDIS_PORT || '6379',
-                },
-                username: process.env.REDIS_USER,
-                password: process.env.REDIS_PASS,
-              },
-              duration: Number.parseInt(
-                process.env.ORM_CACHE_DURATION ?? `${1000}`,
-                10,
-              ),
-              /**
-               * @todo Fix the underlying issue with the Redis client shutting down
-               */
-              ignoreErrors: true,
-            }
-          : false,
     },
     connection: {
       postgres: {
@@ -785,14 +763,17 @@ export default () => ({
     },
     getSubscribersBySafeTtlMilliseconds: +(
       process.env.PUSH_NOTIFICATIONS_GET_SUBSCRIBERS_BY_SAFE_TTL_MILLISECONDS ||
-      60 * 1_000
+      10 * 60 * 1_000
     ),
-    // How long a change to the subscribers waits for the cache to be cleared. It
-    // is stored by then, and a clear that fails is repeated in the background.
+    // No subscribers of a Safe are cached for this long once a change to them
+    // starts. Longer than any change takes.
+    subscriberWriteWindowMilliseconds: 30_000,
+    // How long a change to the subscribers waits for the cache to be cleared,
+    // before and again after it is stored. A clear that fails is repeated in the
+    // background.
     clearSubscribersWaitMilliseconds: 500,
     clearSubscribersRetryDelayMilliseconds: 5_000,
-    // Longer than subscribers are cached in this and in the next release. A
-    // longer cache time extends it.
+    // Longer than subscribers are cached. A longer cache time extends it.
     clearSubscribersGiveUpAfterMilliseconds: 15 * 60 * 1_000,
     oauth2TokenTtlBufferInSeconds: Number.parseInt(
       process.env.PUSH_NOTIFICATIONS_API_OAUTH2_TOKEN_TTL_BUFFER_IN_SECONDS ??

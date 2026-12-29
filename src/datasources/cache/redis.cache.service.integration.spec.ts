@@ -273,6 +273,38 @@ describe('RedisCacheService', () => {
     expect(ttl).toBeLessThanOrEqual(fullTtlMs);
   });
 
+  it('refuses values that were requested until the given time after a delete', async () => {
+    const cacheDir = new CacheDir(
+      faker.string.alphanumeric(),
+      faker.string.sample(),
+    );
+    const refuseForMs =
+      defaultExpirationTimeInSeconds * 1_000 +
+      faker.number.int({ min: 10_000, max: 60_000 });
+    const start = Date.now();
+
+    await redisCacheService.deleteByKey(cacheDir.key, refuseForMs);
+    // Does not end it earlier
+    await redisCacheService.deleteByKey(cacheDir.key);
+
+    const until = await redisCacheService.getInvalidationTimeMs(cacheDir.key);
+    expect(until).toBeGreaterThanOrEqual(start + refuseForMs);
+    // The marker outlives the time that it holds
+    expect(
+      Date.now() +
+        (await redisClient.pTTL(`invalidationTimeMs:${cacheDir.key}`)),
+    ).toBeGreaterThan(Number(until));
+    const store = (requestedAt: number): Promise<boolean> =>
+      redisCacheService.hSetIfFresh(
+        cacheDir,
+        faker.string.alphanumeric(),
+        defaultExpirationTimeInSeconds,
+        requestedAt,
+      );
+    await expect(store(Number(until))).resolves.toBe(false);
+    await expect(store(Number(until) + 1)).resolves.toBe(true);
+  });
+
   it('Setting a field rethrows the Redis error and unlinks the key when the write is refused', async () => {
     const cacheDir = new CacheDir(
       faker.string.alphanumeric(),

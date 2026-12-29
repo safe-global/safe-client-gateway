@@ -198,7 +198,7 @@ export class RedisCacheService
     }
   }
 
-  async deleteByKey(key: string): Promise<number> {
+  async deleteByKey(key: string, refuseForMs = 0): Promise<number> {
     const keyWithPrefix = this._prefixKey(key);
     const invalidationKey = this._prefixKey(
       RedisCacheService.invalidationTimeMsCacheDir(key).key,
@@ -207,11 +207,13 @@ export class RedisCacheService
     // still runs if Redis refuses the marker write (e.g. maxmemory reached).
     // see https://redis.io/commands/unlink/
     const pipeline = this.client.multi().unlink(keyWithPrefix);
-    if (this.defaultExpirationTimeInSeconds > 0) {
-      const ttl = this.enforceMaxRedisTTL(this.defaultExpirationTimeInSeconds);
+    const markerTtl =
+      this.defaultExpirationTimeInSeconds + Math.ceil(refuseForMs / 1_000);
+    if (markerTtl > 0) {
+      const ttl = this.enforceMaxRedisTTL(markerTtl);
       pipeline.eval(SET_INVALIDATION_TIME_SCRIPT, {
         keys: [invalidationKey],
-        arguments: [Date.now().toString(), ttl.toString()],
+        arguments: [(Date.now() + refuseForMs).toString(), ttl.toString()],
       });
     }
 

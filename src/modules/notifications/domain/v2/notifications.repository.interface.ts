@@ -3,6 +3,7 @@ import type { UUID } from 'node:crypto';
 import type { Address } from 'viem';
 import type { FirebaseNotification } from '#/datasources/push-notifications-api/entities/firebase-notification.entity';
 import type { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
+import type { Subscriber } from '#/modules/notifications/domain/v2/entities/subscriber.entity';
 import type { UpsertSubscriptionsDto } from '#/modules/notifications/domain/v2/entities/upsert-subscriptions.dto.entity';
 import type { NotificationTypeResponseDto } from '#/modules/notifications/routes/v2/entities/notification-type-response.dto.entity';
 
@@ -32,13 +33,7 @@ export interface INotificationsRepositoryV2 {
   getSubscribersBySafe(args: {
     chainId: string;
     safeAddress: Address;
-  }): Promise<
-    Array<{
-      subscriber: Address | null;
-      deviceUuid: UUID;
-      cloudMessagingToken: string;
-    }>
-  >;
+  }): Promise<Array<Subscriber>>;
 
   deleteAllSubscriptions(args: {
     subscriptions: Array<{
