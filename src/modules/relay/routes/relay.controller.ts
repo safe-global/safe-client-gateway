@@ -12,6 +12,7 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
+  ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -22,6 +23,7 @@ import {
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import type { Address, Hex } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
@@ -32,6 +34,7 @@ import { SafeTxHashMismatchExceptionFilter } from '#/modules/relay/domain/except
 import { GasPaymentOptionUnavailableResponse } from '#/modules/relay/routes/entities/gas-payment-option-unavailable-response.entity';
 import { RelayDto } from '#/modules/relay/routes/entities/relay.dto.entity';
 import { Relay } from '#/modules/relay/routes/entities/relay.entity';
+import { RelayAlreadyInProgressResponse } from '#/modules/relay/routes/entities/relay-already-in-progress-response.entity';
 import { RelayErrorResponse } from '#/modules/relay/routes/entities/relay-error-response.entity';
 import { RelayTaskStatus } from '#/modules/relay/routes/entities/relay-task-status.entity';
 import { RelaysRemaining } from '#/modules/relay/routes/entities/relays-remaining.entity';
@@ -84,10 +87,20 @@ export class RelayController {
     description:
       'Relay denied: safeTxHash missing, fee service rejected, or unofficial proxy factory',
   })
+  @ApiExtraModels(
+    GasPaymentOptionUnavailableResponse,
+    RelayAlreadyInProgressResponse,
+  )
   @ApiConflictResponse({
-    type: GasPaymentOptionUnavailableResponse,
     description:
-      'A transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer. Without a `code`: a free relay for the current nonce of the Safe was submitted in the last minutes.',
+      'GAS_PAYMENT_OPTION_UNAVAILABLE: a transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer. ' +
+      'RELAY_ALREADY_IN_PROGRESS: a free relay for the current nonce of the Safe, or a recovery of it, was submitted in the last minutes.',
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(GasPaymentOptionUnavailableResponse) },
+        { $ref: getSchemaPath(RelayAlreadyInProgressResponse) },
+      ],
+    },
   })
   @ApiUnprocessableEntityResponse({
     type: RelayErrorResponse,

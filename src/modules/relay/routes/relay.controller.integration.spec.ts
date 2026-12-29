@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import {
   ExecutionRevertedError,
+  encodeFunctionData,
   getAddress,
   type Hex,
   size,
@@ -22,6 +23,7 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import safeAbi from '#/abis/safe/v1.4.1/Safe.abi';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
@@ -169,6 +171,8 @@ const PROXY_FACTORY_VERSIONS = getDeploymentVersionsByChainIds(
 const getScaledBalance = (tokens: bigint | number, decimals = 18): bigint =>
   BigInt(tokens) * BigInt(10) ** BigInt(decimals);
 
+const nonceCall = encodeFunctionData({ abi: safeAbi, functionName: 'nonce' });
+
 describe('Relay controller', () => {
   let app: INestApplication<Server>;
   let configurationService: MockedObject<IConfigurationService>;
@@ -230,11 +234,11 @@ describe('Relay controller', () => {
     cacheService.clear();
     // Answers a new nonce each time, so that no relay is still in progress.
     let nonce = faker.number.int({ max: 1_000_000 });
-    ethCall
-      .mockReset()
-      .mockImplementation(() =>
-        Promise.resolve({ data: toHex(nonce++, { size: 32 }) }),
-      );
+    ethCall.mockReset().mockImplementation(({ data }) =>
+      Promise.resolve({
+        data: toHex(data === nonceCall ? nonce++ : 1, { size: 32 }),
+      }),
+    );
     blockchainApiManager.getUncachedApi.mockResolvedValue({ call: ethCall });
     for (const chainId of allSupportedChainIds) {
       transactionApiManager.destroyApi(chainId);
@@ -2796,9 +2800,8 @@ describe('Relay controller', () => {
         const safe = safeBuilder().build();
         const safeAddress = getAddress(safe.address);
         const taskId = faker.string.uuid();
-        ethCall.mockResolvedValue({
-          data: toHex(faker.number.bigInt(), { size: 32 }),
-        });
+        // Also what a successful execTransaction returns.
+        ethCall.mockResolvedValue({ data: toHex(1, { size: 32 }) });
         networkService.get.mockImplementation(({ url }) => {
           switch (url) {
             case `${safeConfigUrl}/api/v1/chains/${chainId}`:
@@ -2823,7 +2826,15 @@ describe('Relay controller', () => {
             });
 
         await relay().expect(201);
-        await relay().expect(409);
+        await relay()
+          .expect(409)
+          .expect(({ body }) => {
+            expect(body).toEqual({
+              code: 'RELAY_ALREADY_IN_PROGRESS',
+              message: `A relay for ${safeAddress} was already submitted. Please try again in a few minutes.`,
+              statusCode: 409,
+            });
+          });
 
         expect(networkService.post).toHaveBeenCalledTimes(1);
       });
