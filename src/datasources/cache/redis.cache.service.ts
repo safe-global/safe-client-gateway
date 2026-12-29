@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
-import { ClientOfflineError, MultiErrorReply } from 'redis';
+import chunk from 'lodash/chunk';
+import { ClientOfflineError, type ErrorReply, MultiErrorReply } from 'redis';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import type { RedisClientType } from '#/datasources/cache/cache.module';
 import type { ICacheService } from '#/datasources/cache/cache.service.interface';
 import { CacheKeyPrefix, MAX_TTL } from '#/datasources/cache/constants';
 import type { BoundedIncrement } from '#/datasources/cache/entities/bounded-increment.entity';
 import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
+import type { Deletion } from '#/datasources/cache/entities/deletion.entity';
 import { DECREMENT_IF_POSITIVE_SCRIPT } from '#/datasources/cache/scripts/decrement-if-positive.script';
+import {
+  DELETE_AND_MARK_SCRIPT,
+  DeleteAndMarkReplySchema,
+} from '#/datasources/cache/scripts/delete-and-mark.script';
 import {
   INCREMENT_IF_BELOW_SCRIPT,
   IncrementIfBelowReplySchema,
 } from '#/datasources/cache/scripts/increment-if-below.script';
+import { runScript } from '#/datasources/cache/scripts/run-script';
 import { SET_CACHE_IF_FRESH_SCRIPT } from '#/datasources/cache/scripts/set-cache-if-fresh.script';
-import { SET_INVALIDATION_TIME_SCRIPT } from '#/datasources/cache/scripts/set-invalidation-time.script';
 import { LogType } from '#/domain/common/entities/log-type.entity';
 import { deviateRandomlyByPercentage } from '#/domain/common/utils/number';
 import type { ICacheReadiness } from '#/domain/interfaces/cache-readiness.interface';
@@ -21,14 +27,19 @@ import {
   type ILoggingService,
   LoggingService,
 } from '#/logging/logging.interface';
+import { asError } from '#/logging/utils';
 
 @Injectable()
 export class RedisCacheService
   implements ICacheService, ICacheReadiness, OnApplicationShutdown
 {
+  /** Bounds how long one script holds up the other clients of Redis. */
+  private static readonly MAX_DELETIONS_PER_SCRIPT = 100;
+
   private readonly quitTimeoutInSeconds: number = 2;
   private readonly defaultExpirationTimeInSeconds: number;
   private readonly defaultExpirationDeviatePercent: number;
+  private pendingDeletions: Array<Deletion> = [];
 
   constructor(
     @Inject('RedisClient') private readonly client: RedisClientType,
@@ -114,15 +125,13 @@ export class RedisCacheService
     }
 
     const key = this._prefixKey(cacheDir.key);
-    const invalidationKey = this._prefixKey(
-      RedisCacheService.invalidationTimeMsCacheDir(cacheDir.key).key,
-    );
+    const invalidationKey = this.getMarkerKey(cacheDir.key);
     const expirationTime = this.getHashExpirationTime(
       expireTimeSeconds,
       this.defaultExpirationDeviatePercent,
     );
     try {
-      const result = await this.client.eval(SET_CACHE_IF_FRESH_SCRIPT, {
+      const result = await runScript(this.client, SET_CACHE_IF_FRESH_SCRIPT, {
         keys: [key, invalidationKey],
         arguments: [
           cacheDir.field,
@@ -160,7 +169,7 @@ export class RedisCacheService
     try {
       this.failFastWhenOffline();
       const [incremented, count] = IncrementIfBelowReplySchema.parse(
-        await this.client.eval(INCREMENT_IF_BELOW_SCRIPT, {
+        await runScript(this.client, INCREMENT_IF_BELOW_SCRIPT, {
           keys: [key],
           arguments: [
             cacheDir.field,
@@ -184,7 +193,7 @@ export class RedisCacheService
     const key = this._prefixKey(cacheDir.key);
     try {
       this.failFastWhenOffline();
-      await this.client.eval(DECREMENT_IF_POSITIVE_SCRIPT, {
+      await runScript(this.client, DECREMENT_IF_POSITIVE_SCRIPT, {
         keys: [key],
         arguments: [cacheDir.field],
       });
@@ -198,36 +207,93 @@ export class RedisCacheService
     }
   }
 
+  /**
+   * One event clears many keys at once, so the deletions requested in the same
+   * turn of the event loop share one script call.
+   */
   async deleteByKey(key: string): Promise<number> {
-    const keyWithPrefix = this._prefixKey(key);
-    const invalidationKey = this._prefixKey(
-      RedisCacheService.invalidationTimeMsCacheDir(key).key,
-    );
-    // One pipelined round trip. A pipeline rather than MULTI, so the UNLINK
-    // still runs if Redis refuses the marker write (e.g. maxmemory reached).
-    // see https://redis.io/commands/unlink/
-    const pipeline = this.client.multi().unlink(keyWithPrefix);
-    if (this.defaultExpirationTimeInSeconds > 0) {
-      const ttl = this.enforceMaxRedisTTL(this.defaultExpirationTimeInSeconds);
-      pipeline.eval(SET_INVALIDATION_TIME_SCRIPT, {
-        keys: [invalidationKey],
-        arguments: [Date.now().toString(), ttl.toString()],
+    const { promise, resolve, reject } = Promise.withResolvers<number>();
+    if (this.pendingDeletions.length === 0) {
+      setImmediate(() => {
+        this.flushDeletions().catch((error) => {
+          this.loggingService.error({
+            type: LogType.CacheError,
+            source: 'RedisCacheService',
+            event: `Error flushing deletions: ${asError(error).message}`,
+          });
+        });
       });
     }
-
+    this.pendingDeletions.push({
+      key,
+      invalidationTimeMs: Date.now(),
+      resolve,
+      reject,
+    });
     try {
-      this.failFastWhenOffline();
-      const [unlinkedCount] = await pipeline.execAsPipeline();
-      return Number(unlinkedCount);
+      return await promise;
     } catch (error) {
+      // Logged here, as the batch runs in the request context of its first key.
       this.loggingService.error({
         type: LogType.CacheError,
         source: 'RedisCacheService',
-        event: `Error deleting ${keyWithPrefix} or setting/expiring ${invalidationKey}`,
+        event: `Error deleting ${this._prefixKey(key)} or setting/expiring ${this.getMarkerKey(key)}`,
       });
-      // A failed pipeline can complete after another invalidation has set its marker.
       throw error;
     }
+  }
+
+  private async flushDeletions(): Promise<void> {
+    const deletions = this.pendingDeletions;
+    this.pendingDeletions = [];
+    await Promise.all(
+      chunk(deletions, RedisCacheService.MAX_DELETIONS_PER_SCRIPT).map(
+        (batch) => this.deleteBatch(batch),
+      ),
+    );
+  }
+
+  /** Settles each deletion of the batch; never rejects itself. */
+  private async deleteBatch(batch: Array<Deletion>): Promise<void> {
+    const outcomes = await this.deleteAndMark(batch).catch((error) =>
+      batch.map(() => asError(error)),
+    );
+    batch.forEach((deletion, index) => {
+      const outcome = outcomes[index];
+      if (typeof outcome === 'number') {
+        deletion.resolve(outcome);
+      } else {
+        deletion.reject(outcome);
+      }
+    });
+  }
+
+  private async deleteAndMark(
+    batch: Array<Deletion>,
+  ): Promise<Array<number | ErrorReply>> {
+    const markerTtl = this.enforceMaxRedisTTL(
+      this.defaultExpirationTimeInSeconds,
+    );
+    return DeleteAndMarkReplySchema.parse(
+      await runScript(this.client, DELETE_AND_MARK_SCRIPT, {
+        keys: batch.flatMap(({ key }) => [
+          this._prefixKey(key),
+          this.getMarkerKey(key),
+        ]),
+        arguments: [
+          markerTtl.toString(),
+          ...batch.map(({ invalidationTimeMs }) =>
+            invalidationTimeMs.toString(),
+          ),
+        ],
+      }),
+    );
+  }
+
+  private getMarkerKey(key: string): string {
+    return this._prefixKey(
+      RedisCacheService.invalidationTimeMsCacheDir(key).key,
+    );
   }
 
   async getInvalidationTimeMs(key: string): Promise<number | null> {
@@ -288,8 +354,8 @@ export class RedisCacheService
 
   /**
    * node-redis rejects single commands with {@link ClientOfflineError} while
-   * reconnecting when `disableOfflineQueue` is set, but queues MULTI and
-   * pipelines regardless. Applies the same fail-fast to those batches.
+   * reconnecting when `disableOfflineQueue` is set, but queues MULTI
+   * regardless. Applies the same fail-fast to those batches.
    */
   private failFastWhenOffline(): void {
     if (this.client.options.disableOfflineQueue && !this.client.isReady) {
@@ -337,6 +403,7 @@ export class RedisCacheService
       this.forceQuit();
     }, this.quitTimeoutInSeconds * 1000);
     try {
+      await this.flushDeletions();
       await this.client.quit();
     } catch {
       // `quit` rejects if the connection has already closed, also by `forceQuit`.
