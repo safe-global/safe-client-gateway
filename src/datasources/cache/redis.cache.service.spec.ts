@@ -249,7 +249,7 @@ describe('RedisCacheService', () => {
       Object.assign(redisClientMock, { quit });
 
       const deletion = target.deleteByKey(faker.string.alphanumeric());
-      await target.onModuleDestroy();
+      await target.onApplicationShutdown();
 
       expect(evalShaMock).toHaveBeenCalledBefore(quit);
       await expect(deletion).resolves.toBe(0);

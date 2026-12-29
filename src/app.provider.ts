@@ -10,8 +10,13 @@ import {
 } from '@nestjs/platform-fastify';
 import type { SwaggerDocumentOptions } from '@nestjs/swagger';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { limitShutdownTime } from '#/app.shutdown';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { SAFE_HEADER_PREFIX } from '#/datasources/network/safe-request-id-header.helper';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
 
 export function configureVersioning(app: INestApplication): void {
   app.enableVersioning({
@@ -183,6 +188,12 @@ export function configureShutdownHooks(app: INestApplication): void {
   // In dev mode, the OS reclaims connections when the process exits.
   if (!configurationService.getOrThrow('application.isDevelopment')) {
     app.enableShutdownHooks();
+    limitShutdownTime(
+      app.get<ILoggingService>(LoggingService),
+      configurationService.getOrThrow(
+        'application.shutdownTimeoutMilliseconds',
+      ),
+    );
   }
 }
 
