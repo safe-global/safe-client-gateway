@@ -79,6 +79,7 @@ export class CoingeckoApi implements IPricesApi {
    * TTL in seconds for high-rate refresh token prices.
    */
   private readonly highRefreshRateTokensTtlSeconds: number;
+  private readonly loggedWarnings = new Set<string>();
 
   constructor(
     @Inject(IConfigurationService)
@@ -142,7 +143,7 @@ export class CoingeckoApi implements IPricesApi {
   }): Promise<AssetPrice[string] | null> {
     const nativeCoinId = args.chain.pricesProvider.nativeCoin;
     if (nativeCoinId === null) {
-      this.loggingService.warn(
+      this.warnOnce(
         `Chain ${args.chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
       );
       return null;
@@ -217,7 +218,7 @@ export class CoingeckoApi implements IPricesApi {
   }): Promise<Raw<Array<AssetPrice>>> {
     const chainName = args.chain.pricesProvider.chainName;
     if (chainName === null) {
-      this.loggingService.warn(
+      this.warnOnce(
         `Chain ${args.chain.chainId} has no pricesProvider.chainName, token prices are unavailable`,
       );
       return rawify([]);
@@ -507,5 +508,13 @@ export class CoingeckoApi implements IPricesApi {
       type: LogType.MemoryMiss,
       key,
     });
+  }
+
+  private warnOnce(message: string): void {
+    if (this.loggedWarnings.has(message)) {
+      return;
+    }
+    this.loggedWarnings.add(message);
+    this.loggingService.warn(message);
   }
 }

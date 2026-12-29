@@ -215,6 +215,30 @@ describe('CoingeckoAPI', () => {
     );
   });
 
+  it('should warn once per chain without pricesProvider.chainName', async () => {
+    const pricesProvider = pricesProviderBuilder()
+      .with('chainName', null)
+      .build();
+    const chains = [5, 6].map((length) =>
+      chainBuilder()
+        .with('chainId', faker.string.numeric({ length, exclude: '0' }))
+        .with('pricesProvider', pricesProvider)
+        .build(),
+    );
+    const tokenAddresses = [faker.finance.ethereumAddress()];
+    const fiatCode = faker.finance.currencyCode();
+
+    for (const chain of [...chains, ...chains]) {
+      await service.getTokenPrices({ chain, tokenAddresses, fiatCode });
+    }
+
+    expect(mockLoggingService.warn.mock.calls).toStrictEqual(
+      chains.map(({ chainId }) => [
+        `Chain ${chainId} has no pricesProvider.chainName, token prices are unavailable`,
+      ]),
+    );
+  });
+
   it('should return and cache one token price (using an API key)', async () => {
     const chain = chainBuilder().build();
     const tokenAddress = faker.finance.ethereumAddress();
@@ -1215,6 +1239,29 @@ describe('CoingeckoAPI', () => {
     expect(mockLoggingService.warn).toHaveBeenCalledTimes(1);
     expect(mockLoggingService.warn).toHaveBeenCalledWith(
       `Chain ${chain.chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
+    );
+  });
+
+  it('should warn once per chain without pricesProvider.nativeCoin', async () => {
+    const pricesProvider = pricesProviderBuilder()
+      .with('nativeCoin', null)
+      .build();
+    const chains = [5, 6].map((length) =>
+      chainBuilder()
+        .with('chainId', faker.string.numeric({ length, exclude: '0' }))
+        .with('pricesProvider', pricesProvider)
+        .build(),
+    );
+    const fiatCode = faker.finance.currencyCode();
+
+    for (const chain of [...chains, ...chains]) {
+      await service.getNativeCoinPrice({ chain, fiatCode });
+    }
+
+    expect(mockLoggingService.warn.mock.calls).toStrictEqual(
+      chains.map(({ chainId }) => [
+        `Chain ${chainId} has no pricesProvider.nativeCoin, native coin price is unavailable`,
+      ]),
     );
   });
 
