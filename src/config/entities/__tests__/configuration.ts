@@ -246,6 +246,7 @@ export default (): ReturnType<typeof configuration> => ({
       contract: faker.number.int(),
       decodedData: faker.number.int(),
       token: faker.number.int(),
+      safe: faker.number.int(),
       swaps: faker.number.int(),
     },
   },

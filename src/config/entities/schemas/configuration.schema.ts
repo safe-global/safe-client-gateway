@@ -350,6 +350,11 @@ export const RootConfigurationSchema = z
       .int()
       .min(0)
       .optional(),
+    SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .optional(),
     SWAPS_NOT_FOUND_EXPIRE_TIME_SECONDS: z.coerce
       .number()
       .int()

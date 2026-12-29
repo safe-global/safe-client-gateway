@@ -69,6 +69,7 @@ describe('TransactionApi', () => {
   let defaultExpirationTimeInSeconds: number;
   let indexingExpirationTimeInSeconds: number;
   let notFoundExpireTimeSeconds: number;
+  let safeNotFoundExpireTimeSeconds: number;
   let ownersTtlSeconds: number;
   let ownersTimeout: number;
 
@@ -79,6 +80,7 @@ describe('TransactionApi', () => {
     defaultExpirationTimeInSeconds = faker.number.int();
     indexingExpirationTimeInSeconds = faker.number.int();
     notFoundExpireTimeSeconds = faker.number.int();
+    safeNotFoundExpireTimeSeconds = faker.number.int();
     ownersTtlSeconds = faker.number.int();
     ownersTimeout = faker.number.int();
     mockConfigurationService.getOrThrow.mockImplementation((key) => {
@@ -93,6 +95,9 @@ describe('TransactionApi', () => {
       }
       if (key === 'expirationTimeInSeconds.notFound.token') {
         return notFoundExpireTimeSeconds;
+      }
+      if (key === 'expirationTimeInSeconds.notFound.safe') {
+        return safeNotFoundExpireTimeSeconds;
       }
       if (key === 'owners.ownersTtlSeconds') {
         return ownersTtlSeconds;
@@ -359,7 +364,7 @@ describe('TransactionApi', () => {
       expect(mockDataSource.get).toHaveBeenCalledWith({
         cacheDir,
         url: getSafeUrl,
-        notFoundExpireTimeSeconds: notFoundExpireTimeSeconds,
+        notFoundExpireTimeSeconds: safeNotFoundExpireTimeSeconds,
         expireTimeSeconds: defaultExpirationTimeInSeconds,
         networkRequest: {
           circuitBreaker: {
@@ -397,7 +402,7 @@ describe('TransactionApi', () => {
       expect(mockDataSource.get).toHaveBeenCalledWith({
         cacheDir,
         url: getSafeUrl,
-        notFoundExpireTimeSeconds: notFoundExpireTimeSeconds,
+        notFoundExpireTimeSeconds: safeNotFoundExpireTimeSeconds,
         expireTimeSeconds: defaultExpirationTimeInSeconds,
         networkRequest: {
           circuitBreaker: {
