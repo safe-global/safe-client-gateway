@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
+import { HttpStatus } from '@nestjs/common';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
 import { HttpExceptionNoLog } from '#/domain/common/errors/http-exception-no-log.error';
 import {
@@ -128,6 +129,28 @@ describe('Auth-redirect helper functions', () => {
         expect(resolveAndValidateRedirectUrl(config, path)).toBe(
           `${postLoginRedirectUri}${path}`,
         );
+      });
+
+      it.each([
+        { reason: 'the origin is prepended', path: () => 'a'.repeat(2047) },
+        { reason: 'it is percent-encoded', path: () => 'é'.repeat(1000) },
+      ])('should reject a path that is too long once $reason', ({ path }) => {
+        expect(() =>
+          resolveAndValidateRedirectUrl(config, `/${path()}`),
+        ).toThrow(
+          new HttpExceptionNoLog(
+            'Redirect URL exceeds max length',
+            HttpStatus.BAD_REQUEST,
+            'Bad Request',
+          ),
+        );
+      });
+
+      it('should accept a URL of exactly the maximum length', () => {
+        const { origin } = new URL(config.postLoginRedirectUri);
+        const url = `${origin}/`.padEnd(2048, 'a');
+
+        expect(resolveAndValidateRedirectUrl(config, url)).toBe(url);
       });
 
       it('should reject cross-origin URL', () => {

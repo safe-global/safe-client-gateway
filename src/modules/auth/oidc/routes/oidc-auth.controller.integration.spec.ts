@@ -379,7 +379,7 @@ describe('OidcAuthController', () => {
           .query({ redirect_url: longPath })
           .expect(400)
           .expect(({ body }) => {
-            expect(body.message).toBe('redirect_url exceeds max length');
+            expect(body.message).toBe('Redirect URL exceeds max length');
           });
       });
     });

@@ -11,9 +11,12 @@ function hasControlChars(str: string): boolean {
   return false;
 }
 
+export const REDIRECT_URL_MAX_LENGTH = 2048;
+export const REDIRECT_URL_TOO_LONG_MESSAGE = 'Redirect URL exceeds max length';
+
 export const RedirectUrlSchema = z
   .string()
-  .max(2048, 'Redirect URL exceeds max length')
+  .max(REDIRECT_URL_MAX_LENGTH, REDIRECT_URL_TOO_LONG_MESSAGE)
   .refine((val) => !hasControlChars(val), {
     message: 'Redirect URL contains invalid characters',
   })
