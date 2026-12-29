@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
+import chunk from 'lodash/chunk';
+import { ClientOfflineError, createClient } from 'redis';
 import type { MockedObject } from 'vitest';
 import { fakeJson } from '#/__tests__/faker';
 import { redisClientFactory } from '#/__tests__/redis-client.factory';
@@ -294,8 +296,8 @@ describe('RedisCacheService', () => {
     );
     const invalidationKey = `invalidationTimeMs:${cacheDir.key}`;
     await redisClient.hSet(cacheDir.key, cacheDir.field, fakeJson());
-    // A string where the marker hash should be makes the marker HSET fail
-    // with WRONGTYPE, while the UNLINK in the same pipeline succeeds.
+    // A string where the marker hash should be makes the HGET of the script
+    // fail with WRONGTYPE, while the UNLINK in the same script still applies.
     await redisClient.set(invalidationKey, faker.string.alphanumeric());
 
     await expect(redisCacheService.deleteByKey(cacheDir.key)).rejects.toThrow(
@@ -378,10 +380,49 @@ describe('RedisCacheService', () => {
       count: 250,
     });
     await Promise.all(keys.map((key) => redisClient.hSet(key, '', fakeJson())));
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
 
     await Promise.all(keys.map((key) => redisCacheService.deleteByKey(key)));
 
+    expect(evalSha).toHaveBeenCalledTimes(3);
+    chunk(keys, 100).forEach((batch, index) => {
+      expect(evalSha).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.any(String),
+        expect.objectContaining({
+          keys: batch.flatMap((key) => [key, `invalidationTimeMs:${key}`]),
+        }),
+      );
+    });
+    evalSha.mockRestore();
     expect(await redisClient.exists(keys)).toBe(0);
+  });
+
+  it('Deleting key fails fast while the client is offline and its offline queue is disabled', async () => {
+    // Nothing listens on port 1, so the client stays open but never ready
+    const offlineClient: RedisClientType = createClient({
+      socket: { host: '127.0.0.1', port: 1 },
+      disableOfflineQueue: true,
+    });
+    offlineClient.on('error', () => {});
+    const connection = offlineClient.connect().catch(() => {});
+    const target = new RedisCacheService(
+      offlineClient,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+
+    try {
+      await vi.waitFor(() => expect(offlineClient.isOpen).toBe(true));
+
+      await expect(
+        target.deleteByKey(faker.string.uuid()),
+      ).rejects.toBeInstanceOf(ClientOfflineError);
+    } finally {
+      offlineClient.destroy();
+      await connection;
+    }
   });
 
   it('fills a cache entry and sets its expiry when no invalidation marker exists', async () => {

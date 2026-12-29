@@ -190,15 +190,28 @@ describe('RedisCacheService', () => {
         new ErrorReply('NOSCRIPT No matching script.'),
       );
       evalMock.mockResolvedValue([1]);
+      const key = faker.string.alphanumeric();
+
+      await expect(target.deleteByKey(key)).resolves.toBe(1);
+
+      expect(evalMock).toHaveBeenCalledExactlyOnceWith(DELETE_AND_MARK_SCRIPT, {
+        keys: [key, `invalidationTimeMs:${key}`],
+        arguments: [
+          defaultExpirationTimeInSeconds.toString(),
+          expect.any(String),
+        ],
+      });
+    });
+
+    it('does not send the script again when Redis refuses it for another reason', async () => {
+      const error = new ErrorReply(`OOM ${faker.lorem.sentence()}`);
+      evalShaMock.mockRejectedValue(error);
 
       await expect(
         target.deleteByKey(faker.string.alphanumeric()),
-      ).resolves.toBe(1);
+      ).rejects.toBe(error);
 
-      expect(evalMock).toHaveBeenCalledExactlyOnceWith(
-        DELETE_AND_MARK_SCRIPT,
-        evalShaMock.mock.calls[0][1],
-      );
+      expect(evalMock).not.toHaveBeenCalled();
     });
 
     it('logs and rethrows the error of a failed script', async () => {
@@ -247,15 +260,6 @@ describe('RedisCacheService', () => {
       ).rejects.toThrow(ClientOfflineError);
 
       expect(transactionMock.exec).not.toHaveBeenCalled();
-    });
-
-    it('deleteByKey rejects with the ClientOfflineError of the client', async () => {
-      const error = new ClientOfflineError();
-      evalShaMock.mockRejectedValue(error);
-
-      await expect(
-        target.deleteByKey(faker.string.alphanumeric()),
-      ).rejects.toBe(error);
     });
 
     it('sends the batch while the client is ready', async () => {
