@@ -27,6 +27,7 @@ import safeAbi from '#/abis/safe/v1.4.1/Safe.abi';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { CacheService } from '#/datasources/cache/cache.service.interface';
 import {
   NetworkRequestError,
@@ -3329,6 +3330,48 @@ describe('Relay controller', () => {
           .get(`/v1/chains/${chainId}/relay/${safeAddress}`)
           .expect(200)
           .expect({ remaining: relayLimit, limit: relayLimit });
+      });
+
+      it('should return the creations left for an owner that is a Safe when asked for them', async () => {
+        const chain = chainBuilder()
+          .with('chainId', chainId)
+          .with('relayer', relayerForChainId(chainId))
+          .build();
+        const safe = safeBuilder().build();
+        const address = getAddress(safe.address);
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${address}/`:
+              return Promise.resolve({ data: rawify(safe), status: 200 });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        await cacheService.hIncrementIfBelow(
+          CacheRouter.getRelayCreationCacheDir({ chainId, address }),
+          relayLimit,
+          faker.number.int({ min: 60, max: 3_600 }),
+        );
+        const path = `/v1/chains/${chainId}/relay/${address}`;
+
+        await request(app.getHttpServer())
+          .get(path)
+          .expect(200)
+          .expect({ remaining: relayLimit, limit: relayLimit });
+        await request(app.getHttpServer())
+          .get(`${path}?creation=true`)
+          .expect(200)
+          .expect({ remaining: relayLimit - 1, limit: relayLimit });
+      });
+
+      it('should return 422 when creation is not a boolean', async () => {
+        await request(app.getHttpServer())
+          .get(
+            `/v1/chains/${chainId}/relay/${faker.finance.ethereumAddress()}?creation=${faker.string.alpha(5)}`,
+          )
+          .expect(422);
       });
 
       it('should accept safeTxHash query parameter and return relay limits', async () => {

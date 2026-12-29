@@ -70,14 +70,20 @@ export class SponsoredRelayLimiter {
     );
   }
 
-  /** The relays used of a Safe's allowance, or of any other address's for creations. */
+  /**
+   * The relays used of a Safe's allowance, or of any other address's for
+   * creations. A Safe can own a Safe too: `isCreation` asks for the creations
+   * counted against the address, whatever it is.
+   */
   async getAddressCount(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
   }): Promise<number> {
-    const isSafe = await this.safeRepository.isSafe(args);
+    const isOnSafe =
+      !args.isCreation && (await this.safeRepository.isSafe(args));
     return this.getCount(
-      isSafe
+      isOnSafe
         ? CacheRouter.getRelayCacheDir(args)
         : CacheRouter.getRelayCreationCacheDir(args),
     );

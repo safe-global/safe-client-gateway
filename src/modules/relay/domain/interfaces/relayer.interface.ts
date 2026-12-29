@@ -12,12 +12,14 @@ export interface IRelayer {
    * @param {object} args - Chain ID and address to check
    * @param {string} args.chainId - The chain identifier
    * @param {Address} args.address - The address to check relay eligibility for
+   * @param {boolean} [args.isCreation] - Whether the relay creates a Safe that the address owns
    * @param {Hex} [args.safeTxHash] - Optional Safe transaction hash for relay-fee eligibility
    * @returns Object containing whether relay is allowed, current count, and limit
    */
   canRelay(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
     safeTxHash?: Hex;
   }): Promise<RelayEligibility>;
 
@@ -51,12 +53,14 @@ export interface IRelayer {
    * @param {object} args - Chain ID and address
    * @param {string} args.chainId - The chain identifier
    * @param {Address} args.address - The address to get remaining relays for
+   * @param {boolean} [args.isCreation] - Whether to count Safe creations that the address owns
    * @param {Hex} [args.safeTxHash] - Optional Safe transaction hash for relay-fee eligibility
    * @returns Object containing remaining count and limit
    */
   getRelaysRemaining(args: {
     chainId: string;
     address: Address;
+    isCreation?: boolean;
     safeTxHash?: Hex;
   }): Promise<{ remaining: number; limit: number }>;
 }
