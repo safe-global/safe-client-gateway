@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
+  ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
   ApiExcludeEndpoint,
@@ -138,7 +139,15 @@ export class BillingController {
   })
   @ApiOkResponse({ type: UrlResponse })
   @ApiQuery({ name: 'returnUrl', required: true })
+  @ApiBadRequestResponse({
+    description:
+      'The returnUrl is not on an allowed domain, or too long once encoded',
+  })
   @ApiForbiddenResponse({ description: 'Not an admin' })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'Malformed returnUrl: not an absolute URL, too long, or with control characters',
+  })
   @UseGuards(AuthGuard)
   @Get('/spaces/:spaceId/session-url')
   public async getSessionUrl(
@@ -194,6 +203,10 @@ export class BillingController {
   })
   @ApiOkResponse({ type: CheckoutSessionResult })
   @ApiQuery({ name: 'returnUrl', required: true })
+  @ApiBadRequestResponse({
+    description:
+      'The returnUrl is not on an allowed domain, or too long once encoded',
+  })
   @ApiForbiddenResponse({
     description:
       'Not an admin, or a payment link this workspace is not offered',
@@ -201,6 +214,10 @@ export class BillingController {
   @ApiConflictResponse({
     description:
       "This plan doesn't offer enough Safe seats for the workspace's current Safes",
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'Malformed paymentLinkId, or malformed returnUrl: not an absolute URL, too long, or with control characters',
   })
   @UseGuards(AuthGuard, ElevationGuard)
   @Get('/spaces/:spaceId/payment-links/:paymentLinkId/checkout-url')
