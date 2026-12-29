@@ -29,6 +29,7 @@ import {
   createSubscriber,
 } from '#/modules/notifications/domain/push/__tests__/helpers';
 import { pushNotificationDeliveryJobDataBuilder } from '#/modules/notifications/domain/push/entities/__tests__/push-notification-delivery-job-data.builder';
+import type { ResolvedSubscriber } from '#/modules/notifications/domain/push/entities/push-notification-job-data.entity';
 import { PushNotificationService } from '#/modules/notifications/domain/push/push-notification.service';
 import { NotificationType } from '#/modules/notifications/domain/v2/entities/notification.entity';
 import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
@@ -979,6 +980,125 @@ describe('PushNotificationService (Unit)', () => {
       // Only 1 delivery job despite 2 subscriptions with same token
       expect(result).toBe(1);
       expect(mockJobQueueService.addJob).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── Several keys on one device ──
+
+  describe('processEvent - several keys registered on one device', () => {
+    const cloudMessagingToken = faker.string.alphanumeric(32);
+    const owner = addr();
+    const otherOwner = addr();
+
+    function register(subscriber: Address | null): ResolvedSubscriber {
+      return {
+        subscriber,
+        deviceUuid: fakeUuid(),
+        cloudMessagingToken,
+      };
+    }
+
+    describe.each([
+      [
+        'PENDING_MULTISIG_TRANSACTION',
+        pendingTransactionEventBuilder,
+        (signers: Array<Address>): void => {
+          mockSafeRepository.getMultiSigTransaction.mockResolvedValue(
+            multisigTransactionBuilder()
+              .with(
+                'confirmations',
+                signers.map((signer) =>
+                  confirmationBuilder().with('owner', signer).build(),
+                ),
+              )
+              .build(),
+          );
+        },
+      ],
+      [
+        'MESSAGE_CREATED',
+        messageCreatedEventBuilder,
+        (signers: Array<Address>): void => {
+          mockMessagesRepository.getMessageByHash.mockResolvedValue(
+            messageBuilder()
+              .with(
+                'confirmations',
+                signers.map((signer) =>
+                  messageConfirmationBuilder().with('owner', signer).build(),
+                ),
+              )
+              .build(),
+          );
+        },
+      ],
+    ])('%s', (_, eventBuilder, mockSigners) => {
+      beforeEach(() => {
+        mockSafeRepository.getSafe.mockResolvedValue(
+          createSafe({ owners: [owner, otherOwner], threshold: 2 }),
+        );
+        mockDelegatesRepository.getDelegates.mockResolvedValue(
+          pageBuilder<Delegate>().with('results', []).build(),
+        );
+        mockJobQueueService.addJob.mockResolvedValue({} as Job);
+        mockSigners([]);
+      });
+
+      it.each([
+        ['a key that is not an owner', addr()],
+        ['no key', null],
+      ])('should notify an owner registered after %s', async (__, first) => {
+        const registration = register(owner);
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(first),
+          registration,
+        ]);
+
+        const result = await service.processEvent(eventBuilder().build());
+
+        expect(result).toBe(1);
+        expect(mockJobQueueService.addJob).toHaveBeenCalledExactlyOnceWith(
+          JobType.PUSH_NOTIFICATION_DELIVERY,
+          expect.objectContaining({
+            token: cloudMessagingToken,
+            deviceUuid: registration.deviceUuid,
+          }),
+        );
+      });
+
+      it('should notify an owner registered after one that has signed', async () => {
+        mockSigners([owner]);
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(owner),
+          register(otherOwner),
+        ]);
+
+        await expect(
+          service.processEvent(eventBuilder().build()),
+        ).resolves.toBe(1);
+      });
+
+      it('should notify once if several owners have to sign', async () => {
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(owner),
+          register(otherOwner),
+        ]);
+
+        await expect(
+          service.processEvent(eventBuilder().build()),
+        ).resolves.toBe(1);
+      });
+
+      it('should not notify if every owner on the device has signed', async () => {
+        mockSigners([owner, otherOwner]);
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(owner),
+          register(otherOwner),
+        ]);
+
+        await expect(
+          service.processEvent(eventBuilder().build()),
+        ).resolves.toBe(0);
+      });
     });
   });
 

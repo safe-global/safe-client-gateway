@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
+import groupBy from 'lodash/groupBy';
 import uniqBy from 'lodash/uniqBy';
 import type { Address } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
@@ -120,20 +121,25 @@ export class PushNotificationService implements IPushNotificationService {
 
     const subscriptions = await this.getRelevantSubscribers(event, safe);
 
+    // Several keys can be registered on one device, which is notified once
+    const devices = Object.values(
+      groupBy(subscriptions, 'cloudMessagingToken'),
+    );
+
     const deliveryJobCount = (
       await Promise.all(
-        subscriptions.map(async (subscription): Promise<number> => {
+        devices.map(async (registrations): Promise<number> => {
           try {
-            const notification = await this.mapEventNotification(
+            const delivery = await this.mapDeviceNotification(
               event,
-              subscription.subscriber,
+              registrations,
               safe,
-              subscription.delegates ?? [],
             );
 
-            if (!notification) {
+            if (!delivery) {
               return 0;
             }
+            const { subscription, notification } = delivery;
 
             await this.jobQueueService.addJob(
               JobType.PUSH_NOTIFICATION_DELIVERY,
@@ -298,17 +304,15 @@ export class PushNotificationService implements IPushNotificationService {
     event: EventToNotify,
     safe: Safe | null,
   ): Promise<Array<ResolvedSubscriber>> {
-    // If two or more owner keys are registered for the same device we shouldn't send the notification multiple times and therefore we need to group by their cloudMessagingToken
-    const subscriptions = uniqBy(
+    const subscriptions =
       await this.notificationsRepository.getSubscribersBySafe({
         chainId: event.chainId,
         safeAddress: event.address,
-      }),
-      'cloudMessagingToken',
-    );
+      });
 
     if (!this.isOwnerOrDelegateOnlyEventToNotify(event)) {
-      return subscriptions;
+      // The key does not matter, so one per device is enough
+      return uniqBy(subscriptions, 'cloudMessagingToken');
     }
 
     const resolved = await Promise.allSettled(
@@ -381,6 +385,39 @@ export class PushNotificationService implements IPushNotificationService {
     );
 
     return isDelegate ? results : null;
+  }
+
+  /**
+   * Maps an {@link EventToNotify} to the notification of one device: the first
+   * that any key registered on it should get.
+   *
+   * @param event - {@link EventToNotify} to map
+   * @param registrations - Resolved subscribers of the device
+   * @param safe - Pre-fetched Safe (null for non-owner events)
+   *
+   * @returns The {@link Notification} and whom it is for, or null if no key
+   *          should get one
+   */
+  private async mapDeviceNotification(
+    event: EventToNotify,
+    registrations: Array<ResolvedSubscriber>,
+    safe: Safe | null,
+  ): Promise<{
+    subscription: ResolvedSubscriber;
+    notification: Notification;
+  } | null> {
+    const notifications = await Promise.all(
+      registrations.map(({ subscriber, delegates }) =>
+        this.mapEventNotification(event, subscriber, safe, delegates ?? []),
+      ),
+    );
+
+    for (const [index, notification] of notifications.entries()) {
+      if (notification) {
+        return { subscription: registrations[index], notification };
+      }
+    }
+    return null;
   }
 
   /**
