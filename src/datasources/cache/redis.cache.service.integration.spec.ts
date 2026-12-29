@@ -3,7 +3,8 @@
 import { once } from 'node:events';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { faker } from '@faker-js/faker';
-import { createClient } from 'redis';
+import chunk from 'lodash/chunk';
+import { ClientOfflineError, createClient } from 'redis';
 import type { MockedObject } from 'vitest';
 import { fakeJson } from '#/__tests__/faker';
 import { redisClientFactory } from '#/__tests__/redis-client.factory';
@@ -208,15 +209,14 @@ describe('RedisCacheService', () => {
     const newerTime = olderTime + faker.number.int({ min: 1, max: 1000 });
     const markerKey = `invalidationTimeMs:${cacheDir.key}`;
     const resume = Promise.withResolvers<void>();
-    const pipeline = redisClient.multi();
-    const execute = pipeline.execAsPipeline.bind(pipeline);
-    vi.spyOn(pipeline, 'execAsPipeline').mockImplementationOnce(async () => {
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
+    evalSha.mockImplementationOnce(async (...args) => {
       await resume.promise;
-      return execute();
+      return redisClient.evalSha(...args);
     });
-    const multi = vi.spyOn(redisClient, 'multi').mockReturnValueOnce(pipeline);
     const now = vi.spyOn(Date, 'now').mockReturnValue(olderTime);
     const queuedInvalidation = redisCacheService.deleteByKey(cacheDir.key);
+    await vi.waitFor(() => expect(evalSha).toHaveBeenCalledOnce());
 
     let deadline: number;
     try {
@@ -237,7 +237,7 @@ describe('RedisCacheService', () => {
         await queuedInvalidation;
       } finally {
         now.mockRestore();
-        multi.mockRestore();
+        evalSha.mockRestore();
       }
     }
 
@@ -331,8 +331,8 @@ describe('RedisCacheService', () => {
     );
     const invalidationKey = `invalidationTimeMs:${cacheDir.key}`;
     await redisClient.hSet(cacheDir.key, cacheDir.field, fakeJson());
-    // A string where the marker hash should be makes the marker HSET fail
-    // with WRONGTYPE, while the UNLINK in the same pipeline succeeds.
+    // A string where the marker hash should be makes the HGET of the script
+    // fail with WRONGTYPE, while the UNLINK in the same script still applies.
     await redisClient.set(invalidationKey, faker.string.alphanumeric());
 
     await expect(redisCacheService.deleteByKey(cacheDir.key)).rejects.toThrow(
@@ -341,6 +341,133 @@ describe('RedisCacheService', () => {
 
     expect(await redisClient.exists(cacheDir.key)).toBe(0);
     expect(await redisClient.pTTL(invalidationKey)).toBeGreaterThan(0);
+  });
+
+  it('Sends the source of a script only until Redis holds it', async () => {
+    await redisCacheService.deleteByKey(faker.string.uuid());
+    const evalScript = vi.spyOn(redisClient, 'eval');
+
+    await redisCacheService.deleteByKey(faker.string.uuid());
+
+    expect(evalScript).not.toHaveBeenCalled();
+    evalScript.mockRestore();
+  });
+
+  it('Deletes requested together share one script call and settle on their own', async () => {
+    const [present, missing, refused] = faker.helpers.multiple(
+      () => faker.string.uuid(),
+      { count: 3 },
+    );
+    await redisClient.hSet(present, '', fakeJson());
+    await redisClient.hSet(refused, '', fakeJson());
+    await redisClient.set(
+      `invalidationTimeMs:${refused}`,
+      faker.string.alphanumeric(),
+    );
+    // Load the script, so that the deletes are one `evalSha`
+    await redisCacheService.deleteByKey(faker.string.uuid());
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
+
+    const results = await Promise.allSettled(
+      [present, missing, refused].map((key) =>
+        redisCacheService.deleteByKey(key),
+      ),
+    );
+
+    expect(evalSha).toHaveBeenCalledOnce();
+    evalSha.mockRestore();
+    expect(results).toEqual([
+      { status: 'fulfilled', value: 1 },
+      { status: 'fulfilled', value: 0 },
+      {
+        status: 'rejected',
+        reason: expect.objectContaining({
+          message: expect.stringContaining('WRONGTYPE'),
+        }),
+      },
+    ]);
+    expect(await redisClient.exists([present, refused])).toBe(0);
+    expect(
+      await redisCacheService.getInvalidationTimeMs(missing),
+    ).not.toBeNull();
+  });
+
+  it('Deleting key sets no invalidationTime when the default TTL is not positive', async () => {
+    defaultExpirationTimeInSeconds = 0;
+    const target = new RedisCacheService(
+      redisClient,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+    const key = faker.string.uuid();
+    await redisClient.hSet(key, '', fakeJson());
+
+    await expect(target.deleteByKey(key)).resolves.toBe(1);
+
+    await expect(target.getInvalidationTimeMs(key)).resolves.toBeNull();
+  });
+
+  it('Only one of two concurrent deletes of a key reports it as removed', async () => {
+    const key = faker.string.uuid();
+    await redisClient.hSet(key, '', fakeJson());
+
+    const results = await Promise.all([
+      redisCacheService.deleteByKey(key),
+      redisCacheService.deleteByKey(key),
+    ]);
+
+    expect(results).toEqual([1, 0]);
+  });
+
+  it('Deletes more keys at once than one script call takes', async () => {
+    const keys = faker.helpers.multiple(() => faker.string.uuid(), {
+      count: 250,
+    });
+    await Promise.all(keys.map((key) => redisClient.hSet(key, '', fakeJson())));
+    const evalSha = vi.spyOn(redisClient, 'evalSha');
+
+    await Promise.all(keys.map((key) => redisCacheService.deleteByKey(key)));
+
+    expect(evalSha).toHaveBeenCalledTimes(3);
+    chunk(keys, 100).forEach((batch, index) => {
+      expect(evalSha).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.any(String),
+        expect.objectContaining({
+          keys: batch.flatMap((key) => [key, `invalidationTimeMs:${key}`]),
+        }),
+      );
+    });
+    evalSha.mockRestore();
+    expect(await redisClient.exists(keys)).toBe(0);
+  });
+
+  it('Deleting key fails fast while the client is offline and its offline queue is disabled', async () => {
+    // Nothing listens on port 1, so the client stays open but never ready
+    const offlineClient: RedisClientType = createClient({
+      socket: { host: '127.0.0.1', port: 1 },
+      disableOfflineQueue: true,
+    });
+    offlineClient.on('error', () => {});
+    const connection = offlineClient.connect().catch(() => {});
+    const target = new RedisCacheService(
+      offlineClient,
+      mockLoggingService,
+      mockConfigurationService,
+      keyPrefix,
+    );
+
+    try {
+      await vi.waitFor(() => expect(offlineClient.isOpen).toBe(true));
+
+      await expect(
+        target.deleteByKey(faker.string.uuid()),
+      ).rejects.toBeInstanceOf(ClientOfflineError);
+    } finally {
+      offlineClient.destroy();
+      await connection;
+    }
   });
 
   it('fills a cache entry and sets its expiry when no invalidation marker exists', async () => {

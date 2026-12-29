@@ -73,6 +73,20 @@ describe('ZerionCacheService', () => {
       );
     });
 
+    it('sends the clear time before the deletes, without waiting for its reply', async () => {
+      const recorded = Promise.withResolvers<void>();
+      mockCacheService.setCounter.mockReturnValue(recorded.promise);
+
+      const invalidation = service.invalidate(address, 'refresh');
+
+      expect(mockCacheService.setCounter).toHaveBeenCalledBefore(
+        mockCacheService.deleteByKey,
+      );
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(2);
+      recorded.resolve();
+      await invalidation;
+    });
+
     it('still clears the caches when the clear time cannot be recorded', async () => {
       mockCacheService.setCounter.mockRejectedValue(new Error('redis down'));
 

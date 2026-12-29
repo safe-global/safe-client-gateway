@@ -61,8 +61,8 @@ export class ZerionCacheService {
       address,
       source,
     });
-    // Recorded before the deletes, so a refetch racing them still sees it.
-    await this.recordClearedAt(address, source);
+    // Sent before the deletes, so a refetch racing them still sees it.
+    const recording = this.recordClearedAt(address, source);
     const keys = [
       CacheRouter.getPortfolioCacheKey({ address }),
       CacheRouter.getZerionPositionsCacheKey({ safeAddress: address }),
@@ -70,6 +70,7 @@ export class ZerionCacheService {
     const results = await Promise.allSettled(
       keys.map((key) => this.cacheService.deleteByKey(key)),
     );
+    await recording;
     results.forEach((result, i) => {
       if (result.status === 'rejected') {
         this.loggingService.warn(
