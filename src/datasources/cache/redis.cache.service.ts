@@ -214,7 +214,15 @@ export class RedisCacheService
   async deleteByKey(key: string): Promise<number> {
     const { promise, resolve, reject } = Promise.withResolvers<number>();
     if (this.pendingDeletions.length === 0) {
-      setImmediate(() => this.flushDeletions());
+      setImmediate(() => {
+        this.flushDeletions().catch((error) => {
+          this.loggingService.error({
+            type: LogType.CacheError,
+            source: 'RedisCacheService',
+            event: `Error flushing deletions: ${asError(error).message}`,
+          });
+        });
+      });
     }
     this.pendingDeletions.push({
       key,
