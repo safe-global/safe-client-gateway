@@ -179,8 +179,11 @@ const PolicyIndexerGuardEnforcedPolicyBaseSchema = z.object({
   selector: HexSchema,
   operation: z.enum(PolicyOperation),
   policy: AddressSchema,
-  /** Unix seconds the policy was set, since it was last removed or replaced. */
-  createdAt: PolicyIndexerIntegerSchema,
+  /**
+   * Unix seconds the policy was set. `null` when unreadable: a missing date must
+   * not hide the policy.
+   */
+  createdAt: PolicyIndexerIntegerSchema.nullable().catch(null),
 });
 
 export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
@@ -212,10 +215,7 @@ export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
 /** A guard policy with the last change of its kind folded in. */
 export type PolicyIndexerGuardEnforcedPolicy =
   PolicyIndexerGuardEnforcedPolicyRow & {
-    /**
-     * Unix seconds a policy of the same kind was last set, changed, removed or
-     * replaced on the guard. The kinds of an allowlist share the latest date.
-     */
+    /** Unix seconds the policy's kind last changed on the guard. */
     updatedAt: number | null;
   };
 

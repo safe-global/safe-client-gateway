@@ -378,10 +378,11 @@ export class ActivePolicyDto implements ActivePolicy {
   @ApiProperty({
     type: Number,
     required: false,
+    nullable: true,
     description:
-      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only',
+      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only; null when the date is unknown',
   })
-  public readonly createdAt?: number;
+  public readonly createdAt?: number | null;
   @ApiProperty({
     type: Number,
     required: false,

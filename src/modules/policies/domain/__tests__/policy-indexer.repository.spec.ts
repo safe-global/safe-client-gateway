@@ -400,6 +400,23 @@ describe('PolicyIndexerRepository', () => {
       ).resolves.toMatchObject({ updatedAt: earlier });
     });
 
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['unreadable', faker.lorem.word()],
+    ])(
+      'should keep a policy whose creation date is %s',
+      async (_, createdAt) => {
+        const undated = { ...policy, createdAt } as typeof policy;
+
+        await expect(read([change(later)], undated)).resolves.toMatchObject({
+          policy: policy.policy,
+          createdAt: null,
+          updatedAt: later,
+        });
+      },
+    );
+
     it('should report no update date when the indexer serves no change', async () => {
       await expect(read([])).resolves.toMatchObject({ updatedAt: null });
     });
