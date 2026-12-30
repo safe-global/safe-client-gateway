@@ -2600,11 +2600,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"bullmq@npm:^6.7.5":
-  version: 6.7.5
-  resolution: "bullmq@npm:6.7.5"
+"bullmq@npm:^6.7.14":
+  version: 6.7.14
+  resolution: "bullmq@npm:6.7.14"
   dependencies:
-    cron-parser: "npm:5.10.4"
+    cron-parser: "npm:5.10.7"
     msgpackr: "npm:2.1.4"
     node-abort-controller: "npm:3.1.1"
     semver: "npm:7.8.6"
@@ -2623,7 +2623,7 @@ __metadata:
       optional: true
     redis:
       optional: true
-  checksum: 10/35e1e2b254b1ea7f6df6e67e5c58086301e7c272fefc03db5bfb0d5593b144531c12f6910f137248d11ca98a05051ee68659f90f9b348aea952e7c04bc69b9e3
+  checksum: 10/4d95e68feadd979a83f54344abb9c3a87263fa6a9f95ee7c6c42439e28bc1ae9eebbe0a6128e2936f609e11ce98bca253c6aab5e416e6acd4002bd8fd110bb6c
   languageName: node
   linkType: hard
 
@@ -2794,12 +2794,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cron-parser@npm:5.10.4":
-  version: 5.10.4
-  resolution: "cron-parser@npm:5.10.4"
+"cron-parser@npm:5.10.7":
+  version: 5.10.7
+  resolution: "cron-parser@npm:5.10.7"
   dependencies:
     luxon: "npm:^3.7.2"
-  checksum: 10/513786f4a7210ed8e27ba5b738ff8aad7ad9d5d6d354506fbf0e9ae62e8a2be11290a2aa60da5770535dbc2b252825d30b519adbda747f8ba13d973a8b290dcd
+  checksum: 10/c7ae46fed18663504966fed0f5fcb4abe5125c0f9507de287725eebf8f1f8c22ee8a5726f12facc260cefc4290fb63cc44280ed75dbb54c33a1106f54f5b300f
   languageName: node
   linkType: hard
 
@@ -5008,7 +5008,7 @@ __metadata:
     amqp-connection-manager: "npm:5.0.1"
     amqplib: "npm:2.4.0"
     aws-sdk-client-mock: "npm:4.1.0"
-    bullmq: "npm:^6.7.5"
+    bullmq: "npm:^6.7.14"
     cache-manager: "npm:7.2.9"
     concurrently: "npm:10.0.7"
     corepack: "npm:0.36.0"
