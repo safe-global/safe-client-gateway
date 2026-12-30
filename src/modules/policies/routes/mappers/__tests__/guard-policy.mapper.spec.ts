@@ -242,6 +242,20 @@ describe('GuardPolicyMapper', () => {
     });
   });
 
+  describe('dates', () => {
+    it.each<PolicyIndexerGuardPolicyKind>(['ERC20_TRANSFER', 'ALLOW'])(
+      'should report the dates of a policy of kind %s',
+      (kind) => {
+        const policy = binding().with('kind', kind).build();
+
+        const [result] = map([policy]);
+
+        expect(result.createdAt).toBe(policy.createdAt);
+        expect(result.updatedAt).toBe(policy.updatedAt);
+      },
+    );
+  });
+
   describe('identity and enforcement', () => {
     it('should report the guard and the policy contract inline', () => {
       const policy = binding().with('state', { recipients: [] }).build();

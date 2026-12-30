@@ -141,4 +141,16 @@ export type ActivePolicy = {
   enabled: boolean;
   data: ActivePolicyData;
   safe: SafeRef;
+  /**
+   * Unix seconds this guard policy was set, since it was last removed or
+   * replaced. Guard policies only; `null` when the policy indexer reports no
+   * event for it.
+   */
+  createdAt?: number | null;
+  /**
+   * Unix seconds of the last change to any policy of the Safe on the same guard,
+   * removals included. Guard policies only; `null` when the policy indexer
+   * reports no event for the guard.
+   */
+  updatedAt?: number | null;
 };

@@ -44,6 +44,10 @@ export function rawIndexerGuardEnforcedPolicyBuilder(): IBuilder<RawIndexerGuard
  */
 export function policyIndexerGuardEnforcedPolicyBuilder(): IBuilder<PolicyIndexerGuardEnforcedPolicy> {
   const raw = rawIndexerGuardEnforcedPolicyBuilder().build();
+  const createdAt = faker.number.int({
+    min: 1_700_000_000,
+    max: 1_800_000_000,
+  });
 
   return new Builder<PolicyIndexerGuardEnforcedPolicy>()
     .with('chainId', String(raw.chainId))
@@ -54,5 +58,43 @@ export function policyIndexerGuardEnforcedPolicyBuilder(): IBuilder<PolicyIndexe
     .with('operation', 'CALL')
     .with('kind', 'ERC20_TRANSFER')
     .with('policy', getAddress(raw.policy))
-    .with('state', raw.state);
+    .with('state', raw.state)
+    .with('createdAt', createdAt)
+    .with(
+      'updatedAt',
+      createdAt + faker.number.int({ min: 1, max: 1_000_000 }),
+    );
+}
+
+export type RawIndexerPolicyConfirmation = {
+  id: string;
+  safe: string;
+  guard: string;
+  target: string;
+  selector: string;
+  operation: string;
+  policy: string;
+  blockTimestamp: string;
+};
+
+/**
+ * A `PolicyConfirmed` event that set {@link policy}, as the indexer serves it.
+ */
+export function rawIndexerPolicyConfirmationBuilder(
+  policy: RawIndexerGuardEnforcedPolicy,
+): IBuilder<RawIndexerPolicyConfirmation> {
+  const blockNumber = faker.number.int({ min: 1, max: 100_000_000 });
+  const logIndex = faker.number.int({ min: 0, max: 500 });
+  return new Builder<RawIndexerPolicyConfirmation>()
+    .with('id', `${policy.chainId}_${blockNumber}_${logIndex}`)
+    .with('safe', policy.safe)
+    .with('guard', policy.guard)
+    .with('target', policy.target)
+    .with('selector', policy.selector)
+    .with('operation', policy.operation)
+    .with('policy', policy.policy)
+    .with(
+      'blockTimestamp',
+      String(faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 })),
+    );
 }

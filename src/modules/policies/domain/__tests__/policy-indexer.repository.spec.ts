@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { getAddress } from 'viem';
+import { getAddress, zeroAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { ZodError } from 'zod';
 import type { ILoggingService } from '#/logging/logging.interface';
@@ -9,7 +9,11 @@ import {
   rawIndexerConfigurationRootBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
-import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
+import {
+  type RawIndexerPolicyConfirmation,
+  rawIndexerGuardEnforcedPolicyBuilder,
+  rawIndexerPolicyConfirmationBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
   rawPolicyIndexerResponse,
@@ -299,6 +303,130 @@ describe('PolicyIndexerRepository', () => {
       });
 
       expect(result.roots).toStrictEqual([]);
+    });
+  });
+
+  describe('guard policy dates', () => {
+    const policy = rawIndexerGuardEnforcedPolicyBuilder()
+      .with('safe', safe)
+      .build();
+    const [first, second, third] = faker.helpers
+      .uniqueArray(
+        () => faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 }),
+        3,
+      )
+      .sort((a, b) => a - b);
+
+    function confirmation(
+      confirmedAt: number,
+      overrides?: Partial<RawIndexerPolicyConfirmation>,
+    ): RawIndexerPolicyConfirmation {
+      return {
+        ...rawIndexerPolicyConfirmationBuilder(policy)
+          .with('blockTimestamp', String(confirmedAt))
+          .build(),
+        ...overrides,
+      };
+    }
+
+    /** The dates of `policy`, given the guard's events, newest first. */
+    async function datesOf(
+      confirmations: Array<RawIndexerPolicyConfirmation>,
+    ): Promise<{ createdAt: number | null; updatedAt: number | null }> {
+      mockPolicyIndexerApi.getState.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerResponse({
+            GuardPolicyBinding: [policy],
+            PolicyConfirmation: confirmations,
+          }),
+        ),
+      );
+
+      const { guardPolicyBindings } = await target.getState({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+        guardPolicyKinds,
+      });
+
+      const [{ createdAt, updatedAt }] = guardPolicyBindings;
+      return { createdAt, updatedAt };
+    }
+
+    it('should report one date for a policy set once', async () => {
+      await expect(datesOf([confirmation(first)])).resolves.toStrictEqual({
+        createdAt: first,
+        updatedAt: first,
+      });
+    });
+
+    it('should keep the creation date when the policy is changed', async () => {
+      await expect(
+        datesOf([
+          confirmation(third),
+          confirmation(second),
+          confirmation(first),
+        ]),
+      ).resolves.toStrictEqual({ createdAt: first, updatedAt: third });
+    });
+
+    it('should count the removal of another policy on the guard as an update', async () => {
+      await expect(
+        datesOf([
+          confirmation(second, {
+            target: getAddress(faker.finance.ethereumAddress()),
+            policy: zeroAddress,
+          }),
+          confirmation(first),
+        ]),
+      ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
+    });
+
+    it.each([
+      ['removed', zeroAddress],
+      ['replaced', getAddress(faker.finance.ethereumAddress())],
+    ])(
+      'should restart the creation date once the policy was %s',
+      async (_, other) => {
+        await expect(
+          datesOf([
+            confirmation(third),
+            confirmation(second, { policy: other }),
+            confirmation(first),
+          ]),
+        ).resolves.toStrictEqual({ createdAt: third, updatedAt: third });
+      },
+    );
+
+    it.each([
+      ['target', getAddress(faker.finance.ethereumAddress())],
+      ['selector', '0x23b872dd'],
+      ['operation', 'DELEGATECALL'],
+    ])(
+      'should not take the creation date from an event with another %s',
+      async (field, value) => {
+        await expect(
+          datesOf([
+            confirmation(second),
+            confirmation(first, { [field]: value }),
+          ]),
+        ).resolves.toStrictEqual({ createdAt: second, updatedAt: second });
+      },
+    );
+
+    it.each([
+      ['chain', { id: '137_1_1' }],
+      ['safe', { safe: getAddress(faker.finance.ethereumAddress()) }],
+      ['guard', { guard: getAddress(faker.finance.ethereumAddress()) }],
+    ])('should ignore an event of another %s', async (_, overrides) => {
+      await expect(
+        datesOf([confirmation(second, overrides), confirmation(first)]),
+      ).resolves.toStrictEqual({ createdAt: first, updatedAt: first });
+    });
+
+    it('should report no dates when the indexer serves no event', async () => {
+      await expect(datesOf([])).resolves.toStrictEqual({
+        createdAt: null,
+        updatedAt: null,
+      });
     });
   });
 

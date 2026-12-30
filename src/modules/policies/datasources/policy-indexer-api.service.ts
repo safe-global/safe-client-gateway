@@ -39,8 +39,8 @@ import { type Raw, rawify } from '#/validation/entities/raw.entity';
  *
  * The indexer aggregates the `AllowanceModule` logs into
  * current-state rows, so this client fetches state, plus the guard's decoded
- * `RootConfigured` events for when a root was requested: no log replay, no
- * payload decoding, no contract call.
+ * `RootConfigured` and `PolicyConfirmed` events for when a root was requested
+ * and a policy changed: no payload decoding, no contract call.
  *
  * Reads are cached **per Safe** but fetched **in one request**.
  */
@@ -300,6 +300,7 @@ export class PolicyIndexerApi {
       GuardPolicyBinding: [],
       ConfigurationRoot: [],
       RootRequest: [],
+      PolicyConfirmation: [],
     };
     const chains = new Set<number>();
 
@@ -346,6 +347,7 @@ export class PolicyIndexerApi {
       GuardPolicyBinding: [],
       ConfigurationRoot: [],
       RootRequest: [],
+      PolicyConfirmation: [],
     };
 
     for (const field of ROW_FIELDS) {

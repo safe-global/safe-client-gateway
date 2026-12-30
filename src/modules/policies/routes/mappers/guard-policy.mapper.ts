@@ -56,6 +56,8 @@ export class GuardPolicyMapper {
         enabled: Object.keys(guards).length > 0,
         data: this.toData(binding, args.tokenMetadata),
         safe: args.safe,
+        createdAt: binding.createdAt,
+        updatedAt: binding.updatedAt,
       });
     }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
+import takeWhile from 'lodash/takeWhile';
 import { type Address, getAddress } from 'viem';
 import type { z } from 'zod';
 import {
@@ -11,9 +12,13 @@ import {
   type PolicyIndexerConfigurationRoot,
   type PolicyIndexerConfigurationRootRow,
   PolicyIndexerConfigurationRootSchema,
+  type PolicyIndexerGuardEnforcedPolicy,
+  type PolicyIndexerGuardEnforcedPolicyRow,
   PolicyIndexerGuardEnforcedPolicySchema,
   type PolicyIndexerGuardPolicyKind,
   PolicyIndexerMetaSchema,
+  type PolicyIndexerPolicyConfirmation,
+  PolicyIndexerPolicyConfirmationSchema,
   type PolicyIndexerRootRequest,
   PolicyIndexerRootRequestSchema,
   PolicyIndexerRowsSchema,
@@ -62,6 +67,11 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       response.RootRequest,
       'RootRequest',
     );
+    const policyConfirmations = this.parseRows(
+      PolicyIndexerPolicyConfirmationSchema,
+      response.PolicyConfirmation,
+      'PolicyConfirmation',
+    );
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -82,7 +92,7 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         PolicyIndexerGuardEnforcedPolicySchema,
         response.GuardPolicyBinding,
         'GuardPolicyBinding',
-      ),
+      ).map((policy) => this.withPolicyDates(policy, policyConfirmations)),
       roots: this.parseRows(
         PolicyIndexerConfigurationRootSchema,
         response.ConfigurationRoot,
@@ -112,6 +122,39 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     );
 
     return { ...root, requestedAt: request?.requestedAt ?? null };
+  }
+
+  /**
+   * Folds the dates of a guard policy onto it.
+   *
+   * @param confirmations Newest first, as the indexer query orders them.
+   */
+  private withPolicyDates(
+    policy: PolicyIndexerGuardEnforcedPolicyRow,
+    confirmations: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+  ): PolicyIndexerGuardEnforcedPolicy {
+    const onGuard = confirmations.filter(
+      (confirmation) =>
+        confirmation.chainId === policy.chainId &&
+        confirmation.safe === policy.safe &&
+        confirmation.guard === policy.guard,
+    );
+    const onAccess = onGuard.filter(
+      (confirmation) =>
+        confirmation.target === policy.target &&
+        confirmation.selector === policy.selector &&
+        confirmation.operation === policy.operation,
+    );
+    const sinceLastSet = takeWhile(
+      onAccess,
+      (confirmation) => confirmation.policy === policy.policy,
+    );
+
+    return {
+      ...policy,
+      createdAt: sinceLastSet.at(-1)?.confirmedAt ?? null,
+      updatedAt: onGuard.at(0)?.confirmedAt ?? null,
+    };
   }
 
   /**

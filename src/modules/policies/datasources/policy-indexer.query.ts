@@ -22,6 +22,7 @@ export type PolicyIndexerVariables = {
   guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
   roots: ReadonlyArray<PolicyIndexerPairFilter>;
   rootRequests: ReadonlyArray<PolicyIndexerSafeFilter>;
+  policyConfirmations: ReadonlyArray<PolicyIndexerSafeFilter>;
 };
 
 /**
@@ -36,6 +37,9 @@ export type PolicyIndexerVariables = {
  *
  * `RootRequest` is the guard's `RootConfigured` events, for the block time each
  * root was requested at.
+ *
+ * `PolicyConfirmation` is the guard's `PolicyConfirmed` events, for the block
+ * time each policy was set or removed at, newest first.
  */
 export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $allowances: [SafeAllowance_bool_exp!]!
@@ -44,6 +48,7 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $guardPolicyKinds: [policykind!]!
   $roots: [ConfigurationRoot_bool_exp!]!
   $rootRequests: [SafePolicyGuard_RootConfigured_bool_exp!]!
+  $policyConfirmations: [SafePolicyGuard_PolicyConfirmed_bool_exp!]!
 ) {
   _meta { chainId progressBlock sourceBlock isReady }
   SafeAllowance(
@@ -77,6 +82,12 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   ) {
     id safe guard root timestamp blockTimestamp
   }
+  PolicyConfirmation: SafePolicyGuard_PolicyConfirmed(
+    where: { _or: $policyConfirmations }
+    order_by: [{ blockNumber: desc }, { logIndex: desc }]
+  ) {
+    id safe guard target selector operation policy blockTimestamp
+  }
 }`;
 
 /**
@@ -102,16 +113,17 @@ export function toPolicyIndexerVariables(
   }));
 
   const guardPolicyGroups = guardPolicyKinds.length > 0 ? groups : [];
-  const rootRequestGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
+  const guardEventGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
 
   // The same groups for each, since the pairs are the same set; event rows
-  // have no chainId, so root requests filter by Safe only.
+  // have no chainId, so they filter by Safe only.
   return {
     allowances: groups,
     delegates: groups,
     guardPolicyBindings: guardPolicyGroups,
     guardPolicyKinds,
     roots: guardPolicyGroups,
-    rootRequests: rootRequestGroups,
+    rootRequests: guardEventGroups,
+    policyConfirmations: guardEventGroups,
   };
 }

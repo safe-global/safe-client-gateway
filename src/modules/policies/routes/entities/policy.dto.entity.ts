@@ -375,4 +375,20 @@ export class ActivePolicyDto implements ActivePolicy {
     description: 'The Safe the policy is in effect on',
   })
   public readonly safe!: SafeRefResponse;
+  @ApiProperty({
+    type: Number,
+    required: false,
+    nullable: true,
+    description:
+      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only; null when the policy indexer reports no event for it',
+  })
+  public readonly createdAt?: number | null;
+  @ApiProperty({
+    type: Number,
+    required: false,
+    nullable: true,
+    description:
+      'Unix seconds of the last change to any policy of the Safe on the same guard, removals included. Present for guard policies only; null when the policy indexer reports no event for the guard',
+  })
+  public readonly updatedAt?: number | null;
 }

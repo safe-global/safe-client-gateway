@@ -13,6 +13,10 @@ import {
   rawIndexerConfigurationRootBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
+import {
+  rawIndexerGuardEnforcedPolicyBuilder,
+  rawIndexerPolicyConfirmationBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import type { RawIndexerMeta } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerMetaBuilder,
@@ -82,6 +86,7 @@ function requestWith(groups: Array<ReturnType<typeof pairGroup>>): object {
         guardPolicyKinds: [...guardPolicyKinds],
         roots: groups,
         rootRequests: groups.map(({ safe }) => ({ safe })),
+        policyConfirmations: groups.map(({ safe }) => ({ safe })),
       },
     }),
   });
@@ -202,6 +207,7 @@ describe('PolicyIndexerApi', () => {
         'GuardPolicyBinding',
         'ConfigurationRoot(',
         'RootRequest:',
+        'PolicyConfirmation:',
       ]) {
         expect(mockNetworkService.post).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -257,6 +263,7 @@ describe('PolicyIndexerApi', () => {
               guardPolicyKinds: [],
               roots: [],
               rootRequests: [],
+              policyConfirmations: [],
             },
           }),
         }),
@@ -452,6 +459,37 @@ describe('PolicyIndexerApi', () => {
           rawPolicyIndexerResponse({
             _meta: [sepoliaMeta],
             RootRequest: [myRequest],
+          }),
+        ),
+        expirationTimeSeconds,
+      );
+    });
+
+    it('should keep the policy confirmations of a safe, in the order served', async () => {
+      const mine = safeRef(SEPOLIA);
+      const sepoliaMeta = meta(SEPOLIA);
+      const policy = rawIndexerGuardEnforcedPolicyBuilder()
+        .with('safe', mine.address)
+        .build();
+      const newer = rawIndexerPolicyConfirmationBuilder(policy).build();
+      const older = rawIndexerPolicyConfirmationBuilder(policy).build();
+      const otherChain = {
+        ...newer,
+        id: newer.id.replace(/^\d+_/, `${POLYGON}_`),
+      };
+      mockIndexerState({
+        _meta: [sepoliaMeta],
+        PolicyConfirmation: [otherChain, newer, older],
+      });
+
+      await target.getState({ safes: [mine], guardPolicyKinds });
+
+      expect(mockCacheService.hSet).toHaveBeenCalledWith(
+        cacheDirOf(mine),
+        JSON.stringify(
+          rawPolicyIndexerResponse({
+            _meta: [sepoliaMeta],
+            PolicyConfirmation: [newer, older],
           }),
         ),
         expirationTimeSeconds,

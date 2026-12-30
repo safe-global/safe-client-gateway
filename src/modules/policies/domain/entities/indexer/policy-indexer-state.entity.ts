@@ -202,9 +202,27 @@ export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
   ],
 );
 
-export type PolicyIndexerGuardEnforcedPolicy = z.infer<
+/** One guard policy exactly as the indexer serves it. */
+export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
   typeof PolicyIndexerGuardEnforcedPolicySchema
 >;
+
+/**
+ * A guard policy with its dates folded in, in unix seconds.
+ *
+ * They are CGW's, not the indexer's: the repository reads them from the
+ * {@link PolicyIndexerPolicyConfirmation}s of the policy's Safe and guard.
+ */
+export type PolicyIndexerGuardEnforcedPolicy =
+  PolicyIndexerGuardEnforcedPolicyRow & {
+    /** When the policy was set, since it was last removed or replaced. */
+    createdAt: number | null;
+    /**
+     * When any policy of the Safe on the guard last changed. A removed policy is
+     * no longer reported, so its removal only shows on the ones that remain.
+     */
+    updatedAt: number | null;
+  };
 
 /**
  * Where a delayed configuration root stands on-chain.
@@ -269,17 +287,21 @@ export type PolicyIndexerConfigurationRoot =
   };
 
 /**
+ * The chain of an event row. The indexer stores events without a `chainId`
+ * column; the chain is the prefix of the id,
+ * `${chainId}_${blockNumber}_${logIndex}`.
+ */
+const PolicyIndexerEventChainIdSchema = z
+  .string()
+  .transform((id) => id.split('_')[0])
+  .pipe(ChainIdSchema);
+
+/**
  * A `RootConfigured` event, one per `requestConfiguration` executed on chain.
- *
- * The indexer stores the event without a `chainId` column; the chain is the
- * prefix of its id, `${chainId}_${blockNumber}_${logIndex}`.
  */
 export const PolicyIndexerRootRequestSchema = z
   .object({
-    id: z
-      .string()
-      .transform((id) => id.split('_')[0])
-      .pipe(ChainIdSchema),
+    id: PolicyIndexerEventChainIdSchema,
     safe: AddressSchema,
     guard: AddressSchema,
     root: PolicyIndexerRootSchema,
@@ -297,6 +319,32 @@ export const PolicyIndexerRootRequestSchema = z
 
 export type PolicyIndexerRootRequest = z.infer<
   typeof PolicyIndexerRootRequestSchema
+>;
+
+/**
+ * A `PolicyConfirmed` event, one per policy set or removed on a guard. A removal
+ * names the zero address as its `policy`.
+ */
+export const PolicyIndexerPolicyConfirmationSchema = z
+  .object({
+    id: PolicyIndexerEventChainIdSchema,
+    safe: AddressSchema,
+    guard: AddressSchema,
+    target: AddressSchema,
+    selector: HexSchema,
+    operation: z.enum(PolicyOperation),
+    policy: AddressSchema,
+    /** Unix seconds of the block the policy was set or removed in. */
+    blockTimestamp: PolicyIndexerIntegerSchema,
+  })
+  .transform(({ id, blockTimestamp, ...confirmation }) => ({
+    ...confirmation,
+    chainId: id,
+    confirmedAt: blockTimestamp,
+  }));
+
+export type PolicyIndexerPolicyConfirmation = z.infer<
+  typeof PolicyIndexerPolicyConfirmationSchema
 >;
 
 /**
@@ -331,6 +379,7 @@ export const PolicyIndexerRowsSchema = z.object({
   GuardPolicyBinding: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
   RootRequest: z.array(z.unknown()),
+  PolicyConfirmation: z.array(z.unknown()),
 });
 
 export type PolicyIndexerRows = z.infer<typeof PolicyIndexerRowsSchema>;
