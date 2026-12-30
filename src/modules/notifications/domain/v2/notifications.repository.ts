@@ -9,7 +9,6 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import get from 'lodash/get';
 import {
   type EntityManager,
   type FindOptionsWhere,
@@ -27,6 +26,7 @@ import {
 } from '#/datasources/cache/cache.service.interface';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import type { FirebaseNotification } from '#/datasources/push-notifications-api/entities/firebase-notification.entity';
+import { UnregisteredTokenError } from '#/datasources/push-notifications-api/entities/unregistered-token.error';
 import { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
 import {
   type ILoggingService,
@@ -53,33 +53,6 @@ import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe
 export class NotificationsRepositoryV2
   implements INotificationsRepositoryV2, OnApplicationShutdown
 {
-  /**
-   * Firebase REST error message for the HTTP v1 API relevant to token registration:
-   *
-   * This error can be caused by missing registration tokens, or unregistered tokens.
-   *
-   * Missing Registration: If the message's target is a token value, check that the
-   * request contains a registration token.
-   *
-   * Not registered: An existing registration token may cease to be valid in a number
-   * of scenarios, including:
-   * - If the client app unregisters with FCM.
-   * - If the client app is automatically unregistered, which can happen if the user
-   *   uninstalls the application. For example, on iOS, if the APNs Feedback Service
-   *   reported the APNs token as invalid.
-   * - If the registration token expires (for example, Google might decide to refresh
-   *   registration tokens, or the APNs token has expired for iOS devices).
-   * - If the client app is updated but the new version is not configured to receive
-   *   messages.
-   *
-   * For all these cases, remove this registration token from the app server and stop
-   * using it to send messages.
-   *
-   * @see https://firebase.google.com/docs/cloud-messaging/send-message#rest
-   */
-  static readonly UnregisteredErrorCode = 404;
-  static readonly UnregisteredErrorStatus = 'UNREGISTERED';
-
   private readonly subscribersTtlSeconds: number;
   private readonly subscriberWriteWindowMilliseconds: number;
   private readonly clearWaitMilliseconds: number;
@@ -155,13 +128,8 @@ export class NotificationsRepositoryV2
         args.notification,
       );
     } catch (e) {
-      if (this.isTokenUnregistered(e)) {
-        this.loggingService.info(
-          `Deleting device due to stale token ${args.deviceUuid}: ${e}`,
-        );
-        await this.deleteDevice(args.deviceUuid)
-          // No need to log as datasource does
-          .catch(() => null);
+      if (e instanceof UnregisteredTokenError) {
+        await this.deleteDeviceWithStaleToken(args);
       } else {
         throw new UnprocessableEntityException(
           `Failed to enqueue notification, ${e}`,
@@ -170,13 +138,31 @@ export class NotificationsRepositoryV2
     }
   }
 
-  private isTokenUnregistered(error: unknown): boolean {
-    const isNotFound =
-      get(error, 'code') === NotificationsRepositoryV2.UnregisteredErrorCode;
-    const isUnregistered =
-      get(error, 'status') ===
-      NotificationsRepositoryV2.UnregisteredErrorStatus;
-    return isNotFound && isUnregistered;
+  /** Never throws, as sending to the token again would not help. */
+  private async deleteDeviceWithStaleToken(args: {
+    token: string;
+    deviceUuid: UUID;
+  }): Promise<void> {
+    try {
+      await this.deleteDeviceBy({
+        device_uuid: args.deviceUuid,
+        // The device can have a new token by now
+        cloud_messaging_token: args.token,
+      });
+      this.loggingService.info(
+        `Deleted device due to stale token ${args.deviceUuid}`,
+      );
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        this.loggingService.debug(
+          `Device with stale token ${args.deviceUuid} is already deleted or has a new token`,
+        );
+        return;
+      }
+      this.loggingService.error(
+        `Failed to delete device with stale token ${args.deviceUuid}: ${asError(error).message}`,
+      );
+    }
   }
 
   public async upsertSubscriptions(args: {
@@ -623,8 +609,14 @@ export class NotificationsRepositoryV2
   }
 
   public async deleteDevice(deviceUuid: UUID): Promise<void> {
+    await this.deleteDeviceBy({ device_uuid: deviceUuid });
+  }
+
+  private async deleteDeviceBy(
+    where: FindOptionsWhere<NotificationDevice>,
+  ): Promise<void> {
     const safes = await this.getSafesOfSubscriptions({
-      push_notification_device: { device_uuid: deviceUuid },
+      push_notification_device: where,
     });
 
     await this.changeSubscribers(safes, () =>
@@ -635,7 +627,7 @@ export class NotificationsRepositoryV2
           // Locked, so that no Safe is added after they are listed
           const device = await entityManager.findOne(NotificationDevice, {
             select: { id: true },
-            where: { device_uuid: deviceUuid },
+            where,
             lock: { mode: 'pessimistic_write' },
           });
           if (!device) {

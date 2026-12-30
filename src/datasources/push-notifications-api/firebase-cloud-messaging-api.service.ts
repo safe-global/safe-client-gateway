@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
+import get from 'lodash/get';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import {
@@ -22,6 +23,7 @@ import {
   type FirebaseOauth2Token,
   FirebaseOauth2TokenSchema,
 } from '#/datasources/push-notifications-api/entities/firebase-oauth2-token.entity';
+import { UnregisteredTokenError } from '#/datasources/push-notifications-api/entities/unregistered-token.error';
 import { getFirstAvailable } from '#/domain/common/utils/array';
 import type { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
 
@@ -220,8 +222,20 @@ export class FirebaseCloudMessagingApiService implements IPushNotificationsApi {
     });
   }
 
+  /** Firebase also answers 404 for a wrong project, so the status is not enough. */
+  private isTokenUnregistered(error: NetworkResponseError): boolean {
+    const details: unknown = get(error.data, 'error.details');
+    return (
+      Array.isArray(details) &&
+      details.some((detail) => get(detail, 'errorCode') === 'UNREGISTERED')
+    );
+  }
+
   private mapError(error: unknown): unknown {
     if (error instanceof NetworkResponseError) {
+      if (this.isTokenUnregistered(error)) {
+        return new UnregisteredTokenError();
+      }
       const errorMessage = getFirstAvailable(
         error,
         FirebaseCloudMessagingApiService.ERROR_ARRAY_PATH,
