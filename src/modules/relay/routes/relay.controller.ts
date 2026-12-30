@@ -61,6 +61,7 @@ export class RelayController {
       'Supports execTransaction (Safe tx) and createProxyWithNonce (Safe creation) calldata. ' +
       'On relay-fee chains, safeTxHash is required and must match the hash derived on-chain from the submitted calldata. ' +
       'A free relay of a call on an existing Safe is checked on-chain first, and returns SIMULATION_FAILED if it would revert, for example without valid owner signatures. ' +
+      'In the no-fee campaign, the gas the chain estimates for the transaction must also be within the campaign maximum. ' +
       'On chains where pre-relay Tenderly simulation is enabled, an execTransaction is simulated before being submitted: ' +
       'a confirmed revert returns SIMULATION_FAILED, and an unreachable simulator returns INDETERMINATE_SIMULATION ' +
       '(retry with acceptUnverifiedSimulation=true to proceed anyway when the simulator is unreachable).',
@@ -107,7 +108,7 @@ export class RelayController {
     type: RelayErrorResponse,
     description:
       'Relay rejected. The consumers MUST branch on the `code` field; `message` is informational. ' +
-      'Possible cases: safeTxHash does not match the transaction data, unrecognised transaction type, ' +
+      'Possible cases: safeTxHash does not match the transaction data, unrecognised transaction type, MAX_GAS_LIMIT_EXCEEDED (gas above the no-fee campaign maximum), ' +
       'SIMULATION_FAILED (the transaction would revert), or INDETERMINATE_SIMULATION (simulator unreachable; ' +
       'retry with `acceptUnverifiedSimulation=true` to proceed anyway).',
     schema: {
@@ -134,6 +135,15 @@ export class RelayController {
           value: {
             message:
               'Safe transaction hash mismatch: provided hash 0x... does not match the transaction data',
+            statusCode: 422,
+          },
+        },
+        maxGasLimitExceeded: {
+          summary: 'MAX_GAS_LIMIT_EXCEEDED',
+          value: {
+            code: 'MAX_GAS_LIMIT_EXCEEDED',
+            message:
+              'Transaction exceeds maxGasLimit for transaction | current: 1200000 | limit: 1000000',
             statusCode: 422,
           },
         },

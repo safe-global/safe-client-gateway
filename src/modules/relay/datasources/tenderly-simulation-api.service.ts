@@ -139,10 +139,9 @@ export class TenderlySimulationApi implements ITenderlySimulationApi {
     value?: bigint;
   }): Promise<TenderlySimulationResult> {
     try {
-      // Always use the latest block gas limit as the simulation budget; the
-      // relay request's `gasLimit` is what the relay provider will use on-chain and is
-      // typically too tight to cover the simulation's overhead (refund path,
-      // etc.). Mirrors what the Safe frontend does when no explicit
+      // Always use the latest block gas limit as the simulation budget: the
+      // relay provider sets the gas limit itself, so the one it will use is
+      // unknown here. Mirrors what the Safe frontend does when no explicit
       // simulation gas budget is supplied.
       const gas = Number(await this.getLatestBlockGasLimit(args.chainId));
       const { data: raw } = await this.networkService.post<

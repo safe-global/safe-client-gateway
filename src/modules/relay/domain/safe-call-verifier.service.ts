@@ -9,6 +9,7 @@ import {
   type Hex,
   type PublicClient,
 } from 'viem';
+import { estimateGas } from 'viem/actions';
 import safeAbi from '#/abis/safe/v1.4.1/Safe.abi';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { LogType } from '#/domain/common/entities/log-type.entity';
@@ -20,6 +21,7 @@ import {
 import { asError } from '#/logging/utils';
 import { DelayModifierAbi } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
 import type { SafeCallAuthorization } from '#/modules/relay/domain/entities/safe-call-authorization.entity';
+import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
 import { RelayVerificationUnavailableError } from '#/modules/relay/domain/errors/relay-verification-unavailable.error';
 import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction-helper';
@@ -28,7 +30,7 @@ import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction
  * Verifies that a call on an existing Safe carries its owners' authorization,
  * before the call spends the Safe's allowance. The contracts decide: they
  * revert on missing or invalid signatures, a used nonce, or a recovery that is
- * not due.
+ * not due. The chain also decides how much gas a call needs.
  */
 @Injectable()
 export class SafeCallVerifier {
@@ -74,6 +76,51 @@ export class SafeCallVerifier {
     } catch (error) {
       throw this.toDenial(args, error);
     }
+  }
+
+  /**
+   * Checks what the chain estimates for the exact call, whatever the client
+   * declares. It does not limit the execution: the relay provider takes no gas
+   * limit and sets its own.
+   *
+   * @throws ExceedsMaxGasLimitError when the call needs more than `maxGasLimit`.
+   * @throws RelaySimulationFailedError when the call reverts.
+   * @throws RelayVerificationUnavailableError when the chain gives no estimate.
+   */
+  async assertWithinGasLimit(args: {
+    chainId: string;
+    to: Address;
+    data: Hex;
+    maxGasLimit: bigint;
+    safeTxHash?: Hex;
+  }): Promise<void> {
+    const client = await this.blockchainApiManager.getUncachedApi({
+      chainId: args.chainId,
+    });
+    const gas = await this.estimateGas(client, args).catch((error: unknown) => {
+      throw this.toDenial(args, error);
+    });
+    if (gas > args.maxGasLimit) {
+      this.logDenied(
+        args,
+        `estimated gas ${gas} exceeds the maximum of ${args.maxGasLimit}`,
+      );
+      throw new ExceedsMaxGasLimitError(gas, args.maxGasLimit);
+    }
+  }
+
+  private async estimateGas(
+    client: PublicClient,
+    args: { to: Address; data: Hex },
+  ): Promise<bigint> {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    // Unlike `call`, `estimateGas` takes no signal.
+    const request = ((body: never) =>
+      client.request(body, { signal })) as PublicClient['request'];
+    return await estimateGas(
+      { ...client, request },
+      { to: args.to, data: args.data },
+    );
   }
 
   /** Only a recovery goes to a module, neither the Safe nor a MultiSend. */
@@ -155,11 +202,18 @@ export class SafeCallVerifier {
     const reason =
       denial?.reason?.slice(0, SafeCallVerifier.MAX_LOGGED_REASON_LENGTH) ??
       SafeCallVerifier.describe(error);
+    this.logDenied(args, reason);
+    return denial ?? new RelayVerificationUnavailableError();
+  }
+
+  private logDenied(
+    args: { chainId: string; to: Address },
+    reason: string,
+  ): void {
     this.loggingService.warn({
       type: LogType.TxRelayEligibility,
       message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: ${reason}`,
     });
-    return denial ?? new RelayVerificationUnavailableError();
   }
 
   /** Without any message: it can include the RPC URL and the calldata. */

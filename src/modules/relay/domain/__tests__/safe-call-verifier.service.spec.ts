@@ -8,6 +8,7 @@ import {
   getAddress,
   type Hex,
   HttpRequestError,
+  http,
   RpcRequestError,
   toHex,
 } from 'viem';
@@ -18,6 +19,7 @@ import { LogType } from '#/domain/common/entities/log-type.entity';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { FakeBlockchainApiManager } from '#/modules/blockchain/datasources/__tests__/fake.blockchain-api.manager';
 import { DelayModifierAbi } from '#/modules/relay/domain/contracts/decoders/delay-modifier-decoder.helper';
+import { ExceedsMaxGasLimitError } from '#/modules/relay/domain/errors/exceeds-max-gas-limit';
 import { RelaySimulationFailedError } from '#/modules/relay/domain/errors/relay-simulation-failed.error';
 import { RelayVerificationUnavailableError } from '#/modules/relay/domain/errors/relay-verification-unavailable.error';
 import type { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction-helper';
@@ -45,6 +47,7 @@ function fakeHex(): Hex {
 
 describe('SafeCallVerifier', () => {
   const ethCall = vi.fn();
+  const ethEstimateGas = vi.fn();
   let blockchainApiManager: FakeBlockchainApiManager;
   let target: SafeCallVerifier;
   let args: {
@@ -87,10 +90,14 @@ describe('SafeCallVerifier', () => {
       createPublicClient({
         transport: custom(
           {
-            request: ({ params: [{ to, data, from }] }) =>
-              data === nonceCall && to === args.safe
+            request: ({ method, params: [{ to, data, from }] }) => {
+              if (method === 'eth_estimateGas') {
+                return ethEstimateGas({ to, data, from });
+              }
+              return data === nonceCall && to === args.safe
                 ? Promise.resolve(toHex(nonce, { size: 32 }))
-                : ethCall({ to, data, from }),
+                : ethCall({ to, data, from });
+            },
           },
           { retryCount: 0 },
         ),
@@ -251,5 +258,113 @@ describe('SafeCallVerifier', () => {
     await expect(target.verify(args)).rejects.toThrow(
       new RelayVerificationUnavailableError(),
     );
+  });
+
+  describe('assertWithinGasLimit', () => {
+    let maxGasLimit: bigint;
+
+    beforeEach(() => {
+      maxGasLimit = faker.number.bigInt({ min: 21_000n, max: 1_000_000n });
+    });
+
+    it('accepts a call estimated at exactly the maximum, without a sender on the uncached RPC', async () => {
+      ethEstimateGas.mockResolvedValue(toHex(maxGasLimit));
+
+      await expect(
+        target.assertWithinGasLimit({ ...args, maxGasLimit }),
+      ).resolves.toBeUndefined();
+
+      expect(blockchainApiManager.getUncachedApi).toHaveBeenCalledWith({
+        chainId: args.chainId,
+      });
+      expect(ethEstimateGas).toHaveBeenCalledExactlyOnceWith({
+        to: args.to,
+        data: args.data,
+        from: undefined,
+      });
+    });
+
+    it.each([
+      { excess: 'one unit', gas: (max: bigint) => max + 1n },
+      { excess: 'more than a safe integer', gas: () => 2n ** 64n },
+    ])(
+      'denies a call estimated above the maximum by $excess',
+      async ({ gas }) => {
+        const estimate = gas(maxGasLimit);
+        ethEstimateGas.mockResolvedValue(toHex(estimate));
+
+        await expect(
+          target.assertWithinGasLimit({ ...args, maxGasLimit }),
+        ).rejects.toThrow(new ExceedsMaxGasLimitError(estimate, maxGasLimit));
+
+        expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+          type: LogType.TxRelayEligibility,
+          message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: estimated gas ${estimate} exceeds the maximum of ${maxGasLimit}`,
+        });
+      },
+    );
+
+    it.each([
+      {
+        outcome: 'reverts',
+        error: { code: 3, message: 'execution reverted: GS026' },
+        reason: 'Execution reverted with reason: GS026.',
+      },
+      {
+        outcome: 'needs more gas than the RPC allows',
+        error: {
+          code: -32_000,
+          message: 'gas required exceeds allowance (50000000)',
+        },
+        reason:
+          'Execution reverted with reason: gas required exceeds allowance (50000000).',
+      },
+    ])('denies a call that $outcome', async ({ error, reason }) => {
+      ethEstimateGas.mockRejectedValue(rpcError(error.code, error.message));
+
+      await expect(
+        target.assertWithinGasLimit({ ...args, maxGasLimit }),
+      ).rejects.toThrow(
+        new RelaySimulationFailedError(args.safeTxHash, reason),
+      );
+    });
+
+    it('denies a call without an estimate, logging neither the RPC URL nor the calldata', async () => {
+      ethEstimateGas.mockRejectedValue(
+        rpcError(-32_005, faker.lorem.sentence()),
+      );
+
+      await expect(
+        target.assertWithinGasLimit({ ...args, maxGasLimit }),
+      ).rejects.toThrow(new RelayVerificationUnavailableError());
+
+      expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+        type: LogType.TxRelayEligibility,
+        message: `sponsored relay denied for ${args.to} on chain ${args.chainId}: EstimateGasExecutionError, cause RpcRequestError, status none`,
+      });
+    });
+
+    it('aborts the only request when the chain does not estimate in time', async () => {
+      target = createTarget(10);
+      const signals: Array<AbortSignal> = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_, init) =>
+          new Promise((_, reject) => {
+            const signal = init?.signal as AbortSignal;
+            signals.push(signal);
+            signal.addEventListener('abort', () => reject(signal.reason));
+          }),
+      );
+      blockchainApiManager.getUncachedApi.mockResolvedValue(
+        createPublicClient({ transport: http(faker.internet.url()) }),
+      );
+
+      await expect(
+        target.assertWithinGasLimit({ ...args, maxGasLimit }),
+      ).rejects.toThrow(new RelayVerificationUnavailableError());
+
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(true);
+    });
   });
 });
