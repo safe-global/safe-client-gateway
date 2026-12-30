@@ -1002,6 +1002,7 @@ describe('PushNotificationService (Unit)', () => {
       [
         'PENDING_MULTISIG_TRANSACTION',
         pendingTransactionEventBuilder,
+        mockSafeRepository.getMultiSigTransaction,
         (signers: Array<Address>): void => {
           mockSafeRepository.getMultiSigTransaction.mockResolvedValue(
             multisigTransactionBuilder()
@@ -1018,6 +1019,7 @@ describe('PushNotificationService (Unit)', () => {
       [
         'MESSAGE_CREATED',
         messageCreatedEventBuilder,
+        mockMessagesRepository.getMessageByHash,
         (signers: Array<Address>): void => {
           mockMessagesRepository.getMessageByHash.mockResolvedValue(
             messageBuilder()
@@ -1031,7 +1033,7 @@ describe('PushNotificationService (Unit)', () => {
           );
         },
       ],
-    ])('%s', (_, eventBuilder, mockSigners) => {
+    ])('%s', (_, eventBuilder, read, mockSigners) => {
       beforeEach(() => {
         mockSafeRepository.getSafe.mockResolvedValue(
           createSafe({ owners: [owner, otherOwner], threshold: 2 }),
@@ -1066,16 +1068,67 @@ describe('PushNotificationService (Unit)', () => {
       });
 
       it('should notify an owner registered after one that has signed', async () => {
+        const registration = register(otherOwner);
         mockSigners([owner]);
         mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
           register(owner),
-          register(otherOwner),
+          registration,
         ]);
 
         await expect(
           service.processEvent(eventBuilder().build()),
         ).resolves.toBe(1);
+        expect(mockJobQueueService.addJob).toHaveBeenCalledExactlyOnceWith(
+          JobType.PUSH_NOTIFICATION_DELIVERY,
+          expect.objectContaining({ deviceUuid: registration.deviceUuid }),
+        );
       });
+
+      it('should read the confirmations once for all keys and devices', async () => {
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(owner),
+          register(otherOwner),
+          { ...createSubscriber(), subscriber: owner },
+        ]);
+
+        await expect(
+          service.processEvent(eventBuilder().build()),
+        ).resolves.toBe(2);
+        expect(read).toHaveBeenCalledOnce();
+      });
+
+      it('should fail, to be retried, if the confirmations cannot be read', async () => {
+        const error = new Error(faker.lorem.sentence());
+        read.mockRejectedValue(error);
+        mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+          register(owner),
+        ]);
+
+        await expect(
+          service.processEvent(eventBuilder().build()),
+        ).rejects.toThrow(error);
+        expect(mockJobQueueService.addJob).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['nobody on the device may sign', 2, addr()],
+        ['the threshold is 1', 1, owner],
+      ])(
+        'should not read the confirmations if %s',
+        async (__, threshold, subscriber) => {
+          mockSafeRepository.getSafe.mockResolvedValue(
+            createSafe({ owners: [owner, otherOwner], threshold }),
+          );
+          mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
+            register(subscriber),
+          ]);
+
+          await expect(
+            service.processEvent(eventBuilder().build()),
+          ).resolves.toBe(0);
+          expect(read).not.toHaveBeenCalled();
+        },
+      );
 
       it('should notify once if several owners have to sign', async () => {
         mockNotificationsRepository.getSubscribersBySafe.mockResolvedValue([
