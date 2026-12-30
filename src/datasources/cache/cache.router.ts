@@ -50,6 +50,8 @@ export class CacheRouter {
   private static readonly RATE_LIMIT_KEY = 'rate_limit';
   private static readonly POLICY_INDEXER_STATE_KEY = 'policy_indexer_state';
   private static readonly RELAY_KEY = 'relay';
+  private static readonly RELAY_CREATION_KEY = 'relay_creation';
+  private static readonly RELAY_IN_PROGRESS_KEY = 'relay_in_progress';
   private static readonly SPONSORED_RELAYS_KEY = 'sponsored_relays';
   private static readonly RPC_REQUESTS_KEY = 'rpc_requests';
   private static readonly SAFE_APPS_KEY = 'safe_apps';
@@ -808,6 +810,29 @@ export class CacheRouter {
     address: Address;
   }): CacheDir {
     return new CacheDir(CacheRouter.getRelayKey(args), '');
+  }
+
+  /** Counts the Safe creations and signer deployments relayed for an address. */
+  static getRelayCreationCacheDir(args: {
+    chainId: string;
+    address: Address;
+  }): CacheDir {
+    return new CacheDir(
+      `${args.chainId}_${CacheRouter.RELAY_CREATION_KEY}_${args.address}`,
+      '',
+    );
+  }
+
+  static getRelayInProgressCacheDir(args: {
+    chainId: string;
+    safe: Address;
+    /** `null` for a recovery, which does not use the Safe's nonce. */
+    nonce: bigint | null;
+  }): CacheDir {
+    return new CacheDir(
+      `${args.chainId}_${CacheRouter.RELAY_IN_PROGRESS_KEY}_${args.safe}_${args.nonce ?? 'recovery'}`,
+      '',
+    );
   }
 
   static getSponsoredRelaysCacheDir(chainId: string): CacheDir {

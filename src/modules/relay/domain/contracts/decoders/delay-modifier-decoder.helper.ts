@@ -7,6 +7,7 @@ export const DelayModifierAbi = parseAbi([
   'event TransactionAdded(uint256 indexed queueNonce, bytes32 indexed txHash, address to, uint256 value, bytes data, uint8 operation)',
   'function execTransactionFromModule(address to, uint256 value, bytes calldata data, uint8 operation)',
   'function executeNextTx(address to, uint256 value, bytes calldata data, uint8 operation)',
+  'function txCooldown() view returns (uint256)',
 ]);
 
 @Injectable()

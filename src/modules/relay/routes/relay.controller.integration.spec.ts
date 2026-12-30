@@ -4,7 +4,15 @@ import type { Server } from 'node:net';
 import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { getAddress, type Hex, size, slice } from 'viem';
+import {
+  ExecutionRevertedError,
+  encodeFunctionData,
+  getAddress,
+  type Hex,
+  size,
+  slice,
+  toHex,
+} from 'viem';
 import type { MockedObject } from 'vitest';
 import {
   getDeploymentVersionsByChainIds,
@@ -15,9 +23,11 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
+import safeAbi from '#/abis/safe/v1.4.1/Safe.abi';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import type { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
+import { CacheRouter } from '#/datasources/cache/cache.router';
 import { CacheService } from '#/datasources/cache/cache.service.interface';
 import {
   NetworkRequestError,
@@ -33,8 +43,12 @@ import {
   getSafeSingletonDeployments,
   getSignerFactoryDeployments,
 } from '#/domain/common/utils/deployments';
+import { IBlockchainApiManager } from '#/domain/interfaces/blockchain-api.manager.interface';
 import { ITransactionApiManager } from '#/domain/interfaces/transaction-api.manager.interface';
 import { BalancesService } from '#/modules/balances/routes/balances.service';
+import { BlockchainModule } from '#/modules/blockchain/blockchain.module';
+import type { FakeBlockchainApiManager } from '#/modules/blockchain/datasources/__tests__/fake.blockchain-api.manager';
+import { TestBlockchainApiManagerModule } from '#/modules/blockchain/datasources/__tests__/test.blockchain-api.manager';
 import { chainBuilder } from '#/modules/chains/domain/entities/__tests__/chain.builder';
 import { relayerBuilder } from '#/modules/chains/domain/entities/__tests__/relayer.builder';
 import type { Chain } from '#/modules/chains/domain/entities/chain.entity';
@@ -125,6 +139,15 @@ function relayerForChainId(chainId: string): Relayer {
     .build();
 }
 
+/** The Transaction Service answers 404 for an address that is not a Safe. */
+function rejectAsNotASafe(url: string): Promise<never> {
+  return Promise.reject(
+    url.includes('/api/v1/safes/')
+      ? new NetworkResponseError(new URL(url), { status: 404 } as Response)
+      : new Error(`No matching rule for url: ${url}`),
+  );
+}
+
 const SAFE_VERSIONS = getDeploymentVersionsByChainIds(
   'Safe',
   supportedChainIds,
@@ -149,6 +172,8 @@ const PROXY_FACTORY_VERSIONS = getDeploymentVersionsByChainIds(
 const getScaledBalance = (tokens: bigint | number, decimals = 18): bigint =>
   BigInt(tokens) * BigInt(10) ** BigInt(decimals);
 
+const nonceCall = encodeFunctionData({ abi: safeAbi, functionName: 'nonce' });
+
 describe('Relay controller', () => {
   let app: INestApplication<Server>;
   let configurationService: MockedObject<IConfigurationService>;
@@ -157,6 +182,9 @@ describe('Relay controller', () => {
   let getTokenBalance: MockedObject<BalancesService>['getTokenBalance'];
   let cacheService: FakeCacheService;
   let transactionApiManager: ITransactionApiManager;
+  let blockchainApiManager: FakeBlockchainApiManager;
+  // The on-chain check a free relay of a call on an existing Safe must pass.
+  const ethCall = vi.fn();
   let safeConfigUrl: string;
   let relayUrl: string;
   let relayLimit: number;
@@ -173,8 +201,15 @@ describe('Relay controller', () => {
 
     const moduleFixture = await createTestModule({
       config: testConfiguration,
+      modules: [
+        {
+          originalModule: BlockchainModule,
+          testModule: TestBlockchainApiManagerModule,
+        },
+      ],
     });
 
+    blockchainApiManager = moduleFixture.get(IBlockchainApiManager);
     configurationService = moduleFixture.get(IConfigurationService);
     safeConfigUrl = configurationService.getOrThrow('safeConfig.baseUri');
     relayUrl = configurationService.getOrThrow('relay.baseUri');
@@ -198,6 +233,14 @@ describe('Relay controller', () => {
     networkService.delete.mockReset();
     balancesService.getTokenBalance = getTokenBalance;
     cacheService.clear();
+    // Answers a new nonce each time, so that no relay is still in progress.
+    let nonce = faker.number.int({ max: 1_000_000 });
+    ethCall.mockReset().mockImplementation(({ data }) =>
+      Promise.resolve({
+        data: toHex(data === nonceCall ? nonce++ : 1, { size: 32 }),
+      }),
+    );
+    blockchainApiManager.getUncachedApi.mockResolvedValue({ call: ethCall });
     for (const chainId of allSupportedChainIds) {
       transactionApiManager.destroyApi(chainId);
     }
@@ -2376,6 +2419,13 @@ describe('Relay controller', () => {
                     data: rawify(chain),
                     status: 200,
                   });
+                case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+                  return Promise.resolve({
+                    data: rawify(
+                      safeBuilder().with('address', safeAddress).build(),
+                    ),
+                    status: 200,
+                  });
                 case `${chain.transactionService}/api/v1/modules/${moduleAddress}/safes/`:
                   return Promise.resolve({
                     data: rawify({ safes }),
@@ -2470,6 +2520,13 @@ describe('Relay controller', () => {
                 case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`:
                   return Promise.resolve({
                     data: rawify(chain),
+                    status: 200,
+                  });
+                case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+                  return Promise.resolve({
+                    data: rawify(
+                      safeBuilder().with('address', safeAddress).build(),
+                    ),
                     status: 200,
                   });
                 case `${chain.transactionService}/api/v1/modules/${moduleAddress}/safes/`:
@@ -2700,7 +2757,7 @@ describe('Relay controller', () => {
                     status: 200,
                   });
                 default:
-                  return Promise.reject(`No matching rule for url: ${url}`);
+                  return rejectAsNotASafe(url);
               }
             });
             networkService.post.mockImplementation(({ url }) => {
@@ -2735,6 +2792,111 @@ describe('Relay controller', () => {
           },
         );
       });
+
+      it('should return 409 and count once when a signed execTransaction is relayed again before it executes', async () => {
+        const chain = chainBuilder()
+          .with('chainId', chainId)
+          .with('relayer', relayerForChainId(chainId))
+          .build();
+        const safe = safeBuilder().build();
+        const safeAddress = getAddress(safe.address);
+        const taskId = faker.string.uuid();
+        // Also what a successful execTransaction returns.
+        ethCall.mockResolvedValue({ data: toHex(1, { size: 32 }) });
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+              return Promise.resolve({ data: rawify(safe), status: 200 });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        networkService.post.mockResolvedValue({
+          data: rawify({ taskId }),
+          status: 201,
+        });
+        const relay = () =>
+          request(app.getHttpServer())
+            .post(`/v1/chains/${chain.chainId}/relay`)
+            .send({
+              version: faker.system.semver(),
+              to: safeAddress,
+              data: execTransactionEncoder().encode(),
+            });
+
+        await relay().expect(201);
+        await relay()
+          .expect(409)
+          .expect(({ body }) => {
+            expect(body).toEqual({
+              code: 'RELAY_ALREADY_IN_PROGRESS',
+              message: `A relay for ${safeAddress} was already submitted. Please try again in a few minutes.`,
+              statusCode: 409,
+            });
+          });
+
+        expect(networkService.post).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        {
+          outcome: 'would revert',
+          error: new ExecutionRevertedError({
+            message: 'execution reverted: GS026',
+          }),
+          status: 422,
+          body: { code: 'SIMULATION_FAILED' },
+        },
+        {
+          outcome: 'cannot be checked',
+          error: new Error(faker.lorem.sentence()),
+          status: 503,
+          body: {},
+        },
+      ])(
+        'should return $status and not use the limit when an execTransaction $outcome',
+        async ({ error, status, body: expectedBody }) => {
+          const chain = chainBuilder()
+            .with('chainId', chainId)
+            .with('relayer', relayerForChainId(chainId))
+            .build();
+          const safe = safeBuilder().build();
+          const safeAddress = getAddress(safe.address);
+          ethCall.mockRejectedValue(error);
+          networkService.get.mockImplementation(({ url }) => {
+            switch (url) {
+              case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+                return Promise.resolve({ data: rawify(chain), status: 200 });
+              case `${chain.transactionService}/api/v1/safes/${safeAddress}/`:
+                return Promise.resolve({ data: rawify(safe), status: 200 });
+              default:
+                return Promise.reject(`No matching rule for url: ${url}`);
+            }
+          });
+
+          await request(app.getHttpServer())
+            .post(`/v1/chains/${chain.chainId}/relay`)
+            .send({
+              version: faker.system.semver(),
+              to: safeAddress,
+              data: execTransactionEncoder().encode(),
+              acceptUnverifiedSimulation: true,
+            })
+            .expect(status)
+            .expect(({ body }) => {
+              expect(body).toMatchObject(expectedBody);
+            });
+
+          expect(networkService.post).not.toHaveBeenCalled();
+          await request(app.getHttpServer())
+            .get(`/v1/chains/${chain.chainId}/relay/${safeAddress}`)
+            .expect(({ body }) => {
+              expect(body).toMatchObject({ remaining: relayLimit });
+            });
+        },
+      );
 
       it('should handle both checksummed and non-checksummed addresses', async () => {
         // Version supported by all contracts
@@ -2840,7 +3002,7 @@ describe('Relay controller', () => {
               // Official mastercopy
               return Promise.resolve({ data: rawify(safe), status: 200 });
             default:
-              return Promise.reject(`No matching rule for url: ${url}`);
+              return rejectAsNotASafe(url);
           }
         });
         networkService.post.mockImplementation(({ url }) => {
@@ -3162,12 +3324,54 @@ describe('Relay controller', () => {
           if (url === `${safeConfigUrl}/api/v1/chains/${chainId}`) {
             return Promise.resolve({ data: rawify(chain), status: 200 });
           }
-          return Promise.reject(`No matching rule for url: ${url}`);
+          return rejectAsNotASafe(url);
         });
         await request(app.getHttpServer())
           .get(`/v1/chains/${chainId}/relay/${safeAddress}`)
           .expect(200)
           .expect({ remaining: relayLimit, limit: relayLimit });
+      });
+
+      it('should return the creations left for an owner that is a Safe when asked for them', async () => {
+        const chain = chainBuilder()
+          .with('chainId', chainId)
+          .with('relayer', relayerForChainId(chainId))
+          .build();
+        const safe = safeBuilder().build();
+        const address = getAddress(safe.address);
+        networkService.get.mockImplementation(({ url }) => {
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chainId}`:
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            case `${chain.transactionService}/api/v1/safes/${address}/`:
+              return Promise.resolve({ data: rawify(safe), status: 200 });
+            default:
+              return Promise.reject(`No matching rule for url: ${url}`);
+          }
+        });
+        await cacheService.hIncrementIfBelow(
+          CacheRouter.getRelayCreationCacheDir({ chainId, address }),
+          relayLimit,
+          faker.number.int({ min: 60, max: 3_600 }),
+        );
+        const path = `/v1/chains/${chainId}/relay/${address}`;
+
+        await request(app.getHttpServer())
+          .get(path)
+          .expect(200)
+          .expect({ remaining: relayLimit, limit: relayLimit });
+        await request(app.getHttpServer())
+          .get(`${path}?creation=true`)
+          .expect(200)
+          .expect({ remaining: relayLimit - 1, limit: relayLimit });
+      });
+
+      it('should return 422 when creation is not a boolean', async () => {
+        await request(app.getHttpServer())
+          .get(
+            `/v1/chains/${chainId}/relay/${faker.finance.ethereumAddress()}?creation=${faker.string.alpha(5)}`,
+          )
+          .expect(422);
       });
 
       it('should accept safeTxHash query parameter and return relay limits', async () => {
@@ -3184,7 +3388,7 @@ describe('Relay controller', () => {
           if (url === `${safeConfigUrl}/api/v1/chains/${chainId}`) {
             return Promise.resolve({ data: rawify(chain), status: 200 });
           }
-          return Promise.reject(`No matching rule for url: ${url}`);
+          return rejectAsNotASafe(url);
         });
         await request(app.getHttpServer())
           .get(

@@ -29,21 +29,10 @@ export class LimitAddressesMapper {
     private readonly relayTransactionHelper: RelayTransactionHelper,
   ) {}
 
-  /** The addresses a per-address limit is counted against. */
-  async getLimitAddresses(args: {
-    version: string;
-    chainId: string;
-    to: Address;
-    data: Hex;
-  }): Promise<ReadonlyArray<Address>> {
-    return (await this.resolveTarget(args)).addresses;
-  }
-
   /**
-   * The same recognition, keeping what each branch knew it had found: which
-   * Safe the call acts on, where there is one. Every rejection below is what
-   * makes a relay safe to pay for, so a caller that only needs the Safe still
-   * goes through here.
+   * Recognises what the call acts on: which Safe, where there is one, and the
+   * addresses to limit. Every rejection below is what makes a relay safe to
+   * pay for.
    */
   async resolveTarget(args: {
     version: string;

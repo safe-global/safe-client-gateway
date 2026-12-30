@@ -40,11 +40,13 @@ export class RelayService {
   async getRelaysRemaining(args: {
     chainId: string;
     safeAddress: Address;
+    isCreation?: boolean;
     safeTxHash?: Hex;
   }): Promise<{ remaining: number; limit: number }> {
     const relaysRemaining = await this.relayRepository.getRelaysRemaining({
       chainId: args.chainId,
       address: args.safeAddress,
+      isCreation: args.isCreation,
       safeTxHash: args.safeTxHash,
     });
 

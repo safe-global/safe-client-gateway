@@ -2,6 +2,7 @@
 import { Module } from '@nestjs/common';
 import { FeeServiceApiModule } from '#/datasources/fee-service-api/fee-service-api.module';
 import { BalancesModule } from '#/modules/balances/balances.module';
+import { BlockchainModule } from '#/modules/blockchain/blockchain.module';
 import { ChainsModule } from '#/modules/chains/chains.module';
 import { RelayApiModule } from '#/modules/relay/datasources/relay-api.module';
 import { TenderlySimulationApiModule } from '#/modules/relay/datasources/tenderly-simulation-api.module';
@@ -15,6 +16,7 @@ import { RelayTransactionHelper } from '#/modules/relay/domain/relay-transaction
 import { DailyLimitRelayer } from '#/modules/relay/domain/relayers/daily-limit.relayer';
 import { NoFeeCampaignRelayer } from '#/modules/relay/domain/relayers/no-fee-campaign.relayer';
 import { RelayFeeRelayer } from '#/modules/relay/domain/relayers/relay-fee.relayer';
+import { SafeCallVerifier } from '#/modules/relay/domain/safe-call-verifier.service';
 import { SponsoredRelayLimiter } from '#/modules/relay/domain/sponsored-relay-limiter.service';
 import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.interface';
 
@@ -24,6 +26,7 @@ import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.inte
     RelayDecodersModule,
     SafeRepositoryModule,
     BalancesModule,
+    BlockchainModule,
     ChainsModule,
     FeeServiceApiModule,
     TenderlySimulationApiModule,
@@ -33,6 +36,7 @@ import { SafeRepositoryModule } from '#/modules/safe/domain/safe.repository.inte
     LimitAddressesMapper,
     RelaySimulationService,
     RelayRepository,
+    SafeCallVerifier,
     SponsoredRelayLimiter,
     DailyLimitRelayer,
     NoFeeCampaignRelayer,

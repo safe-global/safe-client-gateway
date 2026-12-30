@@ -144,12 +144,13 @@ describe('LimitAddressesMapper', () => {
             safes: [safeAddress],
           });
 
-          const expectedLimitAddresses = await target.getLimitAddresses({
-            version,
-            chainId,
-            data,
-            to,
-          });
+          const { addresses: expectedLimitAddresses } =
+            await target.resolveTarget({
+              version,
+              chainId,
+              data,
+              to,
+            });
           expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
         });
 
@@ -168,7 +169,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -197,7 +198,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -252,12 +253,13 @@ describe('LimitAddressesMapper', () => {
             safes: [safeAddress],
           });
 
-          const expectedLimitAddresses = await target.getLimitAddresses({
-            version,
-            chainId,
-            data,
-            to,
-          });
+          const { addresses: expectedLimitAddresses } =
+            await target.resolveTarget({
+              version,
+              chainId,
+              data,
+              to,
+            });
           expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
         });
 
@@ -296,7 +298,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -333,7 +335,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -381,7 +383,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -430,7 +432,7 @@ describe('LimitAddressesMapper', () => {
           });
 
           await expect(
-            target.getLimitAddresses({
+            target.resolveTarget({
               version,
               chainId,
               data,
@@ -457,12 +459,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -476,12 +479,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -495,12 +499,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -514,12 +519,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -534,12 +540,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -554,12 +561,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -574,12 +582,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -594,12 +603,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -614,12 +624,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -634,12 +645,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -654,12 +666,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -674,12 +687,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -694,12 +708,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -713,12 +728,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to: safeAddress,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to: safeAddress,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -734,7 +750,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockRejectedValue(true);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -759,7 +775,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -786,7 +802,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -814,7 +830,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -837,7 +853,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -861,7 +877,7 @@ describe('LimitAddressesMapper', () => {
             );
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -883,12 +899,13 @@ describe('LimitAddressesMapper', () => {
         // Official mastercopy
         mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-        const expectedLimitAddresses = await target.getLimitAddresses({
-          version,
-          chainId,
-          data,
-          to: safeAddress,
-        });
+        const { addresses: expectedLimitAddresses } =
+          await target.resolveTarget({
+            version,
+            chainId,
+            data,
+            to: safeAddress,
+          });
         expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
 
         expect(SAFE_VERSIONS[chainId].includes(version)).toBe(false);
@@ -927,12 +944,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
 
@@ -961,7 +979,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -998,7 +1016,7 @@ describe('LimitAddressesMapper', () => {
             );
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -1036,7 +1054,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -1072,7 +1090,7 @@ describe('LimitAddressesMapper', () => {
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -1109,7 +1127,7 @@ describe('LimitAddressesMapper', () => {
         const to = faker.finance.ethereumAddress();
 
         await expect(
-          target.getLimitAddresses({
+          target.resolveTarget({
             version,
             chainId,
             data,
@@ -1157,12 +1175,13 @@ describe('LimitAddressesMapper', () => {
             // Official mastercopy
             mockSafeRepository.getSafe.mockResolvedValue(safe);
 
-            const expectedLimitAddresses = await target.getLimitAddresses({
-              version,
-              chainId,
-              data,
-              to,
-            });
+            const { addresses: expectedLimitAddresses } =
+              await target.resolveTarget({
+                version,
+                chainId,
+                data,
+                to,
+              });
             expect(expectedLimitAddresses).toStrictEqual([safeAddress]);
           });
         },
@@ -1194,7 +1213,7 @@ describe('LimitAddressesMapper', () => {
         mockSafeRepository.getSafe.mockResolvedValue(safe);
 
         await expect(
-          target.getLimitAddresses({
+          target.resolveTarget({
             version,
             chainId,
             data,
@@ -1238,12 +1257,13 @@ describe('LimitAddressesMapper', () => {
                 }),
               );
 
-              const expectedLimitAddresses = await target.getLimitAddresses({
-                version,
-                chainId,
-                data,
-                to: proxyFactory,
-              });
+              const { addresses: expectedLimitAddresses } =
+                await target.resolveTarget({
+                  version,
+                  chainId,
+                  data,
+                  to: proxyFactory,
+                });
               expect(expectedLimitAddresses).toStrictEqual(owners);
             });
 
@@ -1269,7 +1289,7 @@ describe('LimitAddressesMapper', () => {
               const to = getAddress(faker.finance.ethereumAddress());
 
               await expect(
-                target.getLimitAddresses({
+                target.resolveTarget({
                   version,
                   chainId,
                   data,
@@ -1307,12 +1327,13 @@ describe('LimitAddressesMapper', () => {
                 }),
               );
 
-              const expectedLimitAddresses = await target.getLimitAddresses({
-                version,
-                chainId,
-                data,
-                to: proxyFactory,
-              });
+              const { addresses: expectedLimitAddresses } =
+                await target.resolveTarget({
+                  version,
+                  chainId,
+                  data,
+                  to: proxyFactory,
+                });
               expect(expectedLimitAddresses).toStrictEqual(owners);
             });
 
@@ -1338,7 +1359,7 @@ describe('LimitAddressesMapper', () => {
               const to = getAddress(faker.finance.ethereumAddress());
 
               await expect(
-                target.getLimitAddresses({
+                target.resolveTarget({
                   version,
                   chainId,
                   data,
@@ -1372,7 +1393,7 @@ describe('LimitAddressesMapper', () => {
             );
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -1402,7 +1423,7 @@ describe('LimitAddressesMapper', () => {
             const to = getAddress(faker.finance.ethereumAddress());
 
             await expect(
-              target.getLimitAddresses({
+              target.resolveTarget({
                 version,
                 chainId,
                 data,
@@ -1430,7 +1451,7 @@ describe('LimitAddressesMapper', () => {
         mockSafeRepository.getSafe.mockResolvedValue(safe);
 
         await expect(
-          target.getLimitAddresses({
+          target.resolveTarget({
             version,
             chainId,
             data,
@@ -1493,7 +1514,7 @@ describe('LimitAddressesMapper', () => {
           .encode();
         const to = getAddress(faker.helpers.arrayElement(factoryAddresses));
 
-        const limitAddresses = await target.getLimitAddresses({
+        const { addresses: limitAddresses } = await target.resolveTarget({
           version,
           chainId,
           data,
@@ -1520,13 +1541,13 @@ describe('LimitAddressesMapper', () => {
           .encode();
         const to = getAddress(faker.helpers.arrayElement(factoryAddresses));
 
-        const first = await target.getLimitAddresses({
+        const { addresses: first } = await target.resolveTarget({
           version,
           chainId,
           data,
           to,
         });
-        const second = await target.getLimitAddresses({
+        const { addresses: second } = await target.resolveTarget({
           version,
           chainId,
           data,
@@ -1543,13 +1564,13 @@ describe('LimitAddressesMapper', () => {
         const dataA = createSignerEncoder().encode();
         const dataB = createSignerEncoder().encode();
 
-        const a = await target.getLimitAddresses({
+        const { addresses: a } = await target.resolveTarget({
           version,
           chainId,
           data: dataA,
           to,
         });
-        const b = await target.getLimitAddresses({
+        const { addresses: b } = await target.resolveTarget({
           version,
           chainId,
           data: dataB,
@@ -1564,7 +1585,9 @@ describe('LimitAddressesMapper', () => {
         const data = createSignerEncoder().encode();
         const to = getAddress(faker.helpers.arrayElement(factoryAddresses));
 
-        const [limitAddress] = await target.getLimitAddresses({
+        const {
+          addresses: [limitAddress],
+        } = await target.resolveTarget({
           version,
           chainId,
           data,
@@ -1581,7 +1604,7 @@ describe('LimitAddressesMapper', () => {
         const to = getAddress(faker.finance.ethereumAddress());
 
         await expect(
-          target.getLimitAddresses({
+          target.resolveTarget({
             version,
             chainId,
             data,
@@ -1600,7 +1623,7 @@ describe('LimitAddressesMapper', () => {
         const to = getAddress(faker.helpers.arrayElement(factoryAddresses));
 
         await expect(
-          target.getLimitAddresses({
+          target.resolveTarget({
             version,
             chainId,
             data: malformed,
@@ -1633,7 +1656,7 @@ describe('LimitAddressesMapper', () => {
       const to = getAddress(faker.finance.ethereumAddress());
 
       await expect(
-        target.getLimitAddresses({
+        target.resolveTarget({
           version,
           chainId: chainIdWithoutFactory,
           data,

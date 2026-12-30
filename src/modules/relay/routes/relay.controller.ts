@@ -12,15 +12,18 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiConflictResponse,
+  ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiTooManyRequestsResponse,
   ApiUnprocessableEntityResponse,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import type { Address, Hex } from 'viem';
 import { ChainIdSchema } from '#/modules/chains/domain/entities/schemas/chain-id.schema';
@@ -31,12 +34,14 @@ import { SafeTxHashMismatchExceptionFilter } from '#/modules/relay/domain/except
 import { GasPaymentOptionUnavailableResponse } from '#/modules/relay/routes/entities/gas-payment-option-unavailable-response.entity';
 import { RelayDto } from '#/modules/relay/routes/entities/relay.dto.entity';
 import { Relay } from '#/modules/relay/routes/entities/relay.entity';
+import { RelayAlreadyInProgressResponse } from '#/modules/relay/routes/entities/relay-already-in-progress-response.entity';
 import { RelayErrorResponse } from '#/modules/relay/routes/entities/relay-error-response.entity';
 import { RelayTaskStatus } from '#/modules/relay/routes/entities/relay-task-status.entity';
 import { RelaysRemaining } from '#/modules/relay/routes/entities/relays-remaining.entity';
 import { RelayDtoSchema } from '#/modules/relay/routes/entities/schemas/relay.dto.schema';
 import { RelayService } from '#/modules/relay/routes/relay.service';
 import { AddressSchema } from '#/validation/entities/schemas/address.schema';
+import { BooleanStringSchema } from '#/validation/entities/schemas/boolean-string.schema';
 import { HexSchema } from '#/validation/entities/schemas/hex.schema';
 import { OpaqueIdSchema } from '#/validation/entities/schemas/opaque-id.schema';
 import { ValidationPipe } from '#/validation/pipes/validation.pipe';
@@ -55,6 +60,7 @@ export class RelayController {
       'Relays a Safe transaction or Safe creation transaction using the relay service, which pays for gas fees. ' +
       'Supports execTransaction (Safe tx) and createProxyWithNonce (Safe creation) calldata. ' +
       'On relay-fee chains, safeTxHash is required and must match the hash derived on-chain from the submitted calldata. ' +
+      'A free relay of a call on an existing Safe is checked on-chain first, and returns SIMULATION_FAILED if it would revert, for example without valid owner signatures. ' +
       'On chains where pre-relay Tenderly simulation is enabled, an execTransaction is simulated before being submitted: ' +
       'a confirmed revert returns SIMULATION_FAILED, and an unreachable simulator returns INDETERMINATE_SIMULATION ' +
       '(retry with acceptUnverifiedSimulation=true to proceed anyway when the simulator is unreachable).',
@@ -82,17 +88,27 @@ export class RelayController {
     description:
       'Relay denied: safeTxHash missing, fee service rejected, or unofficial proxy factory',
   })
+  @ApiExtraModels(
+    GasPaymentOptionUnavailableResponse,
+    RelayAlreadyInProgressResponse,
+  )
   @ApiConflictResponse({
-    type: GasPaymentOptionUnavailableResponse,
     description:
-      'A transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer.',
+      'GAS_PAYMENT_OPTION_UNAVAILABLE: a transaction that refunds gas (`gasPrice` > 0) needs PAY_FROM_SAFE, which the chain does not offer. ' +
+      'RELAY_ALREADY_IN_PROGRESS: a free relay for the current nonce of the Safe, or a recovery of it, was submitted in the last minutes.',
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(GasPaymentOptionUnavailableResponse) },
+        { $ref: getSchemaPath(RelayAlreadyInProgressResponse) },
+      ],
+    },
   })
   @ApiUnprocessableEntityResponse({
     type: RelayErrorResponse,
     description:
       'Relay rejected. The consumers MUST branch on the `code` field; `message` is informational. ' +
       'Possible cases: safeTxHash does not match the transaction data, unrecognised transaction type, ' +
-      'SIMULATION_FAILED (Tenderly confirmed revert), or INDETERMINATE_SIMULATION (simulator unreachable; ' +
+      'SIMULATION_FAILED (the transaction would revert), or INDETERMINATE_SIMULATION (simulator unreachable; ' +
       'retry with `acceptUnverifiedSimulation=true` to proceed anyway).',
     schema: {
       examples: {
@@ -123,6 +139,9 @@ export class RelayController {
         },
       },
     },
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'The transaction could not be checked on-chain',
   })
   @ApiTooManyRequestsResponse({
     description: 'Relay limit reached for this Safe',
@@ -176,7 +195,8 @@ export class RelayController {
     summary: 'Get remaining relays',
     description:
       'Retrieves the free relays left for a specific Safe on the given chain: ' +
-      'the no-fee campaign quota where the chain lists NO_FEE_CAMPAIGN, otherwise the daily limit where it lists FREE_DAILY_LIMIT.',
+      'the no-fee campaign quota where the chain lists NO_FEE_CAMPAIGN, otherwise the daily limit where it lists FREE_DAILY_LIMIT. ' +
+      'Safe creations are counted separately, against each owner of the new Safe.',
   })
   @ApiParam({
     name: 'chainId',
@@ -187,13 +207,22 @@ export class RelayController {
   @ApiParam({
     name: 'safeAddress',
     type: 'string',
-    description: 'Safe contract address (0x prefixed hex string)',
+    description:
+      'Address of the Safe, or of an owner of a Safe to create (0x prefixed hex string)',
   })
   @ApiQuery({
     name: 'safeTxHash',
     required: false,
     description:
       'Safe transaction hash (0x prefixed hex string). Ignored; kept so existing clients do not break.',
+  })
+  @ApiQuery({
+    name: 'creation',
+    required: false,
+    type: Boolean,
+    description:
+      'Set to true for the free Safe creations left for an owner. ' +
+      'By default a Safe gets its transactions, and any other address its creations.',
   })
   @ApiOkResponse({
     type: RelaysRemaining,
@@ -211,11 +240,14 @@ export class RelayController {
     safeAddress: Address,
     @Query('safeTxHash', new ValidationPipe(HexSchema.optional()))
     safeTxHash?: Hex,
+    @Query('creation', new ValidationPipe(BooleanStringSchema.optional()))
+    isCreation?: boolean,
   ): Promise<RelaysRemaining> {
     return await this.relayService.getRelaysRemaining({
       chainId,
       safeAddress,
       safeTxHash,
+      isCreation,
     });
   }
 }
