@@ -9,6 +9,7 @@ import type { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import { firebaseNotificationBuilder } from '#/datasources/push-notifications-api/__tests__/firebase-notification.builder';
+import { UnregisteredTokenError } from '#/datasources/push-notifications-api/entities/unregistered-token.error';
 import { FirebaseCloudMessagingApiService } from '#/datasources/push-notifications-api/firebase-cloud-messaging-api.service';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -211,6 +212,61 @@ describe('FirebaseCloudMessagingApiService', () => {
     await expect(
       target.enqueueNotification(fcmToken, notification),
     ).rejects.toThrow(errorMessage);
+  });
+
+  describe('if Firebase answers 404', () => {
+    async function enqueueWithNotFound(details?: unknown): Promise<unknown> {
+      await fakeCacheService.hSet(
+        new CacheDir('firebase_oauth2_token', ''),
+        faker.string.alphanumeric(),
+        faker.number.int(),
+      );
+      mockNetworkService.post.mockRejectedValueOnce(
+        new NetworkResponseError(
+          new URL(pushNotificationsBaseUri),
+          { status: 404 } as Response,
+          {
+            error: {
+              code: 404,
+              message: 'Requested entity was not found.',
+              status: 'NOT_FOUND',
+              details,
+            },
+          },
+        ),
+      );
+      return target
+        .enqueueNotification(
+          faker.string.alphanumeric(),
+          firebaseNotificationBuilder().build(),
+        )
+        .catch((error: unknown) => error);
+    }
+
+    it('Should throw an UnregisteredTokenError if the token is unregistered', async () => {
+      const error = await enqueueWithNotFound([
+        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo' },
+        {
+          '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError',
+          errorCode: 'UNREGISTERED',
+        },
+      ]);
+
+      expect(error).toBeInstanceOf(UnregisteredTokenError);
+    });
+
+    // As for a wrong project, where every device would be deleted
+    it.each([
+      ['no details', undefined],
+      ['details that are not a list', { errorCode: 'UNREGISTERED' }],
+      ['another error code', [{ errorCode: 'SENDER_ID_MISMATCH' }]],
+      ['an empty detail', [null]],
+    ])('Should throw a plain error for %s', async (_, details) => {
+      const error = await enqueueWithNotFound(details);
+
+      expect(error).not.toBeInstanceOf(UnregisteredTokenError);
+      expect(error).toEqual(new Error('Requested entity was not found.'));
+    });
   });
 
   it('Should throw an error if JWT generation fails', async () => {

@@ -9,6 +9,7 @@ import { DataSource, type EntityManager, In, Repository } from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import type { MockedObject, MockInstance } from 'vitest';
 import { waitUntilBlockedBy } from '#/__tests__/util/wait-until-blocked-by';
+import type { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
 import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
@@ -16,6 +17,11 @@ import { CacheRouter } from '#/datasources/cache/cache.router';
 import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { DatabaseMigrator } from '#/datasources/db/v2/database-migrator.service';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
+import type { IJwtService } from '#/datasources/jwt/jwt.service.interface';
+import { NetworkResponseError } from '#/datasources/network/entities/network.error.entity';
+import type { INetworkService } from '#/datasources/network/network.service.interface';
+import { UnregisteredTokenError } from '#/datasources/push-notifications-api/entities/unregistered-token.error';
+import { FirebaseCloudMessagingApiService } from '#/datasources/push-notifications-api/firebase-cloud-messaging-api.service';
 import type { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
 import { type ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -594,6 +600,141 @@ describe('NotificationsRepositoryV2', () => {
         });
 
       expect(subscriptions).toHaveLength(0);
+    });
+  });
+
+  describe('unregistered tokens', () => {
+    async function subscribe(
+      deviceUuid: UUID,
+    ): Promise<UpsertSubscriptionsDto> {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+        .with('deviceUuid', deviceUuid)
+        .build();
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+        upsertSubscriptionsDto,
+      });
+      return upsertSubscriptionsDto;
+    }
+
+    function countDevices(deviceUuid: UUID): Promise<number> {
+      return dataSource
+        .getRepository(NotificationDevice)
+        .countBy({ device_uuid: deviceUuid });
+    }
+
+    it('should delete the device of a token that Firebase no longer knows', async () => {
+      const deviceUuid = fakeUuid();
+      const { cloudMessagingToken } = await subscribe(deviceUuid);
+      const firebaseCache = new FakeCacheService();
+      await firebaseCache.hSet(
+        CacheRouter.getFirebaseOAuth2TokenCacheDir(),
+        faker.string.alphanumeric(),
+        faker.number.int({ min: 60, max: 3_600 }),
+      );
+      const networkService = {
+        post: vi.fn().mockRejectedValue(
+          new NetworkResponseError(
+            new URL(faker.internet.url()),
+            { status: 404 } as Response,
+            {
+              error: {
+                code: 404,
+                message: 'NotRegistered',
+                status: 'NOT_FOUND',
+                details: [
+                  {
+                    '@type':
+                      'type.googleapis.com/google.firebase.fcm.v1.FcmError',
+                    errorCode: 'UNREGISTERED',
+                  },
+                ],
+              },
+            },
+          ),
+        ),
+      } as MockedObject<INetworkService>;
+      const target = new NotificationsRepositoryV2(
+        new FirebaseCloudMessagingApiService(
+          networkService,
+          { getOrThrow: vi.fn() } as MockedObject<IConfigurationService>,
+          firebaseCache,
+          {} as MockedObject<IJwtService>,
+        ),
+        mockLoggingService,
+        postgresDatabaseService,
+        mockConfigService,
+        cacheService,
+      );
+
+      await target.enqueueNotification({
+        token: cloudMessagingToken,
+        deviceUuid,
+        notification: {},
+      });
+
+      await expect(countDevices(deviceUuid)).resolves.toBe(0);
+    });
+
+    it('should keep a device that registered a new token before the old one was rejected', async () => {
+      const deviceUuid = fakeUuid();
+      const { cloudMessagingToken } = await subscribe(deviceUuid);
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockImplementationOnce(async () => {
+        await subscribe(deviceUuid);
+        throw new UnregisteredTokenError();
+      });
+
+      await notificationsRepositoryService.enqueueNotification({
+        token: cloudMessagingToken,
+        deviceUuid,
+        notification: {},
+      });
+
+      await expect(countDevices(deviceUuid)).resolves.toBe(1);
+    });
+
+    it('should keep a device that gets a new token while the delete waits for it', async ({
+      signal,
+    }) => {
+      const deviceUuid = fakeUuid();
+      const { cloudMessagingToken } = await subscribe(deviceUuid);
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(new UnregisteredTokenError());
+      const queryRunner = dataSource.createQueryRunner();
+      let sending: Promise<unknown> | undefined;
+      try {
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        await queryRunner.manager.update(
+          NotificationDevice,
+          { device_uuid: deviceUuid },
+          { cloud_messaging_token: faker.string.alphanumeric(32) },
+        );
+
+        sending = notificationsRepositoryService.enqueueNotification({
+          token: cloudMessagingToken,
+          deviceUuid,
+          notification: {},
+        });
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: sending,
+          signal,
+        });
+        await queryRunner.commitTransaction();
+      } finally {
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.rollbackTransaction();
+        }
+        await queryRunner.release();
+        await sending;
+      }
+
+      await expect(countDevices(deviceUuid)).resolves.toBe(1);
     });
   });
 

@@ -850,7 +850,7 @@ describe('PushNotificationService (Unit)', () => {
   describe('processDelivery', () => {
     it('should call enqueueNotification and return delivered: true', async () => {
       const data = pushNotificationDeliveryJobDataBuilder().build();
-      mockNotificationsRepository.enqueueNotification.mockResolvedValue();
+      mockNotificationsRepository.enqueueNotification.mockResolvedValue(true);
 
       const result = await service.processDelivery(data);
 
@@ -866,7 +866,7 @@ describe('PushNotificationService (Unit)', () => {
 
     it('should log structured delivery info on success', async () => {
       const data = pushNotificationDeliveryJobDataBuilder().build();
-      mockNotificationsRepository.enqueueNotification.mockResolvedValue();
+      mockNotificationsRepository.enqueueNotification.mockResolvedValue(true);
 
       await service.processDelivery(data);
 
@@ -877,6 +877,16 @@ describe('PushNotificationService (Unit)', () => {
         notificationType: data.notificationType,
         deviceUuid: data.deviceUuid,
       });
+    });
+
+    it('should not log a notification as sent if its token is unregistered', async () => {
+      const data = pushNotificationDeliveryJobDataBuilder().build();
+      mockNotificationsRepository.enqueueNotification.mockResolvedValue(false);
+
+      const result = await service.processDelivery(data);
+
+      expect(result).toEqual({ delivered: false });
+      expect(mockLoggingService.debug).not.toHaveBeenCalled();
     });
 
     it('should propagate transient errors for BullMQ retry', async () => {

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  NotFoundException,
+  UnauthorizedException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { IsNull } from 'typeorm';
 import { type Address, getAddress } from 'viem';
@@ -11,6 +15,7 @@ import { CacheRouter } from '#/datasources/cache/cache.router';
 import { mockEntityManager } from '#/datasources/db/v2/__tests__/entity-manager.mock';
 import { mockPostgresDatabaseService } from '#/datasources/db/v2/__tests__/postgresql-database.service.mock';
 import { mockRepository } from '#/datasources/db/v2/__tests__/repository.mock';
+import { UnregisteredTokenError } from '#/datasources/push-notifications-api/entities/unregistered-token.error';
 import type { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
 import { type ILoggingService } from '#/logging/logging.interface';
 import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
@@ -76,6 +81,100 @@ describe('NotificationsRepositoryV2', () => {
       mockConfigService,
       cacheService,
     );
+  });
+
+  describe('enqueueNotification()', () => {
+    const args = {
+      token: faker.string.alphanumeric(32),
+      deviceUuid: fakeUuid(),
+      notification: {},
+    };
+
+    beforeEach(() => {
+      mockEntityManager.getRepository.mockReturnValue(
+        notificationSubscriptionsRepository,
+      );
+    });
+
+    it('Should return true if the notification was sent', async () => {
+      await expect(
+        notificationsRepository.enqueueNotification(args),
+      ).resolves.toBe(true);
+
+      expect(mockEntityManager.findOne).not.toHaveBeenCalled();
+    });
+
+    it('Should delete the device only if it still has the unregistered token', async () => {
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(new UnregisteredTokenError());
+      mockEntityManager.findOne.mockResolvedValue({ id: 1 });
+
+      await expect(
+        notificationsRepository.enqueueNotification(args),
+      ).resolves.toBe(false);
+
+      expect(mockEntityManager.findOne).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        expect.objectContaining({
+          where: {
+            device_uuid: args.deviceUuid,
+            cloud_messaging_token: args.token,
+          },
+        }),
+      );
+      expect(mockEntityManager.delete).toHaveBeenCalledExactlyOnceWith(
+        NotificationDevice,
+        { id: 1 },
+      );
+      expect(mockLoggingService.info).toHaveBeenCalledExactlyOnceWith(
+        `Deleted device due to stale token ${args.deviceUuid}`,
+      );
+    });
+
+    it('Should not log an error if the device is gone or has a new token', async () => {
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(new UnregisteredTokenError());
+      mockEntityManager.findOne.mockResolvedValue(null);
+
+      await notificationsRepository.enqueueNotification(args);
+
+      expect(mockEntityManager.delete).not.toHaveBeenCalled();
+      expect(mockLoggingService.info).not.toHaveBeenCalled();
+      expect(mockLoggingService.error).not.toHaveBeenCalled();
+    });
+
+    it('Should log if the device cannot be deleted', async () => {
+      const error = new Error(faker.lorem.sentence());
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(new UnregisteredTokenError());
+      mockEntityManager.findOne.mockRejectedValueOnce(error);
+
+      await notificationsRepository.enqueueNotification(args);
+
+      expect(mockLoggingService.error).toHaveBeenCalledExactlyOnceWith(
+        `Failed to delete device with stale token ${args.deviceUuid}: ${error.message}`,
+      );
+    });
+
+    it('Should fail and keep the device for any other error', async () => {
+      const error = new Error(faker.lorem.sentence());
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(error);
+
+      await expect(
+        notificationsRepository.enqueueNotification(args),
+      ).rejects.toThrow(
+        new UnprocessableEntityException(
+          `Failed to enqueue notification, ${error}`,
+        ),
+      );
+
+      expect(mockEntityManager.findOne).not.toHaveBeenCalled();
+    });
   });
 
   describe('upsertSubscription()', () => {

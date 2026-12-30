@@ -10,11 +10,17 @@ import type { NotificationTypeResponseDto } from '#/modules/notifications/routes
 export const INotificationsRepositoryV2 = Symbol('INotificationsRepositoryV2');
 
 export interface INotificationsRepositoryV2 {
+  /**
+   * Sends a notification to a device. If its token is unregistered, the device
+   * is deleted instead.
+   *
+   * @returns whether the notification was sent
+   */
   enqueueNotification(args: {
     token: string;
     deviceUuid: UUID;
     notification: FirebaseNotification;
-  }): Promise<void>;
+  }): Promise<boolean>;
 
   upsertSubscriptions(args: {
     authPayload: AuthPayload;

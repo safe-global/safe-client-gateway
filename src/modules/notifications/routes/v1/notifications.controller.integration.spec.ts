@@ -323,6 +323,43 @@ describe('Notifications Controller', () => {
       },
     );
 
+    it.each([DeviceType.Android, DeviceType.Ios])(
+      'Should register a %s device that does not exist',
+      async (deviceType) => {
+        const registerDeviceDto = await buildUnsignedInputDto({
+          deviceType,
+          signatures: [],
+        });
+        notificationServiceV2.deleteDevice.mockRejectedValueOnce(
+          new NotFoundException(),
+        );
+
+        await request(app.getHttpServer())
+          .post('/v1/register/notifications')
+          .send(registerDeviceDto)
+          .expect(200);
+
+        expect(notificationServiceV2.upsertSubscriptions).toHaveBeenCalledTimes(
+          1,
+        );
+      },
+    );
+
+    it('Should not register a device if its previous owners cannot be deleted', async () => {
+      const registerDeviceDto = await buildUnsignedInputDto({
+        deviceType: DeviceType.Android,
+        signatures: [],
+      });
+      notificationServiceV2.deleteDevice.mockRejectedValueOnce(new Error());
+
+      await request(app.getHttpServer())
+        .post('/v1/register/notifications')
+        .send(registerDeviceDto)
+        .expect(500);
+
+      expect(notificationServiceV2.upsertSubscriptions).not.toHaveBeenCalled();
+    });
+
     it('Should keep the previous owners of a WEB device', async () => {
       const registerDeviceDto = await buildUnsignedInputDto({
         deviceType: DeviceType.Web,

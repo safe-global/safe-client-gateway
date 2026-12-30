@@ -182,24 +182,26 @@ export class PushNotificationService implements IPushNotificationService {
    * Transient errors propagate (BullMQ retries).
    *
    * @param data - The data for the push notification delivery job
-   * @returns A promise that resolves when the push notification is delivered
+   * @returns Whether it was delivered. It is not if the token is unregistered.
    */
   async processDelivery(
     data: PushNotificationDeliveryJobData,
   ): Promise<PushNotificationJobResponse> {
-    await this.notificationsRepository.enqueueNotification({
+    const delivered = await this.notificationsRepository.enqueueNotification({
       token: data.token,
       deviceUuid: data.deviceUuid,
       notification: data.notification,
     });
-    this.loggingService.debug({
-      type: LogType.NotificationSent,
-      chainId: data.chainId,
-      safeAddress: data.safeAddress,
-      notificationType: data.notificationType,
-      deviceUuid: data.deviceUuid,
-    });
-    return { delivered: true };
+    if (delivered) {
+      this.loggingService.debug({
+        type: LogType.NotificationSent,
+        chainId: data.chainId,
+        safeAddress: data.safeAddress,
+        notificationType: data.notificationType,
+        deviceUuid: data.deviceUuid,
+      });
+    }
+    return { delivered };
   }
 
   /**

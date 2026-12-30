@@ -242,7 +242,7 @@ describe('Push notification queue integration', () => {
 
   it('should notify the subscribers of the moment the job runs', async () => {
     const [unsubscribed, subscribed] = createSubscribers(2);
-    notificationsRepository.enqueueNotification.mockResolvedValue();
+    notificationsRepository.enqueueNotification.mockResolvedValue(true);
     notificationsRepository.getSubscribersBySafe
       .mockResolvedValueOnce([unsubscribed])
       .mockResolvedValue([subscribed]);
@@ -272,7 +272,7 @@ describe('Push notification queue integration', () => {
       const subs = createSubscribers(2);
 
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(subs);
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -343,7 +343,7 @@ describe('Push notification queue integration', () => {
         const subs = createSubscribers(1);
 
         notificationsRepository.getSubscribersBySafe.mockResolvedValue(subs);
-        notificationsRepository.enqueueNotification.mockResolvedValue();
+        notificationsRepository.enqueueNotification.mockResolvedValue(true);
         networkService.get.mockImplementation(({ url }) => {
           if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
             return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -506,7 +506,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -647,7 +647,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -875,7 +875,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1072,7 +1072,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1234,7 +1234,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url, networkRequest }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1378,7 +1378,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1408,7 +1408,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(subs);
       notificationsRepository.enqueueNotification
         .mockRejectedValueOnce(new Error('FCM service unavailable'))
-        .mockResolvedValue();
+        .mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1439,7 +1439,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(subs);
       notificationsRepository.enqueueNotification
         .mockRejectedValueOnce(new Error('Transient Redis error'))
-        .mockResolvedValue();
+        .mockResolvedValue(true);
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1498,7 +1498,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url, networkRequest }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1603,7 +1603,7 @@ describe('Push notification queue integration', () => {
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(
         subscribers,
       );
-      notificationsRepository.enqueueNotification.mockResolvedValue();
+      notificationsRepository.enqueueNotification.mockResolvedValue(true);
       networkService.get.mockImplementation(({ url, networkRequest }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
           return Promise.resolve({ data: rawify(chain), status: 200 });
@@ -1666,7 +1666,7 @@ describe('Push notification queue integration', () => {
     });
   });
 
-  describe('unregistered token behavior', () => {
+  describe('persistent failure', () => {
     it('should retry when enqueueNotification rejects persistently', async () => {
       const event = executedTransactionEventBuilder().build();
       currentChainId = event.chainId;
@@ -1675,7 +1675,7 @@ describe('Push notification queue integration', () => {
 
       notificationsRepository.getSubscribersBySafe.mockResolvedValue(subs);
       notificationsRepository.enqueueNotification.mockRejectedValue(
-        new Error('Requested entity was not found — UNREGISTERED'),
+        new Error(faker.lorem.sentence()),
       );
       networkService.get.mockImplementation(({ url }) => {
         if (url === `${safeConfigUrl}/api/v1/chains/${event.chainId}`) {
