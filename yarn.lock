@@ -4733,10 +4733,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"postgres@npm:4.1.1":
-  version: 4.1.1
-  resolution: "postgres@npm:4.1.1"
-  checksum: 10/4b5ae1ce6face9d5f2d97edabd271333ee35e6c93a7ba1176dfa0dd3ede1969f73505429f996ae29f4b7bd4449271658af4b1cf7ab69d102aa35f5218955cfa8
+"postgres@npm:4.3.0":
+  version: 4.3.0
+  resolution: "postgres@npm:4.3.0"
+  checksum: 10/3df050646aed40cc8ef0815d0f51ba3c775acc018ccdcea5fc741832881fd54b5aecfc26f5f30fda26059a723d58a5eb9289fb05e6888a10d3a4de52f097fd09
   languageName: node
   linkType: hard
 
@@ -5024,7 +5024,7 @@ __metadata:
     pg: "npm:8.23.1"
     pino: "npm:10.4.0"
     pino-pretty: "npm:13.2.0"
-    postgres: "npm:4.1.1"
+    postgres: "npm:4.3.0"
     redis: "npm:6.4.0"
     reflect-metadata: "npm:0.2.2"
     rxjs: "npm:7.8.2"
