@@ -200,8 +200,7 @@ The index rules, and the rest of this repo's migration conventions, live in `doc
 TypeORM entity classes live as `*.entity.db.ts` files under each module's `datasources/entities/` (e.g. `src/modules/users/datasources/entities/users.entity.db.ts`), and implement the corresponding domain type (`implements DomainUser`) rather than redeclaring its shape.
 Entities meant to be persisted extend a common `RowSchema` (`src/datasources/db/v2/entities/row.entity.ts`), which fixes the `id`/`createdAt`/`updatedAt` columns as database-managed, not application-managed.
 
-TypeORM's query cache is a separate Redis-backed cache from `CacheFirstDataSource` above (`db.orm.cache` in configuration, wired in `src/config/entities/postgres.config.ts`) and opt-in per query: a repository passes an explicit `cache: { id, milliseconds }` (e.g. `src/modules/notifications/domain/v2/notifications.repository.ts`), and that same repository is responsible for clearing that `id` with `cacheService.deleteByKey` after the commit of whichever write path invalidates it (see `docs/agents/database-and-migrations.md`).
-There is no automatic invalidation of ORM query-cache entries.
+Cache a query result through `ICacheService`, as `getSubscribersBySafe` in `src/modules/notifications/domain/v2/notifications.repository.ts` does: `hSetIfFresh` rejects a result read before a concurrent write cleared the entry. The repository that owns the table calls `deleteByKey` after the commit of every write.
 
 Database connection setup is deliberately explicit rather than implicit: `db.orm.manualInitialization` is `true`, so the app controls when the connection is established.
 The migrations table name defaults to `_migrations` (`db.orm.migrationsTableName`), not TypeORM's own default.

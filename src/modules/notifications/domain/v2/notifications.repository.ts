@@ -10,7 +10,14 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import get from 'lodash/get';
-import { type EntityManager, In, IsNull } from 'typeorm';
+import {
+  type EntityManager,
+  type FindOptionsWhere,
+  In,
+  IsNull,
+  Not,
+  type Repository,
+} from 'typeorm';
 import { type Address, getAddress } from 'viem';
 import { IConfigurationService } from '#/config/configuration.service.interface';
 import { CacheRouter } from '#/datasources/cache/cache.router';
@@ -31,8 +38,13 @@ import { NotificationDevice } from '#/modules/notifications/datasources/entities
 import { NotificationSubscription } from '#/modules/notifications/datasources/entities/notification-subscription.entity.db';
 import { NotificationSubscriptionNotificationType } from '#/modules/notifications/datasources/entities/notification-subscription-notification-type.entity.db';
 import { NotificationType } from '#/modules/notifications/datasources/entities/notification-type.entity.db';
+import {
+  type Subscriber,
+  SubscriberSchema,
+} from '#/modules/notifications/domain/v2/entities/subscriber.entity';
 import type { UpsertSubscriptionsDto } from '#/modules/notifications/domain/v2/entities/upsert-subscriptions.dto.entity';
 import { RepeatedClears } from '#/modules/notifications/domain/v2/helpers/repeated-clears.helper';
+import { toChainSafeAddress } from '#/modules/notifications/domain/v2/helpers/to-chain-safe-address.helper';
 import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
 import type { NotificationTypeResponseDto } from '#/modules/notifications/routes/v2/entities/notification-type-response.dto.entity';
 import type { ChainSafeAddress } from '#/modules/safe/domain/entities/chain-safe-address.entity';
@@ -68,6 +80,8 @@ export class NotificationsRepositoryV2
   static readonly UnregisteredErrorCode = 404;
   static readonly UnregisteredErrorStatus = 'UNREGISTERED';
 
+  private readonly subscribersTtlSeconds: number;
+  private readonly subscriberWriteWindowMilliseconds: number;
   private readonly clearWaitMilliseconds: number;
   private readonly repeatedClears: RepeatedClears;
 
@@ -83,6 +97,14 @@ export class NotificationsRepositoryV2
     @Inject(CacheService)
     private readonly cacheService: ICacheService,
   ) {
+    this.subscribersTtlSeconds =
+      this.configurationService.getOrThrow<number>(
+        'pushNotifications.getSubscribersBySafeTtlMilliseconds',
+      ) / 1_000;
+    this.subscriberWriteWindowMilliseconds =
+      this.configurationService.getOrThrow<number>(
+        'pushNotifications.subscriberWriteWindowMilliseconds',
+      );
     this.clearWaitMilliseconds = this.configurationService.getOrThrow<number>(
       'pushNotifications.clearSubscribersWaitMilliseconds',
     );
@@ -163,36 +185,60 @@ export class NotificationsRepositoryV2
   }): Promise<{
     deviceUuid: UUID;
   }> {
-    const deviceUuid = await this.changeSubscribers(
-      async (entityManager, changedSafes): Promise<UUID> => {
-        const device = await this.upsertDevice(entityManager, args);
-        await this.deletePreviousSubscriptions(entityManager, {
-          deviceId: device.id,
-          signerAddress: args.authPayload.signer_address,
-          upsertSubscriptionsDto: args.upsertSubscriptionsDto,
-        });
+    const { upsertSubscriptionsDto } = args;
+    const deviceUuid = upsertSubscriptionsDto.deviceUuid ?? crypto.randomUUID();
+    const safes = upsertSubscriptionsDto.safes.map(({ chainId, address }) => ({
+      chainId,
+      safeAddress: address,
+    }));
+    // A new token is used for every Safe the device is subscribed to
+    const safesWithOldToken = upsertSubscriptionsDto.deviceUuid
+      ? await this.getSafesByDevice(
+          await this.postgresDatabaseService.getRepository(
+            NotificationSubscription,
+          ),
+          {
+            device_uuid: deviceUuid,
+            cloud_messaging_token: Not(
+              upsertSubscriptionsDto.cloudMessagingToken,
+            ),
+          },
+        )
+      : [];
 
-        const subscriptions = await this.upsertSubscription(entityManager, {
-          ...args,
-          deviceId: device.id,
-        });
+    await this.changeSubscribers([...safes, ...safesWithOldToken], () =>
+      this.postgresDatabaseService.transaction(
+        async (
+          entityManager: EntityManager,
+        ): Promise<Array<ChainSafeAddress>> => {
+          const device = await this.upsertDevice(entityManager, {
+            deviceUuid,
+            upsertSubscriptionsDto,
+          });
+          await this.deletePreviousSubscriptions(entityManager, {
+            deviceId: device.id,
+            signerAddress: args.authPayload.signer_address,
+            upsertSubscriptionsDto,
+          });
 
-        await this.insertSubscriptionNotificationTypes(entityManager, {
-          subscriptions,
-          upsertSubscriptionsDto: args.upsertSubscriptionsDto,
-        });
+          const subscriptions = await this.upsertSubscription(entityManager, {
+            ...args,
+            deviceId: device.id,
+          });
 
-        changedSafes.push(
-          // A new token is used for every Safe the device is subscribed to
-          ...(device.isChanged
-            ? await this.getSafesByDevice(entityManager, device.id)
-            : args.upsertSubscriptionsDto.safes.map(({ chainId, address }) => ({
-                chainId,
-                safeAddress: address,
-              }))),
-        );
-        return device.device_uuid;
-      },
+          await this.insertSubscriptionNotificationTypes(entityManager, {
+            subscriptions,
+            upsertSubscriptionsDto,
+          });
+
+          return device.isChanged
+            ? this.getSafesByDevice(
+                entityManager.getRepository(NotificationSubscription),
+                { id: device.id },
+              )
+            : safes;
+        },
+      ),
     );
 
     return { deviceUuid };
@@ -200,20 +246,12 @@ export class NotificationsRepositoryV2
 
   private async upsertDevice(
     entityManager: EntityManager,
-    args: {
-      authPayload: AuthPayload;
-      upsertSubscriptionsDto: UpsertSubscriptionsDto;
-    },
-  ): Promise<
-    Pick<NotificationDevice, 'id' | 'device_uuid'> & { isChanged: boolean }
-  > {
-    const deviceUuid =
-      args.upsertSubscriptionsDto.deviceUuid ?? crypto.randomUUID();
-
+    args: { deviceUuid: UUID; upsertSubscriptionsDto: UpsertSubscriptionsDto },
+  ): Promise<Pick<NotificationDevice, 'id'> & { isChanged: boolean }> {
     const { raw: changedRows } = await entityManager.upsert(
       NotificationDevice,
       {
-        device_uuid: deviceUuid,
+        device_uuid: args.deviceUuid,
         device_type: args.upsertSubscriptionsDto.deviceType,
         cloud_messaging_token: args.upsertSubscriptionsDto.cloudMessagingToken,
       },
@@ -224,14 +262,10 @@ export class NotificationsRepositoryV2
     );
 
     const device = await entityManager.findOneOrFail(NotificationDevice, {
-      where: { device_uuid: deviceUuid },
+      where: { device_uuid: args.deviceUuid },
     });
 
-    return {
-      id: device.id,
-      device_uuid: deviceUuid,
-      isChanged: changedRows.length > 0,
-    };
+    return { id: device.id, isChanged: changedRows.length > 0 };
   }
 
   private async deletePreviousSubscriptions(
@@ -320,17 +354,14 @@ export class NotificationsRepositoryV2
   }
 
   private async getSafesByDevice(
-    entityManager: EntityManager,
-    deviceId: number,
+    repository: Repository<NotificationSubscription>,
+    device: FindOptionsWhere<NotificationDevice>,
   ): Promise<Array<ChainSafeAddress>> {
-    const subscriptions = await entityManager.find(NotificationSubscription, {
+    const subscriptions = await repository.find({
       select: { chain_id: true, safe_address: true },
-      where: { push_notification_device: { id: deviceId } },
+      where: { push_notification_device: device },
     });
-    return subscriptions.map((subscription) => ({
-      chainId: subscription.chain_id,
-      safeAddress: subscription.safe_address,
-    }));
+    return subscriptions.map(toChainSafeAddress);
   }
 
   private async insertSubscriptionNotificationTypes(
@@ -418,57 +449,67 @@ export class NotificationsRepositoryV2
     });
   }
 
+  /**
+   * Every chain event asks for the subscribers of its Safe, and most Safes
+   * have none, so the empty result is cached too. Each write to the
+   * subscriptions or devices of a Safe clears its entry.
+   */
   public async getSubscribersBySafe(args: {
     chainId: string;
     safeAddress: Address;
-  }): Promise<
-    Array<{
-      subscriber: Address | null;
-      deviceUuid: UUID;
-      cloudMessagingToken: string;
-    }>
-  > {
+  }): Promise<Array<Subscriber>> {
+    const cacheDir = CacheRouter.getNotificationSubscribersCacheDir(args);
+    const cached = await this.cacheService
+      .hGet(cacheDir)
+      .catch((error: unknown) => {
+        this.loggingService.debug(
+          `Failed to read cached subscribers, reading the database: ${asError(error).message}`,
+        );
+        return null;
+      });
+    if (cached !== null) {
+      const { data } = SubscriberSchema.array().safeParse(JSON.parse(cached));
+      if (data) {
+        return data;
+      }
+    }
+
+    const queryStartTimeMs = Date.now();
+    const subscribers = await this.findSubscribersBySafe(args);
+    await this.cacheService
+      .hSetIfFresh(
+        cacheDir,
+        JSON.stringify(subscribers),
+        this.subscribersTtlSeconds,
+        queryStartTimeMs,
+      )
+      // Logged by the cache service. The database answered, so go on.
+      .catch(() => false);
+    return subscribers;
+  }
+
+  private async findSubscribersBySafe(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): Promise<Array<Subscriber>> {
     const notificationSubscriptionRepository =
       await this.postgresDatabaseService.getRepository<NotificationSubscription>(
         NotificationSubscription,
       );
-
-    const cacheTtl = this.configurationService.getOrThrow<number>(
-      'pushNotifications.getSubscribersBySafeTtlMilliseconds',
-    );
-
-    const subscriptionsCacheKey = this.getSubscribersBySafeCacheKey({
-      chainId: args.chainId,
-      safeAddress: args.safeAddress,
-    });
     const subscriptions = await notificationSubscriptionRepository.find({
       where: {
         chain_id: args.chainId,
         safe_address: args.safeAddress,
       },
       relations: { push_notification_device: true },
-      cache: {
-        id: subscriptionsCacheKey,
-        milliseconds: cacheTtl,
-      },
     });
 
-    const output: Array<{
-      subscriber: Address | null;
-      deviceUuid: UUID;
-      cloudMessagingToken: string;
-    }> = [];
-
-    for (const subscription of subscriptions) {
-      output.push({
-        subscriber: subscription.signer_address,
-        deviceUuid: subscription.push_notification_device.device_uuid,
-        cloudMessagingToken:
-          subscription.push_notification_device.cloud_messaging_token,
-      });
-    }
-
-    return output;
+    return subscriptions.map((subscription) => ({
+      subscriber: subscription.signer_address,
+      deviceUuid: subscription.push_notification_device.device_uuid,
+      cloudMessagingToken:
+        subscription.push_notification_device.cloud_messaging_token,
+    }));
   }
 
   public async deleteSubscription(args: {
@@ -476,31 +517,38 @@ export class NotificationsRepositoryV2
     chainId: string;
     safeAddress: Address;
   }): Promise<void> {
-    await this.changeSubscribers(
-      async (entityManager, changedSafes): Promise<void> => {
-        const subscriptionRepository = entityManager.getRepository(
-          NotificationSubscription,
-        );
-        const subscription = await subscriptionRepository.findOne({
-          where: {
-            chain_id: args.chainId,
-            safe_address: args.safeAddress,
-            push_notification_device: {
-              device_uuid: args.deviceUuid,
+    const safes = await this.getSafesOfSubscriptions({
+      chain_id: args.chainId,
+      safe_address: args.safeAddress,
+      push_notification_device: { device_uuid: args.deviceUuid },
+    });
+
+    await this.changeSubscribers(safes, () =>
+      this.postgresDatabaseService.transaction(
+        async (
+          entityManager: EntityManager,
+        ): Promise<Array<ChainSafeAddress>> => {
+          const subscriptionRepository = entityManager.getRepository(
+            NotificationSubscription,
+          );
+          const subscription = await subscriptionRepository.findOne({
+            where: {
+              chain_id: args.chainId,
+              safe_address: args.safeAddress,
+              push_notification_device: {
+                device_uuid: args.deviceUuid,
+              },
             },
-          },
-        });
+          });
 
-        if (!subscription) {
-          throw new NotFoundException('No Subscription Found!');
-        }
+          if (!subscription) {
+            throw new NotFoundException('No Subscription Found!');
+          }
 
-        await subscriptionRepository.remove(subscription);
-        changedSafes.push({
-          chainId: args.chainId,
-          safeAddress: args.safeAddress,
-        });
-      },
+          await subscriptionRepository.remove(subscription);
+          return [args];
+        },
+      ),
     );
   }
 
@@ -533,107 +581,130 @@ export class NotificationsRepositoryV2
           };
     });
 
-    await this.changeSubscribers(
-      async (entityManager, changedSafes): Promise<void> => {
-        const subscriptionRepository = entityManager.getRepository(
-          NotificationSubscription,
-        );
-        const subscriptions = await subscriptionRepository.find({
-          where: whereConditions,
-        });
+    const safes = await this.getSafesOfSubscriptions(whereConditions);
 
-        if (!subscriptions.length) {
-          throw new NotFoundException('No Subscription Found!');
-        }
+    await this.changeSubscribers(safes, () =>
+      this.postgresDatabaseService.transaction(
+        async (
+          entityManager: EntityManager,
+        ): Promise<Array<ChainSafeAddress>> => {
+          const subscriptionRepository = entityManager.getRepository(
+            NotificationSubscription,
+          );
+          const subscriptions = await subscriptionRepository.find({
+            where: whereConditions,
+          });
 
-        await subscriptionRepository.remove(subscriptions);
-        changedSafes.push(
-          ...subscriptions.map((subscription) => ({
-            chainId: subscription.chain_id,
-            safeAddress: subscription.safe_address,
-          })),
-        );
-      },
+          if (!subscriptions.length) {
+            throw new NotFoundException('No Subscription Found!');
+          }
+
+          await subscriptionRepository.remove(subscriptions);
+          return subscriptions.map(toChainSafeAddress);
+        },
+      ),
     );
+  }
+
+  /** Empty if there is nothing to delete, so that no cache is cleared. */
+  private async getSafesOfSubscriptions(
+    where:
+      | FindOptionsWhere<NotificationSubscription>
+      | Array<FindOptionsWhere<NotificationSubscription>>,
+  ): Promise<Array<ChainSafeAddress>> {
+    const repository = await this.postgresDatabaseService.getRepository(
+      NotificationSubscription,
+    );
+    const subscriptions = await repository.find({
+      select: { chain_id: true, safe_address: true },
+      where,
+    });
+    return subscriptions.map(toChainSafeAddress);
   }
 
   public async deleteDevice(deviceUuid: UUID): Promise<void> {
-    await this.changeSubscribers(
-      async (entityManager, changedSafes): Promise<void> => {
-        // Locked, so that no Safe is added after they are listed
-        const device = await entityManager.findOne(NotificationDevice, {
-          select: { id: true },
-          where: { device_uuid: deviceUuid },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!device) {
-          throw new NotFoundException('No Device Found!');
-        }
-        changedSafes.push(
-          ...(await this.getSafesByDevice(entityManager, device.id)),
-        );
-        await entityManager.delete(NotificationDevice, { id: device.id });
-      },
-    );
-  }
+    const safes = await this.getSafesOfSubscriptions({
+      push_notification_device: { device_uuid: deviceUuid },
+    });
 
-  private getSubscribersBySafeCacheKey(args: {
-    chainId: string;
-    safeAddress: Address;
-  }): string {
-    return CacheRouter.getOrnCacheKey(
-      'getSubscribersBySafe',
-      args.chainId,
-      args.safeAddress,
+    await this.changeSubscribers(safes, () =>
+      this.postgresDatabaseService.transaction(
+        async (
+          entityManager: EntityManager,
+        ): Promise<Array<ChainSafeAddress>> => {
+          // Locked, so that no Safe is added after they are listed
+          const device = await entityManager.findOne(NotificationDevice, {
+            select: { id: true },
+            where: { device_uuid: deviceUuid },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (!device) {
+            throw new NotFoundException('No Device Found!');
+          }
+          const changedSafes = await this.getSafesByDevice(
+            entityManager.getRepository(NotificationSubscription),
+            { id: device.id },
+          );
+          await entityManager.delete(NotificationDevice, { id: device.id });
+          return changedSafes;
+        },
+      ),
     );
   }
 
   /**
-   * Runs {@link change} in a transaction and then clears the Safes that it adds
-   * to `changedSafes`. After the commit: until then a reader can cache the
-   * previous rows. Also when it fails, as a commit without an answer can be stored.
+   * Runs a change to the subscribers of {@link safes} and clears their cache.
+   * Redis cannot fail the change: a clear that fails is repeated in the
+   * background.
+   *
+   * @param change - returns the Safes that it changed. They can be more than
+   * {@link safes} if one was added at the same moment.
    */
-  private async changeSubscribers<T>(
-    change: (
-      entityManager: EntityManager,
-      changedSafes: Array<ChainSafeAddress>,
-    ) => Promise<T>,
-  ): Promise<T> {
-    const changedSafes: Array<ChainSafeAddress> = [];
+  private async changeSubscribers(
+    safes: ReadonlyArray<ChainSafeAddress>,
+    change: () => Promise<ReadonlyArray<ChainSafeAddress>>,
+  ): Promise<void> {
+    // Keeps previous subscribers out of the cache also if this instance stops
+    // between the commit and the clear after it.
+    await this.waitForCache(
+      Promise.allSettled(
+        this.getCacheKeys(safes).map((key) =>
+          this.cacheService.deleteByKey(
+            key,
+            this.subscriberWriteWindowMilliseconds,
+          ),
+        ),
+      ),
+    );
+    let changedSafes = safes;
     try {
-      return await this.postgresDatabaseService.transaction((entityManager) =>
-        change(entityManager, changedSafes),
-      );
+      changedSafes = await change();
     } finally {
-      await this.clearSubscribers(changedSafes);
+      // Also when it fails, as a commit without an answer can be stored
+      await this.waitForCache(
+        this.repeatedClears.run(this.getCacheKeys(changedSafes)),
+      );
     }
   }
 
-  /**
-   * Never throws, as the change is already stored. If the cache does not answer,
-   * the caller goes on and the clears are repeated in the background.
-   */
-  private async clearSubscribers(
-    safes: ReadonlyArray<ChainSafeAddress>,
-  ): Promise<void> {
-    const keys = safes.flatMap((safe) => {
-      const { chainId } = safe;
+  private getCacheKeys(safes: ReadonlyArray<ChainSafeAddress>): Array<string> {
+    const keys = safes.flatMap(({ chainId, safeAddress }) => {
       // Rows and events have the checksummed address, a request may not
-      const safeAddress = getAddress(safe.safeAddress);
+      const address = getAddress(safeAddress);
       return [
-        this.getSubscribersBySafeCacheKey({ chainId, safeAddress }),
-        // The next release reads the subscribers from this key. Clearing it from
-        // now on keeps it correct while instances of both releases run.
         CacheRouter.getNotificationSubscribersCacheKey({
           chainId,
-          safeAddress,
+          safeAddress: address,
         }),
+        // Read by the previous release while both run, and after a rollback
+        CacheRouter.getOrnCacheKey('getSubscribersBySafe', chainId, address),
       ];
     });
-    await this.waitForCache(this.repeatedClears.run(keys));
+    return [...new Set(keys)];
   }
 
-  private async waitForCache(work: Promise<void>): Promise<void> {
+  /** Goes on without the cache if it does not answer in time. */
+  private async waitForCache(work: Promise<unknown>): Promise<void> {
     await Promise.race([
       work,
       setTimeout(this.clearWaitMilliseconds, undefined, { ref: false }),

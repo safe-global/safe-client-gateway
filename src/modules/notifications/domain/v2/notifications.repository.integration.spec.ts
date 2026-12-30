@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import type { UUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 import { faker } from '@faker-js/faker';
 import { NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { DataSource, type EntityManager, In } from 'typeorm';
+import { DataSource, type EntityManager, In, Repository } from 'typeorm';
 import { type Address, getAddress } from 'viem';
-import type { MockedObject } from 'vitest';
-import { redisClientFactory } from '#/__tests__/redis-client.factory';
+import type { MockedObject, MockInstance } from 'vitest';
 import { waitUntilBlockedBy } from '#/__tests__/util/wait-until-blocked-by';
-import type { IConfigurationService } from '#/config/configuration.service.interface';
 import configuration from '#/config/entities/__tests__/configuration';
 import { postgresConfig } from '#/config/entities/postgres.config';
-import type { RedisClientType } from '#/datasources/cache/cache.module';
+import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.service';
 import { CacheRouter } from '#/datasources/cache/cache.router';
-import { RedisCacheService } from '#/datasources/cache/redis.cache.service';
+import type { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { DatabaseMigrator } from '#/datasources/db/v2/database-migrator.service';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import type { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
@@ -30,11 +29,8 @@ import { deleteAllSubscriptionsDtoBuilder } from '#/modules/notifications/domain
 import { NotificationType as NotificationTypeEnum } from '#/modules/notifications/domain/v2/entities/notification.entity';
 import type { UpsertSubscriptionsDto } from '#/modules/notifications/domain/v2/entities/upsert-subscriptions.dto.entity';
 import { NotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository';
-import type { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/notifications.repository.interface';
 import { upsertSubscriptionsDtoBuilder } from '#/modules/notifications/routes/v2/entities/__tests__/upsert-subscriptions.dto.builder';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
-
-type SubscribedSafe = UpsertSubscriptionsDto['safes'][number];
 
 describe('NotificationsRepositoryV2', () => {
   const mockLoggingService = {
@@ -46,6 +42,8 @@ describe('NotificationsRepositoryV2', () => {
   const mockPushNotificationsApi: IPushNotificationsApi = {
     enqueueNotification: vi.fn(),
   };
+  // Longer than any change in these tests, and short enough to wait for
+  const writeWindowMilliseconds = 200;
   const mockConfigService = {
     getOrThrow: vi.fn().mockImplementation((key: string) => {
       if (key === 'db.migrator.numberOfRetries') {
@@ -54,62 +52,35 @@ describe('NotificationsRepositoryV2', () => {
       if (key === 'db.migrator.retryAfterMs') {
         return config.db.migrator.retryAfterMs;
       }
-      if (key === 'db.orm.cache.socket.host') {
-        return config.redis.host;
-      }
-      if (key === 'db.orm.cache.socket.port') {
-        return config.redis.port;
-      }
-      if (key.startsWith('expirationTimeInSeconds.')) {
-        return 60;
-      }
-      if (key === 'pushNotifications.clearSubscribersGiveUpAfterMilliseconds') {
-        return 60_000;
-      }
-      if (key === 'pushNotifications.clearSubscribersWaitMilliseconds') {
-        return 200;
-      }
-      if (key === 'pushNotifications.clearSubscribersRetryDelayMilliseconds') {
-        return 1;
-      }
       if (key === 'pushNotifications.getSubscribersBySafeTtlMilliseconds') {
         return faker.number.int({
           min: 10000,
           max: 70000,
         });
       }
+      if (key === 'pushNotifications.clearSubscribersGiveUpAfterMilliseconds') {
+        return 60_000;
+      }
+      if (key === 'pushNotifications.clearSubscribersWaitMilliseconds') {
+        return 100;
+      }
+      if (key === 'pushNotifications.clearSubscribersRetryDelayMilliseconds') {
+        return 20;
+      }
+      if (key === 'pushNotifications.subscriberWriteWindowMilliseconds') {
+        return writeWindowMilliseconds;
+      }
     }),
   } as MockedObject<ConfigService>;
-  // The same Redis as TypeORM's query cache
-  let redisClient: RedisClientType;
-  let cacheService: RedisCacheService;
   const config = configuration();
   const testDatabaseName = faker.string.alpha({ length: 10, casing: 'lower' });
-  const QUERY_CACHE_DURATION = mockConfigService.getOrThrow(
-    'pushNotifications.getSubscribersBySafeTtlMilliseconds',
-  );
+  const cacheService = new FakeCacheService();
   const dataSource = new DataSource({
     ...postgresConfig({
       ...config.db.connection.postgres,
       type: 'postgres',
       database: testDatabaseName,
     }),
-    cache: {
-      type: 'redis',
-      options: {
-        socket: {
-          host: config.redis.host,
-          port: config.redis.port,
-        },
-        password: config.redis.pass,
-        username: config.redis.user,
-      },
-      duration: QUERY_CACHE_DURATION,
-      /**
-       * @todo Fix the underlying issue with the Redis client shutting down
-       */
-      ignoreErrors: true,
-    },
     synchronize: true,
     migrationsTableName: config.db.orm.migrationsTableName,
     entities: [
@@ -120,7 +91,7 @@ describe('NotificationsRepositoryV2', () => {
     ],
   });
   let postgresDatabaseService: PostgresDatabaseService;
-  let notificationsRepositoryService: INotificationsRepositoryV2;
+  let notificationsRepositoryService: NotificationsRepositoryV2;
 
   /**
    * Creates a new database specifically for testing purposes.
@@ -235,13 +206,6 @@ describe('NotificationsRepositoryV2', () => {
     postgresDatabaseService = await createDatabaseConnection();
     await migrateDatabase(postgresDatabaseService);
 
-    redisClient = await redisClientFactory();
-    cacheService = new RedisCacheService(
-      redisClient,
-      mockLoggingService,
-      mockConfigService,
-      '',
-    );
     notificationsRepositoryService = new NotificationsRepositoryV2(
       mockPushNotificationsApi,
       mockLoggingService,
@@ -254,7 +218,6 @@ describe('NotificationsRepositoryV2', () => {
   afterAll(async () => {
     await postgresDatabaseService.getDataSource().dropDatabase();
     await postgresDatabaseService.destroyDatabaseConnection();
-    await redisClient.quit();
   });
 
   beforeEach(async () => {
@@ -262,362 +225,64 @@ describe('NotificationsRepositoryV2', () => {
     vi.restoreAllMocks();
 
     await truncateTables();
+    cacheService.clear();
   });
 
-  function getNextCacheKey(safe: SubscribedSafe): string {
-    return CacheRouter.getNotificationSubscribersCacheKey({
+  type ChainSafe = Pick<
+    UpsertSubscriptionsDto['safes'][number],
+    'chainId' | 'address'
+  >;
+
+  function getPreviousReleaseKey(safe: ChainSafe): string {
+    return CacheRouter.getOrnCacheKey(
+      'getSubscribersBySafe',
+      safe.chainId,
+      safe.address,
+    );
+  }
+
+  function getCacheDir(safe: ChainSafe): CacheDir {
+    return CacheRouter.getNotificationSubscribersCacheDir({
       chainId: safe.chainId,
       safeAddress: safe.address,
     });
   }
 
-  function countSubscriptions(safe: SubscribedSafe): Promise<number> {
-    return dataSource.getRepository(NotificationSubscription).countBy({
-      chain_id: safe.chainId,
-      safe_address: safe.address,
-    });
-  }
-
-  describe('the cache key of the next release', () => {
-    async function subscribe(): Promise<{
-      deviceUuid: UUID;
-      safe: SubscribedSafe;
-    }> {
-      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
-      await notificationsRepositoryService.upsertSubscriptions({
-        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
-        upsertSubscriptionsDto,
-      });
-      return {
-        deviceUuid: upsertSubscriptionsDto.deviceUuid as UUID,
-        safe: upsertSubscriptionsDto.safes[0],
-      };
-    }
-
-    describe.each([
-      [
-        'deleteSubscription',
-        (deviceUuid: UUID, safe: SubscribedSafe): Promise<void> =>
-          notificationsRepositoryService.deleteSubscription({
-            deviceUuid,
+  // Repeats the read until the write window of the setup is over
+  async function cacheSubscribers(safes: Array<ChainSafe>): Promise<void> {
+    for (const safe of safes) {
+      await vi.waitFor(
+        async () => {
+          await notificationsRepositoryService.getSubscribersBySafe({
             chainId: safe.chainId,
             safeAddress: safe.address,
-          }),
-      ],
-      [
-        'deleteAllSubscriptions',
-        (deviceUuid: UUID, safe: SubscribedSafe): Promise<void> =>
-          notificationsRepositoryService.deleteAllSubscriptions({
-            subscriptions: [
-              { deviceUuid, chainId: safe.chainId, safeAddress: safe.address },
-            ],
-          }),
-      ],
-      [
-        'deleteDevice',
-        (deviceUuid: UUID): Promise<void> =>
-          notificationsRepositoryService.deleteDevice(deviceUuid),
-      ],
-    ])('%s', (_, remove) => {
-      it('clears it after its rows are gone', async () => {
-        const { deviceUuid, safe } = await subscribe();
-        const rowsAtClear: Array<number> = [];
-        vi.spyOn(cacheService, 'deleteByKey').mockImplementation(
-          async (key) => {
-            if (key === getNextCacheKey(safe)) {
-              rowsAtClear.push(await countSubscriptions(safe));
-            }
-            return 1;
-          },
-        );
-
-        await remove(deviceUuid, safe);
-
-        expect(rowsAtClear).toEqual([0]);
-      });
-
-      it('clears it when the commit is stored but not answered', async () => {
-        const { deviceUuid, safe } = await subscribe();
-        const error = new Error(faker.lorem.sentence());
-        const transaction = dataSource.transaction.bind(dataSource);
-        vi.spyOn(postgresDatabaseService, 'transaction').mockImplementation(
-          async (change) => {
-            await transaction(change);
-            throw error;
-          },
-        );
-        const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-
-        await expect(remove(deviceUuid, safe)).rejects.toThrow(error);
-
-        expect(deleteByKey).toHaveBeenCalledWith(getNextCacheKey(safe));
-      });
-    });
-
-    it('is cleared by upsertSubscriptions once the rows are committed', async () => {
-      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
-      const [safe] = upsertSubscriptionsDto.safes;
-      const rowsAtClear: Array<number> = [];
-      vi.spyOn(cacheService, 'deleteByKey').mockImplementation(async (key) => {
-        if (key === getNextCacheKey(safe)) {
-          rowsAtClear.push(await countSubscriptions(safe));
-        }
-        return 1;
-      });
-
-      await notificationsRepositoryService.upsertSubscriptions({
-        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
-        upsertSubscriptionsDto,
-      });
-
-      expect(rowsAtClear.at(-1)).toBe(1);
-    });
-
-    it.each([
-      ['clears', 'a new', true],
-      ['does not clear', 'the same', false],
-    ])(
-      '%s the other Safes of a device that registers %s token',
-      async (_, __, isNewToken) => {
-        const authPayload = new AuthPayload(
-          siweAuthPayloadDtoBuilder().build(),
-        );
-        const previous = upsertSubscriptionsDtoBuilder()
-          .with(
-            'safes',
-            faker.helpers.multiple(
-              () => upsertSubscriptionsDtoBuilder().build().safes[0],
-              { count: 2 },
-            ),
-          )
-          .build();
-        const next = upsertSubscriptionsDtoBuilder()
-          .with('deviceUuid', previous.deviceUuid)
-          .with('deviceType', previous.deviceType)
-          .build();
-        if (!isNewToken) {
-          next.cloudMessagingToken = previous.cloudMessagingToken;
-        }
-        await notificationsRepositoryService.upsertSubscriptions({
-          authPayload,
-          upsertSubscriptionsDto: previous,
-        });
-        const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-
-        await notificationsRepositoryService.upsertSubscriptions({
-          authPayload,
-          upsertSubscriptionsDto: next,
-        });
-
-        const cleared = deleteByKey.mock.calls.map(([key]) => key);
-        for (const safe of previous.safes) {
-          expect(cleared.includes(getNextCacheKey(safe))).toBe(isNewToken);
-        }
-        expect(cleared).toContain(getNextCacheKey(next.safes[0]));
-      },
-    );
-  });
-
-  describe('clearing the cached subscribers', () => {
-    const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
-
-    function getQueryCacheKey(safe: SubscribedSafe): string {
-      return CacheRouter.getOrnCacheKey(
-        'getSubscribersBySafe',
-        safe.chainId,
-        safe.address,
-      );
-    }
-
-    async function subscribe(): Promise<UpsertSubscriptionsDto> {
-      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
-        .with('safes', [upsertSubscriptionsDtoBuilder().build().safes[0]])
-        .build();
-      await notificationsRepositoryService.upsertSubscriptions({
-        authPayload,
-        upsertSubscriptionsDto,
-      });
-      return upsertSubscriptionsDto;
-    }
-
-    describe.each([
-      [
-        'upsertSubscriptions',
-        (dto: UpsertSubscriptionsDto): Promise<unknown> =>
-          notificationsRepositoryService.upsertSubscriptions({
-            authPayload,
-            upsertSubscriptionsDto: {
-              ...dto,
-              cloudMessagingToken: faker.string.alphanumeric(),
-            },
-          }),
-      ],
-      [
-        'deleteDevice',
-        ({ deviceUuid }: UpsertSubscriptionsDto): Promise<unknown> =>
-          notificationsRepositoryService.deleteDevice(deviceUuid as UUID),
-      ],
-    ])('%s while Redis fails', (_, change) => {
-      it('should succeed and repeat the clears until they succeed', async () => {
-        const registered = await subscribe();
-        const [safe] = registered.safes;
-        const deleteByKey = cacheService.deleteByKey.bind(cacheService);
-        const spy = vi
-          .spyOn(cacheService, 'deleteByKey')
-          .mockRejectedValue(new Error(faker.lorem.sentence()));
-
-        await change(registered);
-        const cleared: Array<string> = [];
-        spy.mockImplementation((key) => {
-          cleared.push(key);
-          return deleteByKey(key);
-        });
-
-        await vi.waitFor(() =>
-          expect(cleared.toSorted()).toEqual(
-            [getQueryCacheKey(safe), getNextCacheKey(safe)].toSorted(),
-          ),
-        );
-      });
-
-      it('should not wait for a clear that takes too long', async () => {
-        const registered = await subscribe();
-        const deleteByKey = vi
-          .spyOn(cacheService, 'deleteByKey')
-          .mockReturnValue(new Promise(() => {}));
-
-        await expect(change(registered)).resolves.not.toThrow();
-
-        expect(deleteByKey).toHaveBeenCalledTimes(2);
-      });
-
-      it('should clear a last time when the instance stops', async () => {
-        const repository = new NotificationsRepositoryV2(
-          mockPushNotificationsApi,
-          mockLoggingService,
-          postgresDatabaseService,
-          {
-            getOrThrow: (key: string) =>
-              key === 'pushNotifications.clearSubscribersRetryDelayMilliseconds'
-                ? 60_000
-                : mockConfigService.getOrThrow(key),
-          } as unknown as IConfigurationService,
-          cacheService,
-        );
-        const registered = await subscribe();
-        const deleteByKey = vi
-          .spyOn(cacheService, 'deleteByKey')
-          .mockRejectedValue(new Error(faker.lorem.sentence()));
-        await repository.deleteDevice(registered.deviceUuid as UUID);
-        deleteByKey.mockReset().mockResolvedValue(1);
-
-        await repository.onApplicationShutdown();
-
-        expect(deleteByKey).toHaveBeenCalledTimes(2);
-      });
-    });
-
-    it('should clear a Safe that is added to a device while it is deleted', async ({
-      signal,
-    }) => {
-      const { deviceUuid } = await subscribe();
-      const [added] = upsertSubscriptionsDtoBuilder().build().safes;
-      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-      const queryRunner = dataSource.createQueryRunner();
-      let deletion: Promise<void> | undefined;
-      try {
-        await queryRunner.connect();
-        await queryRunner.startTransaction();
-        const device = await queryRunner.manager.findOneOrFail(
-          NotificationDevice,
-          {
-            where: { device_uuid: deviceUuid as UUID },
-            lock: { mode: 'pessimistic_write' },
-          },
-        );
-        await queryRunner.manager.insert(NotificationSubscription, {
-          chain_id: added.chainId,
-          safe_address: added.address,
-          signer_address: null,
-          push_notification_device: device,
-        });
-
-        deletion = notificationsRepositoryService.deleteDevice(
-          deviceUuid as UUID,
-        );
-        await waitUntilBlockedBy({
-          dataSource,
-          holder: queryRunner,
-          call: deletion,
-          signal,
-        });
-        await queryRunner.commitTransaction();
-      } finally {
-        if (queryRunner.isTransactionActive) {
-          await queryRunner.rollbackTransaction();
-        }
-        await queryRunner.release();
-        await deletion;
-      }
-
-      expect(deleteByKey).toHaveBeenCalledWith(getNextCacheKey(added));
-    });
-
-    it('should clear the keys of the checksummed address', async () => {
-      const upsertSubscriptionsDto = await subscribe();
-      const [safe] = upsertSubscriptionsDtoBuilder().build().safes;
-      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-
-      // With the same token, so the addresses are those of the request
-      await notificationsRepositoryService.upsertSubscriptions({
-        authPayload,
-        upsertSubscriptionsDto: {
-          ...upsertSubscriptionsDto,
-          safes: [{ ...safe, address: safe.address.toLowerCase() as Address }],
+          });
+          expect(await cacheService.hGet(getCacheDir(safe))).not.toBeNull();
         },
-      });
-
-      expect(deleteByKey.mock.calls).toEqual([
-        [getQueryCacheKey(safe)],
-        [getNextCacheKey(safe)],
-      ]);
-    });
-
-    it('should clear a Safe with several signers on the device once', async () => {
-      const upsertSubscriptionsDto = await subscribe();
-      const [safe] = upsertSubscriptionsDto.safes;
-      await notificationsRepositoryService.upsertSubscriptions({
-        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
-        upsertSubscriptionsDto,
-      });
-      await expect(countSubscriptions(safe)).resolves.toBe(2);
-      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-
-      await notificationsRepositoryService.deleteDevice(
-        upsertSubscriptionsDto.deviceUuid as UUID,
+        { interval: 1 },
       );
+    }
+  }
 
-      expect(deleteByKey.mock.calls).toEqual([
-        [getQueryCacheKey(safe)],
-        [getNextCacheKey(safe)],
-      ]);
-    });
+  function failToClear(safe: ChainSafe, error: Error): MockInstance {
+    const deleteByKey = cacheService.deleteByKey.bind(cacheService);
+    return vi
+      .spyOn(cacheService, 'deleteByKey')
+      .mockImplementation((...args) =>
+        args[0] === getCacheDir(safe).key
+          ? Promise.reject(error)
+          : deleteByKey(...args),
+      );
+  }
 
-    it('should register a device without Safes', async () => {
-      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
-        .with('safes', [])
-        .build();
-      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
-
-      await expect(
-        notificationsRepositoryService.upsertSubscriptions({
-          authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
-          upsertSubscriptionsDto,
-        }),
-      ).resolves.toEqual({ deviceUuid: upsertSubscriptionsDto.deviceUuid });
-      expect(deleteByKey).not.toHaveBeenCalled();
-    });
-  });
+  async function getCachedSafes(
+    safes: Array<ChainSafe>,
+  ): Promise<Array<ChainSafe>> {
+    const cached = await Promise.all(
+      safes.map((safe) => cacheService.hGet(getCacheDir(safe))),
+    );
+    return safes.filter((_, i) => cached[i] !== null);
+  }
 
   describe('upsertSubscription()', () => {
     it('Should insert a new device when upserting a subscription', async () => {
@@ -651,44 +316,15 @@ describe('NotificationsRepositoryV2', () => {
         authPayload,
         upsertSubscriptionsDto,
       });
-      const cacheKeys: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
-      const cacheResult: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult.push(result.identifier);
-        }
-      }
+      const safes = upsertSubscriptionsDto.safes;
+      await cacheSubscribers(safes);
+      const cacheResult = await getCachedSafes(safes);
 
       await notificationsRepositoryService.upsertSubscriptions({
         authPayload,
         upsertSubscriptionsDto,
       });
-      const cacheResultNew: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResultNew.push(result.identifier);
-        }
-      }
+      const cacheResultNew = await getCachedSafes(safes);
 
       expect(cacheResult).toHaveLength(upsertSubscriptionsDto.safes.length);
       expect(cacheResultNew).toHaveLength(0);
@@ -713,68 +349,19 @@ describe('NotificationsRepositoryV2', () => {
         upsertSubscriptionsDto: upsertSubscriptionsDto_2,
       });
 
-      const cacheKeys_1: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto_1.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys_1.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
-      const cacheKeys_2: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto_2.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys_2.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
+      const safes_1 = upsertSubscriptionsDto_1.safes;
+      await cacheSubscribers(safes_1);
+      const safes_2 = upsertSubscriptionsDto_2.safes;
+      await cacheSubscribers(safes_2);
 
-      const cacheResult_1_old: Array<string> = [];
-      for (const cacheKey of cacheKeys_1) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult_1_old.push(result.identifier);
-        }
-      }
+      const cacheResult_1_old = await getCachedSafes(safes_1);
       await notificationsRepositoryService.upsertSubscriptions({
         authPayload: authPayload_1,
         upsertSubscriptionsDto: upsertSubscriptionsDto_1,
       });
-      const cacheResult_1_new: Array<string> = [];
-      for (const cacheKey of cacheKeys_1) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult_1_new.push(result.identifier);
-        }
-      }
+      const cacheResult_1_new = await getCachedSafes(safes_1);
 
-      const cacheResult_2: Array<string> = [];
-      for (const cacheKey of cacheKeys_2) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult_2.push(result.identifier);
-        }
-      }
+      const cacheResult_2 = await getCachedSafes(safes_2);
 
       expect(cacheResult_1_old).toHaveLength(
         upsertSubscriptionsDto_1.safes.length,
@@ -1064,23 +651,105 @@ describe('NotificationsRepositoryV2', () => {
         upsertSubscriptionsDto,
       });
 
-      await notificationsRepositoryService.getSubscribersBySafe({
-        chainId: upsertSubscriptionsDto.safes[0].chainId,
-        safeAddress: upsertSubscriptionsDto.safes[0].address,
-      });
+      const [safe] = upsertSubscriptionsDto.safes;
+      await cacheSubscribers([safe]);
+      const getRepository = vi.spyOn(postgresDatabaseService, 'getRepository');
+      const device = {
+        deviceUuid: upsertSubscriptionsDto.deviceUuid,
+        cloudMessagingToken: upsertSubscriptionsDto.cloudMessagingToken,
+      };
 
-      const cacheKey = CacheRouter.getOrnCacheKey(
-        'getSubscribersBySafe',
-        upsertSubscriptionsDto.safes[0].chainId,
-        upsertSubscriptionsDto.safes[0].address,
+      const subscribers =
+        await notificationsRepositoryService.getSubscribersBySafe({
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        });
+
+      expect(subscribers).toHaveLength(2);
+      expect(subscribers).toEqual(
+        expect.arrayContaining([
+          { ...device, subscriber: authPayload.signer_address },
+          { ...device, subscriber: secondAuthPayload.signer_address },
+        ]),
       );
+      expect(getRepository).not.toHaveBeenCalled();
+    });
 
-      const cacheResult = await dataSource.queryResultCache?.getFromCache({
-        identifier: cacheKey,
-        duration: QUERY_CACHE_DURATION,
+    it('Should cache that a Safe has no subscribers', async () => {
+      const [safe] = upsertSubscriptionsDtoBuilder().build().safes;
+      await cacheSubscribers([safe]);
+      const getRepository = vi.spyOn(postgresDatabaseService, 'getRepository');
+
+      await expect(
+        notificationsRepositoryService.getSubscribersBySafe({
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        }),
+      ).resolves.toEqual([]);
+      expect(getRepository).not.toHaveBeenCalled();
+    });
+
+    it('Should not cache subscribers read before a subscription was committed', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+      const [safe] = upsertSubscriptionsDto.safes;
+      const args = { chainId: safe.chainId, safeAddress: safe.address };
+      const fill = vi.spyOn(cacheService, 'hSetIfFresh');
+      const resume = Promise.withResolvers<void>();
+      fill.mockImplementationOnce(async (...fillArgs) => {
+        await resume.promise;
+        return cacheService.hSetIfFresh(...fillArgs);
+      });
+      const staleRead =
+        notificationsRepositoryService.getSubscribersBySafe(args);
+      await vi.waitFor(() => expect(fill).toHaveBeenCalledOnce());
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto,
+      });
+      resume.resolve();
+      await expect(staleRead).resolves.toHaveLength(0);
+
+      await expect(
+        notificationsRepositoryService.getSubscribersBySafe(args),
+      ).resolves.toHaveLength(1);
+    });
+
+    it('Should return the new token of a device for Safes it subscribed to before', async () => {
+      const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+      const previous = upsertSubscriptionsDtoBuilder()
+        .with('safes', [
+          upsertSubscriptionsDtoBuilder().build().safes[0],
+          upsertSubscriptionsDtoBuilder().build().safes[0],
+        ])
+        .build();
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: previous,
+      });
+      await cacheSubscribers(previous.safes);
+      const next = upsertSubscriptionsDtoBuilder()
+        .with('deviceUuid', previous.deviceUuid)
+        .build();
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: next,
       });
 
-      expect(cacheResult?.identifier).toBeTruthy();
+      for (const safe of previous.safes) {
+        await expect(
+          notificationsRepositoryService.getSubscribersBySafe({
+            chainId: safe.chainId,
+            safeAddress: safe.address,
+          }),
+        ).resolves.toEqual([
+          expect.objectContaining({
+            cloudMessagingToken: next.cloudMessagingToken,
+          }),
+        ]);
+      }
     });
 
     it('Should return an empty array if no subscriber exists', async () => {
@@ -1093,6 +762,531 @@ describe('NotificationsRepositoryV2', () => {
         });
 
       expect(safeSubscriptions).toHaveLength(0);
+    });
+  });
+
+  describe.each([
+    'deleteSubscription',
+    'deleteAllSubscriptions',
+    'deleteDevice',
+  ] as const)('%s and the cache', (method) => {
+    let safe: ChainSafe;
+    let remove: () => Promise<void>;
+
+    beforeEach(async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+      const deviceUuid = upsertSubscriptionsDto.deviceUuid as UUID;
+      [safe] = upsertSubscriptionsDto.safes;
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+        upsertSubscriptionsDto,
+      });
+      const subscription = {
+        deviceUuid,
+        chainId: safe.chainId,
+        safeAddress: safe.address,
+      };
+      remove = {
+        deleteSubscription: () =>
+          notificationsRepositoryService.deleteSubscription(subscription),
+        deleteAllSubscriptions: () =>
+          notificationsRepositoryService.deleteAllSubscriptions({
+            subscriptions: [subscription],
+          }),
+        deleteDevice: () =>
+          notificationsRepositoryService.deleteDevice(deviceUuid),
+      }[method];
+    });
+
+    function countRows(): Promise<number> {
+      return dataSource.getRepository(NotificationSubscription).countBy({
+        chain_id: safe.chainId,
+        safe_address: safe.address,
+      });
+    }
+
+    it('should not cache subscribers read before the delete', async () => {
+      const args = { chainId: safe.chainId, safeAddress: safe.address };
+      // Forgets the clear of the setup, which would refuse the fill as well
+      cacheService.clear();
+      const resume = Promise.withResolvers<void>();
+      const fill = vi.spyOn(cacheService, 'hSetIfFresh');
+      fill.mockImplementationOnce(async (...fillArgs) => {
+        await resume.promise;
+        return cacheService.hSetIfFresh(...fillArgs);
+      });
+      const staleRead =
+        notificationsRepositoryService.getSubscribersBySafe(args);
+      await vi.waitFor(() => expect(fill).toHaveBeenCalledOnce());
+
+      await remove();
+      resume.resolve();
+      await expect(staleRead).resolves.toHaveLength(1);
+
+      await expect(
+        notificationsRepositoryService.getSubscribersBySafe(args),
+      ).resolves.toHaveLength(0);
+    });
+
+    it('should not cache subscribers read during the delete, even if the last clear fails', async () => {
+      const args = { chainId: safe.chainId, safeAddress: safe.address };
+      await cacheSubscribers([safe]);
+      const deleteByKey = cacheService.deleteByKey.bind(cacheService);
+      let hasRead = false;
+      vi.spyOn(cacheService, 'deleteByKey').mockImplementation(
+        async (...clearArgs) => {
+          if (hasRead) {
+            throw new Error(faker.lorem.sentence());
+          }
+          const deleted = await deleteByKey(...clearArgs);
+          if (clearArgs[0] === getCacheDir(safe).key) {
+            // A read from the same millisecond is refused in any case
+            await setTimeout(5);
+            await expect(
+              notificationsRepositoryService.getSubscribersBySafe(args),
+            ).resolves.toHaveLength(1);
+            // After the clears of the other keys, which run at the same time
+            setImmediate(() => (hasRead = true));
+          }
+          return deleted;
+        },
+      );
+
+      await remove();
+
+      expect(hasRead).toBe(true);
+      await expect(
+        notificationsRepositoryService.getSubscribersBySafe(args),
+      ).resolves.toHaveLength(0);
+    });
+
+    it('should clear the key of the previous release before and after the delete', async () => {
+      const rowsAtClear: Array<number> = [];
+      const deleteByKey = cacheService.deleteByKey.bind(cacheService);
+      vi.spyOn(cacheService, 'deleteByKey').mockImplementation(
+        async (...clearArgs) => {
+          if (clearArgs[0] === getPreviousReleaseKey(safe)) {
+            rowsAtClear.push(await countRows());
+          }
+          return deleteByKey(...clearArgs);
+        },
+      );
+
+      await remove();
+
+      await vi.waitFor(() => expect(rowsAtClear).toEqual([1, 0]));
+    });
+
+    it('should try a clear that failed once more', async () => {
+      await cacheSubscribers([safe]);
+      vi.spyOn(cacheService, 'deleteByKey').mockRejectedValueOnce(
+        new Error(faker.lorem.sentence()),
+      );
+
+      await remove();
+
+      await expect(countRows()).resolves.toBe(0);
+      await expect(getCachedSafes([safe])).resolves.toEqual([]);
+    });
+
+    it('should delete while the cache fails, and clear it once it works again', async () => {
+      await cacheSubscribers([safe]);
+      const deleteByKey = failToClear(safe, new Error(faker.lorem.sentence()));
+
+      await remove();
+
+      await expect(countRows()).resolves.toBe(0);
+      await expect(getCachedSafes([safe])).resolves.toEqual([safe]);
+      deleteByKey.mockRestore();
+      await vi.waitFor(() =>
+        expect(getCachedSafes([safe])).resolves.toEqual([]),
+      );
+    });
+
+    it('should not cache subscribers whose query started before the delete', async () => {
+      const args = { chainId: safe.chainId, safeAddress: safe.address };
+      const repository = await postgresDatabaseService.getRepository(
+        NotificationSubscription,
+      );
+      const hasRead = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const find = repository.find.bind(repository);
+      const spy = vi
+        .spyOn(postgresDatabaseService, 'getRepository')
+        .mockResolvedValueOnce({
+          find: async (options) => {
+            const rows = await find(options);
+            hasRead.resolve();
+            await resume.promise;
+            return rows;
+          },
+        } as typeof repository);
+      const staleRead =
+        notificationsRepositoryService.getSubscribersBySafe(args);
+      await hasRead.promise;
+      spy.mockRestore();
+
+      await remove();
+      await setTimeout(writeWindowMilliseconds + 10);
+      resume.resolve();
+      await expect(staleRead).resolves.toHaveLength(1);
+
+      await expect(getCachedSafes([safe])).resolves.toEqual([]);
+    });
+
+    it('should clear when the commit is stored but not answered', async () => {
+      const error = new Error(faker.lorem.sentence());
+      const transaction = dataSource.transaction.bind(dataSource);
+      vi.spyOn(postgresDatabaseService, 'transaction').mockImplementation(
+        async (change) => {
+          // As if the change took longer than the write window
+          await cacheService.deleteByKey(getCacheDir(safe).key);
+          await cacheSubscribers([safe]);
+          await transaction(change);
+          throw error;
+        },
+      );
+
+      await expect(remove()).rejects.toThrow(error);
+
+      await expect(getCachedSafes([safe])).resolves.toEqual([]);
+    });
+
+    it('should stop although the cache never answers', async () => {
+      vi.spyOn(cacheService, 'deleteByKey').mockReturnValue(
+        new Promise(() => {}),
+      );
+      await remove();
+
+      await expect(
+        notificationsRepositoryService.onApplicationShutdown(),
+      ).resolves.toBeUndefined();
+    });
+
+    it('should clear a last time when the instance stops', async () => {
+      await cacheSubscribers([safe]);
+      const deleteByKey = failToClear(safe, new Error(faker.lorem.sentence()));
+      await remove();
+      deleteByKey.mockRestore();
+
+      await notificationsRepositoryService.onApplicationShutdown();
+
+      await expect(getCachedSafes([safe])).resolves.toEqual([]);
+    });
+
+    it('should delete if the cache never answers', async () => {
+      vi.spyOn(cacheService, 'deleteByKey').mockReturnValue(
+        new Promise(() => {}),
+      );
+
+      await remove();
+
+      await expect(countRows()).resolves.toBe(0);
+    });
+  });
+
+  describe.each(['deleteSubscription', 'deleteAllSubscriptions'] as const)(
+    '%s without a subscription',
+    (method) => {
+      it('should leave the cached subscribers in place', async () => {
+        const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+        const [safe] = upsertSubscriptionsDto.safes;
+        await notificationsRepositoryService.upsertSubscriptions({
+          authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+          upsertSubscriptionsDto,
+        });
+        await cacheSubscribers([safe]);
+        const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+        const unknown = {
+          deviceUuid: fakeUuid(),
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        };
+
+        await expect(
+          {
+            deleteSubscription: () =>
+              notificationsRepositoryService.deleteSubscription(unknown),
+            deleteAllSubscriptions: () =>
+              notificationsRepositoryService.deleteAllSubscriptions({
+                subscriptions: [unknown],
+              }),
+          }[method](),
+        ).rejects.toThrow(new NotFoundException('No Subscription Found!'));
+
+        await expect(getCachedSafes([safe])).resolves.toEqual([safe]);
+        expect(deleteByKey).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  describe('upsertSubscriptions and the cache', () => {
+    const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
+
+    it('should store a new token while the cache fails, and clear it once it works again', async () => {
+      const previous = upsertSubscriptionsDtoBuilder().build();
+      const [otherSafe] = previous.safes;
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: previous,
+      });
+      await cacheSubscribers([otherSafe]);
+      const deleteByKey = failToClear(
+        otherSafe,
+        new Error(faker.lorem.sentence()),
+      );
+      const next = upsertSubscriptionsDtoBuilder()
+        .with('deviceUuid', previous.deviceUuid)
+        .build();
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: next,
+      });
+      deleteByKey.mockRestore();
+
+      await vi.waitFor(() =>
+        expect(
+          notificationsRepositoryService.getSubscribersBySafe({
+            chainId: otherSafe.chainId,
+            safeAddress: otherSafe.address,
+          }),
+        ).resolves.toEqual([
+          expect.objectContaining({
+            cloudMessagingToken: next.cloudMessagingToken,
+          }),
+        ]),
+      );
+    });
+
+    it('should not look up the Safes of a device without uuid', async () => {
+      const find = vi.spyOn(Repository.prototype, 'find');
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: upsertSubscriptionsDtoBuilder()
+          .with('deviceUuid', null)
+          .build(),
+      });
+
+      expect(find).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            push_notification_device: expect.objectContaining({
+              device_uuid: expect.anything(),
+            }),
+          },
+        }),
+      );
+    });
+
+    it('should keep the other Safes of the device out of the cache before it stores a new token', async () => {
+      const registered = upsertSubscriptionsDtoBuilder().build();
+      const [otherSafe] = registered.safes;
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: registered,
+      });
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: upsertSubscriptionsDtoBuilder()
+          .with('deviceUuid', registered.deviceUuid)
+          .build(),
+      });
+
+      expect(deleteByKey).toHaveBeenCalledWith(
+        getCacheDir(otherSafe).key,
+        writeWindowMilliseconds,
+      );
+    });
+
+    it('should keep the requested Safes out of the cache before it subscribes to them', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+      const transaction = vi.spyOn(postgresDatabaseService, 'transaction');
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto,
+      });
+
+      const [changedAt] = transaction.mock.invocationCallOrder;
+      const refusedBeforeChange = deleteByKey.mock.calls
+        .filter(
+          ([, refuseForMs], i) =>
+            refuseForMs === writeWindowMilliseconds &&
+            deleteByKey.mock.invocationCallOrder[i] < changedAt,
+        )
+        .map(([key]) => key);
+      expect(refusedBeforeChange).toEqual(
+        expect.arrayContaining(
+          upsertSubscriptionsDto.safes.map((safe) => getCacheDir(safe).key),
+        ),
+      );
+    });
+
+    it('should register a device without Safes', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+        .with('safes', [])
+        .build();
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+
+      await expect(
+        notificationsRepositoryService.upsertSubscriptions({
+          authPayload,
+          upsertSubscriptionsDto,
+        }),
+      ).resolves.toEqual({ deviceUuid: upsertSubscriptionsDto.deviceUuid });
+      expect(deleteByKey).not.toHaveBeenCalled();
+    });
+
+    it('should clear the checksummed address', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto,
+      });
+      const [safe] = upsertSubscriptionsDtoBuilder().build().safes;
+      await cacheSubscribers([safe]);
+
+      // With the same token, so the addresses are those of the request
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto: {
+          ...upsertSubscriptionsDto,
+          safes: [{ ...safe, address: safe.address.toLowerCase() as Address }],
+        },
+      });
+
+      await expect(getCachedSafes([safe])).resolves.toEqual([]);
+    });
+
+    it.each([
+      ['clear', 'a new', true],
+      ['not clear', 'the same', false],
+    ])(
+      'should %s the other Safes of a device that registers %s token',
+      async (_, __, isNewToken) => {
+        const previous = upsertSubscriptionsDtoBuilder().build();
+        await notificationsRepositoryService.upsertSubscriptions({
+          authPayload,
+          upsertSubscriptionsDto: previous,
+        });
+        const next = upsertSubscriptionsDtoBuilder()
+          .with('deviceUuid', previous.deviceUuid)
+          .with('deviceType', previous.deviceType)
+          .build();
+        if (!isNewToken) {
+          next.cloudMessagingToken = previous.cloudMessagingToken;
+        }
+        await cacheSubscribers(previous.safes);
+
+        await notificationsRepositoryService.upsertSubscriptions({
+          authPayload,
+          upsertSubscriptionsDto: next,
+        });
+
+        await expect(getCachedSafes(previous.safes)).resolves.toEqual(
+          isNewToken ? [] : previous.safes,
+        );
+      },
+    );
+
+    it('should clear a Safe with several signers on the device once', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+        .with('safes', [upsertSubscriptionsDtoBuilder().build().safes[0]])
+        .build();
+      for (const signer of [
+        authPayload,
+        new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+      ]) {
+        await notificationsRepositoryService.upsertSubscriptions({
+          authPayload: signer,
+          upsertSubscriptionsDto,
+        });
+      }
+      const [safe] = upsertSubscriptionsDto.safes;
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+
+      await notificationsRepositoryService.deleteDevice(
+        upsertSubscriptionsDto.deviceUuid as UUID,
+      );
+
+      const keys = [getCacheDir(safe).key, getPreviousReleaseKey(safe)];
+      await vi.waitFor(() =>
+        expect(deleteByKey.mock.calls).toEqual([
+          ...keys.map((key) => [key, writeWindowMilliseconds]),
+          ...keys.map((key) => [key]),
+        ]),
+      );
+    });
+  });
+
+  describe.each([
+    [
+      'deleteDevice',
+      ({ deviceUuid }: UpsertSubscriptionsDto): Promise<unknown> =>
+        notificationsRepositoryService.deleteDevice(deviceUuid as UUID),
+    ],
+    [
+      'upsertSubscriptions with a new token',
+      ({ deviceUuid }: UpsertSubscriptionsDto): Promise<unknown> =>
+        notificationsRepositoryService.upsertSubscriptions({
+          authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+          upsertSubscriptionsDto: upsertSubscriptionsDtoBuilder()
+            .with('deviceUuid', deviceUuid)
+            .build(),
+        }),
+    ],
+  ])('%s', (_, change) => {
+    it('should clear a Safe that is added to the device at the same moment', async ({
+      signal,
+    }) => {
+      const registered = upsertSubscriptionsDtoBuilder().build();
+      const [added] = upsertSubscriptionsDtoBuilder().build().safes;
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+        upsertSubscriptionsDto: registered,
+      });
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+      const queryRunner = dataSource.createQueryRunner();
+      let changing: Promise<unknown> | undefined;
+      try {
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        const device = await queryRunner.manager.findOneOrFail(
+          NotificationDevice,
+          {
+            where: { device_uuid: registered.deviceUuid as UUID },
+            lock: { mode: 'pessimistic_write' },
+          },
+        );
+        await queryRunner.manager.insert(NotificationSubscription, {
+          chain_id: added.chainId,
+          safe_address: added.address,
+          signer_address: null,
+          push_notification_device: device,
+        });
+
+        changing = change(registered);
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: changing,
+          signal,
+        });
+        await queryRunner.commitTransaction();
+      } finally {
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.rollbackTransaction();
+        }
+        await queryRunner.release();
+        await changing;
+      }
+
+      expect(deleteByKey).toHaveBeenCalledWith(getCacheDir(added).key);
     });
   });
 
@@ -1145,30 +1339,10 @@ describe('NotificationsRepositoryV2', () => {
         upsertSubscriptionsDto,
       });
 
-      const cacheKeys: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
+      const safes = upsertSubscriptionsDto.safes;
+      await cacheSubscribers(safes);
 
-      const cacheResult: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult.push(result.identifier);
-        }
-      }
+      const cacheResult = await getCachedSafes(safes);
 
       for (const safe of upsertSubscriptionsDto.safes) {
         await notificationsRepositoryService.deleteSubscription({
@@ -1178,16 +1352,7 @@ describe('NotificationsRepositoryV2', () => {
         });
       }
 
-      const cacheResultAfterRemoval: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResultAfterRemoval.push(result.identifier);
-        }
-      }
+      const cacheResultAfterRemoval = await getCachedSafes(safes);
 
       expect(cacheResult).toHaveLength(upsertSubscriptionsDto.safes.length);
       expect(cacheResultAfterRemoval).toHaveLength(0);
@@ -1328,45 +1493,16 @@ describe('NotificationsRepositoryV2', () => {
         upsertSubscriptionsDto,
       });
 
-      const cacheKeys: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
+      const safes = upsertSubscriptionsDto.safes;
+      await cacheSubscribers(safes);
 
-      const cacheResult: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult.push(result.identifier);
-        }
-      }
+      const cacheResult = await getCachedSafes(safes);
 
       await notificationsRepositoryService.deleteDevice(
         upsertSubscriptionsDto.deviceUuid as UUID,
       );
 
-      const cacheResultAfterRemoval: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResultAfterRemoval.push(result.identifier);
-        }
-      }
+      const cacheResultAfterRemoval = await getCachedSafes(safes);
 
       expect(cacheResult).toHaveLength(upsertSubscriptionsDto.safes.length);
       expect(cacheResultAfterRemoval).toHaveLength(0);
@@ -1466,30 +1602,10 @@ describe('NotificationsRepositoryV2', () => {
         upsertSubscriptionsDto,
       });
 
-      const cacheKeys: Array<string> = [];
-      for (const safe of upsertSubscriptionsDto.safes) {
-        const cacheKey = CacheRouter.getOrnCacheKey(
-          'getSubscribersBySafe',
-          safe.chainId,
-          safe.address,
-        );
-        cacheKeys.push(cacheKey);
-        await notificationsRepositoryService.getSubscribersBySafe({
-          chainId: safe.chainId,
-          safeAddress: safe.address,
-        });
-      }
+      const safes = upsertSubscriptionsDto.safes;
+      await cacheSubscribers(safes);
 
-      const cacheResult: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResult.push(result.identifier);
-        }
-      }
+      const cacheResult = await getCachedSafes(safes);
 
       const deleteAllSubscriptionsDto = upsertSubscriptionsDto.safes.map(
         (safe) => ({
@@ -1503,16 +1619,7 @@ describe('NotificationsRepositoryV2', () => {
         subscriptions: deleteAllSubscriptionsDto,
       });
 
-      const cacheResultAfterDeletion: Array<string> = [];
-      for (const cacheKey of cacheKeys) {
-        const result = await dataSource.queryResultCache?.getFromCache({
-          identifier: cacheKey,
-          duration: QUERY_CACHE_DURATION,
-        });
-        if (result?.identifier) {
-          cacheResultAfterDeletion.push(result.identifier);
-        }
-      }
+      const cacheResultAfterDeletion = await getCachedSafes(safes);
 
       expect(cacheResult).toHaveLength(upsertSubscriptionsDto.safes.length);
       expect(cacheResultAfterDeletion).toHaveLength(0);

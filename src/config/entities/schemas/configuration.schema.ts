@@ -368,6 +368,11 @@ export const RootConfigurationSchema = z
     PUSH_NOTIFICATIONS_API_PROJECT: z.string(),
     PUSH_NOTIFICATIONS_API_SERVICE_ACCOUNT_CLIENT_EMAIL: z.email(),
     PUSH_NOTIFICATIONS_API_SERVICE_ACCOUNT_PRIVATE_KEY: z.string(),
+    PUSH_NOTIFICATIONS_GET_SUBSCRIBERS_BY_SAFE_TTL_MILLISECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .optional(),
     PUSH_NOTIFICATIONS_SUBSCRIBER_LOOKUP_TIMEOUT_MILLISECONDS: z.coerce
       .number()
       .int()

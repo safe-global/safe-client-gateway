@@ -211,7 +211,7 @@ export class RedisCacheService
    * One event clears many keys at once, so the deletions requested in the same
    * turn of the event loop share one script call.
    */
-  async deleteByKey(key: string): Promise<number> {
+  async deleteByKey(key: string, refuseForMs = 0): Promise<number> {
     const { promise, resolve, reject } = Promise.withResolvers<number>();
     if (this.pendingDeletions.length === 0) {
       setImmediate(() => {
@@ -226,7 +226,8 @@ export class RedisCacheService
     }
     this.pendingDeletions.push({
       key,
-      invalidationTimeMs: Date.now(),
+      invalidationTimeMs: Date.now() + refuseForMs,
+      refuseForMs,
       resolve,
       reject,
     });
@@ -271,8 +272,10 @@ export class RedisCacheService
   private async deleteAndMark(
     batch: Array<Deletion>,
   ): Promise<Array<number | ErrorReply>> {
+    // The markers of a batch share the lifetime that the longest one needs
+    const refuseForMs = Math.max(...batch.map((one) => one.refuseForMs));
     const markerTtl = this.enforceMaxRedisTTL(
-      this.defaultExpirationTimeInSeconds,
+      this.defaultExpirationTimeInSeconds + Math.ceil(refuseForMs / 1_000),
     );
     return DeleteAndMarkReplySchema.parse(
       await runScript(this.client, DELETE_AND_MARK_SCRIPT, {

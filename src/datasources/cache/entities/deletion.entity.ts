@@ -4,6 +4,7 @@
 export type Deletion = {
   key: string;
   invalidationTimeMs: number;
+  refuseForMs: number;
   resolve: (deletedCount: number) => void;
   reject: (error: unknown) => void;
 };

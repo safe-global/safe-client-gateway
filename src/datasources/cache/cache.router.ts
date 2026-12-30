@@ -103,9 +103,9 @@ export class CacheRouter {
   private static readonly ZERION_POSITIONS_KEY = 'zerion_positions';
   private static readonly ZERION_CHAINS_KEY = 'zerion_indexed_chains';
   private static readonly PORTFOLIO_KEY = 'portfolio';
+  private static readonly ORM_QUERY_CACHE_KEY = 'orm_query_cache';
   private static readonly NOTIFICATION_SUBSCRIBERS_KEY =
     'notification_subscribers';
-  private static readonly ORM_QUERY_CACHE_KEY = 'orm_query_cache';
   private static readonly TRANSACTIONS_EXPORT_KEY = 'transactions_export';
   private static readonly CONTRACT_ANALYSIS_KEY = 'contract_analysis';
   private static readonly DEADLOCK_ANALYSIS_KEY = 'deadlock_analysis';
@@ -1183,6 +1183,16 @@ export class CacheRouter {
     safeAddress: Address;
   }): string {
     return `${args.chainId}_${CacheRouter.NOTIFICATION_SUBSCRIBERS_KEY}_${args.safeAddress}`;
+  }
+
+  static getNotificationSubscribersCacheDir(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): CacheDir {
+    return new CacheDir(
+      CacheRouter.getNotificationSubscribersCacheKey(args),
+      '',
+    );
   }
 
   /**

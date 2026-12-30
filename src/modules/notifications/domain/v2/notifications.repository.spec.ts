@@ -26,7 +26,6 @@ import { upsertSubscriptionsDtoBuilder } from '#/modules/notifications/routes/v2
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
 describe('NotificationsRepositoryV2', () => {
-  let cacheService: FakeCacheService;
   let notificationsRepository: NotificationsRepositoryV2;
   const notificationTypeRepository = { ...mockRepository };
   const notificationSubscriptionRepository = { ...mockRepository };
@@ -44,20 +43,32 @@ describe('NotificationsRepositoryV2', () => {
     getOrThrow: vi.fn(),
   } as MockedObject<ConfigService>;
 
-  // No clear is repeated or given up while a test runs
-  const defaultSettings: Record<string, number> = {
-    'pushNotifications.getSubscribersBySafeTtlMilliseconds': 60_000,
-    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 900_000,
+  let cacheService: FakeCacheService;
+  const settings: Record<string, number> = {
+    'pushNotifications.getSubscribersBySafeTtlMilliseconds': faker.number.int({
+      min: 1_000,
+      max: 100_000,
+    }),
+    'pushNotifications.clearSubscribersWaitMilliseconds': 100,
+    // No clear is repeated or given up while a test runs
     'pushNotifications.clearSubscribersRetryDelayMilliseconds': 60_000,
-    'pushNotifications.clearSubscribersWaitMilliseconds': 1,
+    'pushNotifications.clearSubscribersGiveUpAfterMilliseconds': 900_000,
+    'pushNotifications.subscriberWriteWindowMilliseconds': faker.number.int({
+      min: 1,
+      max: 100,
+    }),
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockConfigService.getOrThrow.mockImplementation(
-      (key: string) => defaultSettings[key],
-    );
     cacheService = new FakeCacheService();
+    notificationSubscriptionsRepository.find.mockResolvedValue([]);
+    mockPostgresDatabaseService.getRepository.mockResolvedValue(
+      notificationSubscriptionsRepository,
+    );
+    mockConfigService.getOrThrow.mockImplementation(
+      (key: string) => settings[key],
+    );
     notificationsRepository = new NotificationsRepositoryV2(
       mockPushNotificationsApi,
       mockLoggingService,
@@ -380,6 +391,70 @@ describe('NotificationsRepositoryV2', () => {
 
       expect(result).toEqual([]);
     });
+
+    it('Should cache the subscribers for the configured time', async () => {
+      const safe = {
+        chainId: faker.string.numeric(),
+        safeAddress: getAddress(faker.finance.ethereumAddress()),
+      };
+      notificationSubscriptionsRepository.find.mockResolvedValue([]);
+      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+        notificationSubscriptionsRepository,
+      );
+      const hSetIfFresh = vi.spyOn(cacheService, 'hSetIfFresh');
+
+      await notificationsRepository.getSubscribersBySafe(safe);
+
+      expect(hSetIfFresh).toHaveBeenCalledExactlyOnceWith(
+        CacheRouter.getNotificationSubscribersCacheDir(safe),
+        '[]',
+        settings['pushNotifications.getSubscribersBySafeTtlMilliseconds'] /
+          1_000,
+        expect.any(Number),
+      );
+    });
+
+    it('Should read the database if the cached entry has another shape', async () => {
+      const mockSubscriber = notificationSubscriptionBuilder().build();
+      notificationSubscriptionsRepository.find.mockResolvedValue([
+        mockSubscriber,
+      ]);
+      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+        notificationSubscriptionsRepository,
+      );
+      vi.spyOn(cacheService, 'hGet').mockResolvedValue(
+        JSON.stringify([{ deviceUuid: faker.string.uuid() }]),
+      );
+
+      const result = await notificationsRepository.getSubscribersBySafe({
+        chainId: mockSubscriber.chain_id,
+        safeAddress: mockSubscriber.safe_address,
+      });
+
+      expect(result).toEqual([
+        expect.objectContaining({ subscriber: mockSubscriber.signer_address }),
+      ]);
+    });
+
+    it('Should read the database if the cache fails', async () => {
+      const mockSubscriber = notificationSubscriptionBuilder().build();
+      notificationSubscriptionsRepository.find.mockResolvedValue([
+        mockSubscriber,
+      ]);
+      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+        notificationSubscriptionsRepository,
+      );
+      const error = new Error(faker.lorem.sentence());
+      vi.spyOn(cacheService, 'hGet').mockRejectedValue(error);
+      vi.spyOn(cacheService, 'hSetIfFresh').mockRejectedValue(error);
+
+      const result = await notificationsRepository.getSubscribersBySafe({
+        chainId: mockSubscriber.chain_id,
+        safeAddress: mockSubscriber.safe_address,
+      });
+
+      expect(result).toHaveLength(1);
+    });
   });
 
   describe('deleteSubscription()', () => {
@@ -432,7 +507,7 @@ describe('NotificationsRepositoryV2', () => {
       const args = {
         deviceUuid: fakeUuid(),
         chainId: faker.number.int({ min: 0 }).toString(),
-        safeAddress: faker.string.hexadecimal({ length: 32 }) as Address,
+        safeAddress: getAddress(faker.finance.ethereumAddress()),
       };
 
       const result = notificationsRepository.deleteSubscription(args);
@@ -486,10 +561,19 @@ describe('NotificationsRepositoryV2', () => {
   });
 
   describe('deleteDevice()', () => {
+    beforeEach(() => {
+      notificationSubscriptionsRepository.find.mockResolvedValue([]);
+      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+        notificationSubscriptionsRepository,
+      );
+      mockEntityManager.getRepository.mockReturnValue(
+        notificationSubscriptionsRepository,
+      );
+    });
+
     it('Should delete a device successfully', async () => {
       const deviceId = faker.number.int({ min: 1 });
       mockEntityManager.findOne.mockResolvedValue({ id: deviceId });
-      mockEntityManager.find.mockResolvedValue([]);
       const deviceUuid = fakeUuid();
 
       await notificationsRepository.deleteDevice(deviceUuid);
@@ -519,9 +603,15 @@ describe('NotificationsRepositoryV2', () => {
   describe('onApplicationShutdown()', () => {
     beforeEach(() => {
       mockEntityManager.findOne.mockResolvedValue({ id: 1 });
-      mockEntityManager.find.mockResolvedValue([
+      notificationSubscriptionsRepository.find.mockResolvedValue([
         notificationSubscriptionBuilder().build(),
       ]);
+      mockEntityManager.getRepository.mockReturnValue(
+        notificationSubscriptionsRepository,
+      );
+      mockPostgresDatabaseService.getRepository.mockResolvedValue(
+        notificationSubscriptionsRepository,
+      );
     });
 
     it.each([
@@ -575,6 +665,7 @@ describe('NotificationsRepositoryV2', () => {
           minimumMilliseconds,
         'pushNotifications.clearSubscribersRetryDelayMilliseconds': 1,
         'pushNotifications.clearSubscribersWaitMilliseconds': 1,
+        'pushNotifications.subscriberWriteWindowMilliseconds': 1,
       };
       mockConfigService.getOrThrow.mockImplementation(
         (key: string) => settings[key],
@@ -595,7 +686,12 @@ describe('NotificationsRepositoryV2', () => {
         .mockRejectedValue(new Error(faker.lorem.sentence()));
       const subscription = notificationSubscriptionBuilder().build();
       mockEntityManager.findOne.mockResolvedValue({ id: 1 });
-      mockEntityManager.find.mockResolvedValue([subscription]);
+      notificationSubscriptionsRepository.find.mockResolvedValue([
+        subscription,
+      ]);
+      mockEntityManager.getRepository.mockReturnValue(
+        notificationSubscriptionsRepository,
+      );
       const start = Date.now();
       await repository.deleteDevice(fakeUuid());
 
@@ -650,7 +746,6 @@ describe('NotificationsRepositoryV2', () => {
 
       await notificationsRepository.deleteAllSubscriptions(args);
 
-      expect(notificationSubscriptionsRepository.find).toHaveBeenCalledTimes(1);
       expect(notificationSubscriptionsRepository.find).toHaveBeenCalledWith({
         where: deleteAllSubscriptionsDto.map((subscription) => ({
           chain_id: subscription.chainId,
@@ -691,11 +786,10 @@ describe('NotificationsRepositoryV2', () => {
       await expect(result).rejects.toThrow(
         new NotFoundException('No Subscription Found!'),
       );
-      expect(notificationSubscriptionsRepository.find).toHaveBeenCalledTimes(1);
       expect(notificationSubscriptionsRepository.remove).not.toHaveBeenCalled();
     });
 
-    it('Should clear the cache of all subscriptions after deletion', async () => {
+    it('Should clear the cache before and after deletion', async () => {
       const mockSubscriptions = Array.from({ length: 2 }, () =>
         notificationSubscriptionBuilder().build(),
       );
@@ -728,13 +822,15 @@ describe('NotificationsRepositoryV2', () => {
       await notificationsRepository.deleteAllSubscriptions(args);
 
       for (const subscription of mockSubscriptions) {
+        const key = CacheRouter.getNotificationSubscribersCacheKey({
+          chainId: subscription.chain_id,
+          safeAddress: subscription.safe_address,
+        });
         expect(deleteByKey).toHaveBeenCalledWith(
-          CacheRouter.getOrnCacheKey(
-            'getSubscribersBySafe',
-            subscription.chain_id,
-            subscription.safe_address,
-          ),
+          key,
+          settings['pushNotifications.subscriberWriteWindowMilliseconds'],
         );
+        expect(deleteByKey).toHaveBeenCalledWith(key);
       }
     });
 

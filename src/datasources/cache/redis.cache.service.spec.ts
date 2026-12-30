@@ -228,6 +228,29 @@ describe('RedisCacheService', () => {
       });
     });
 
+    it('keeps the markers of a batch as long as its longest refusal', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const now = Date.now();
+      const refuseForSeconds = faker.number.int({ min: 1, max: 60 });
+      evalShaMock.mockResolvedValue([0, 0]);
+
+      await Promise.all([
+        target.deleteByKey(faker.string.uuid()),
+        target.deleteByKey(faker.string.uuid(), refuseForSeconds * 1_000),
+      ]);
+
+      expect(evalShaMock).toHaveBeenCalledExactlyOnceWith(
+        expect.any(String),
+        expect.objectContaining({
+          arguments: [
+            (defaultExpirationTimeInSeconds + refuseForSeconds).toString(),
+            now.toString(),
+            (now + refuseForSeconds * 1_000).toString(),
+          ],
+        }),
+      );
+    });
+
     it('rejects every delete that shares a failed script', async () => {
       const error = new Error(faker.lorem.sentence());
       evalShaMock.mockRejectedValue(error);
