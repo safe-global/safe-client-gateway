@@ -10,7 +10,6 @@ import { FakeCacheService } from '#/datasources/cache/__tests__/fake.cache.servi
 import { CacheRouter } from '#/datasources/cache/cache.router';
 import { mockEntityManager } from '#/datasources/db/v2/__tests__/entity-manager.mock';
 import { mockPostgresDatabaseService } from '#/datasources/db/v2/__tests__/postgresql-database.service.mock';
-import { mockPostgresDataSource } from '#/datasources/db/v2/__tests__/postgresql-datasource.mock';
 import { mockRepository } from '#/datasources/db/v2/__tests__/repository.mock';
 import type { IPushNotificationsApi } from '#/domain/interfaces/push-notifications-api.interface';
 import { type ILoggingService } from '#/logging/logging.interface';
@@ -64,7 +63,7 @@ describe('NotificationsRepositoryV2', () => {
     vi.clearAllMocks();
     cacheService = new FakeCacheService();
     notificationSubscriptionsRepository.find.mockResolvedValue([]);
-    mockPostgresDataSource.getRepository.mockReturnValue(
+    mockPostgresDatabaseService.getRepository.mockResolvedValue(
       notificationSubscriptionsRepository,
     );
     mockConfigService.getOrThrow.mockImplementation(
@@ -747,7 +746,6 @@ describe('NotificationsRepositoryV2', () => {
 
       await notificationsRepository.deleteAllSubscriptions(args);
 
-      expect(notificationSubscriptionsRepository.find).toHaveBeenCalledTimes(1);
       expect(notificationSubscriptionsRepository.find).toHaveBeenCalledWith({
         where: deleteAllSubscriptionsDto.map((subscription) => ({
           chain_id: subscription.chainId,
@@ -788,7 +786,6 @@ describe('NotificationsRepositoryV2', () => {
       await expect(result).rejects.toThrow(
         new NotFoundException('No Subscription Found!'),
       );
-      expect(notificationSubscriptionsRepository.find).toHaveBeenCalledTimes(1);
       expect(notificationSubscriptionsRepository.remove).not.toHaveBeenCalled();
     });
 
@@ -824,19 +821,16 @@ describe('NotificationsRepositoryV2', () => {
 
       await notificationsRepository.deleteAllSubscriptions(args);
 
-      for (const safe of deleteAllSubscriptionsDto) {
+      for (const subscription of mockSubscriptions) {
+        const key = CacheRouter.getNotificationSubscribersCacheKey({
+          chainId: subscription.chain_id,
+          safeAddress: subscription.safe_address,
+        });
         expect(deleteByKey).toHaveBeenCalledWith(
-          CacheRouter.getNotificationSubscribersCacheKey(safe),
+          key,
           settings['pushNotifications.subscriberWriteWindowMilliseconds'],
         );
-      }
-      for (const subscription of mockSubscriptions) {
-        expect(deleteByKey).toHaveBeenCalledWith(
-          CacheRouter.getNotificationSubscribersCacheKey({
-            chainId: subscription.chain_id,
-            safeAddress: subscription.safe_address,
-          }),
-        );
+        expect(deleteByKey).toHaveBeenCalledWith(key);
       }
     });
 

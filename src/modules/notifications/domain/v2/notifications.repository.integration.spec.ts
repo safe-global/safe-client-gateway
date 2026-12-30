@@ -654,6 +654,10 @@ describe('NotificationsRepositoryV2', () => {
       const [safe] = upsertSubscriptionsDto.safes;
       await cacheSubscribers([safe]);
       const getRepository = vi.spyOn(postgresDatabaseService, 'getRepository');
+      const device = {
+        deviceUuid: upsertSubscriptionsDto.deviceUuid,
+        cloudMessagingToken: upsertSubscriptionsDto.cloudMessagingToken,
+      };
 
       const subscribers =
         await notificationsRepositoryService.getSubscribersBySafe({
@@ -662,14 +666,27 @@ describe('NotificationsRepositoryV2', () => {
         });
 
       expect(subscribers).toHaveLength(2);
+      expect(subscribers).toEqual(
+        expect.arrayContaining([
+          { ...device, subscriber: authPayload.signer_address },
+          { ...device, subscriber: secondAuthPayload.signer_address },
+        ]),
+      );
       expect(getRepository).not.toHaveBeenCalled();
     });
 
     it('Should cache that a Safe has no subscribers', async () => {
       const [safe] = upsertSubscriptionsDtoBuilder().build().safes;
       await cacheSubscribers([safe]);
+      const getRepository = vi.spyOn(postgresDatabaseService, 'getRepository');
 
-      await expect(getCachedSafes([safe])).resolves.toEqual([safe]);
+      await expect(
+        notificationsRepositoryService.getSubscribersBySafe({
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        }),
+      ).resolves.toEqual([]);
+      expect(getRepository).not.toHaveBeenCalled();
     });
 
     it('Should not cache subscribers read before a subscription was committed', async () => {
@@ -968,6 +985,41 @@ describe('NotificationsRepositoryV2', () => {
     });
   });
 
+  describe.each(['deleteSubscription', 'deleteAllSubscriptions'] as const)(
+    '%s without a subscription',
+    (method) => {
+      it('should leave the cached subscribers in place', async () => {
+        const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+        const [safe] = upsertSubscriptionsDto.safes;
+        await notificationsRepositoryService.upsertSubscriptions({
+          authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+          upsertSubscriptionsDto,
+        });
+        await cacheSubscribers([safe]);
+        const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+        const unknown = {
+          deviceUuid: fakeUuid(),
+          chainId: safe.chainId,
+          safeAddress: safe.address,
+        };
+
+        await expect(
+          {
+            deleteSubscription: () =>
+              notificationsRepositoryService.deleteSubscription(unknown),
+            deleteAllSubscriptions: () =>
+              notificationsRepositoryService.deleteAllSubscriptions({
+                subscriptions: [unknown],
+              }),
+          }[method](),
+        ).rejects.toThrow(new NotFoundException('No Subscription Found!'));
+
+        await expect(getCachedSafes([safe])).resolves.toEqual([safe]);
+        expect(deleteByKey).not.toHaveBeenCalled();
+      });
+    },
+  );
+
   describe('upsertSubscriptions and the cache', () => {
     const authPayload = new AuthPayload(siweAuthPayloadDtoBuilder().build());
 
@@ -1048,6 +1100,46 @@ describe('NotificationsRepositoryV2', () => {
         getCacheDir(otherSafe).key,
         writeWindowMilliseconds,
       );
+    });
+
+    it('should keep the requested Safes out of the cache before it subscribes to them', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder().build();
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+      const transaction = vi.spyOn(postgresDatabaseService, 'transaction');
+
+      await notificationsRepositoryService.upsertSubscriptions({
+        authPayload,
+        upsertSubscriptionsDto,
+      });
+
+      const [changedAt] = transaction.mock.invocationCallOrder;
+      const refusedBeforeChange = deleteByKey.mock.calls
+        .filter(
+          ([, refuseForMs], i) =>
+            refuseForMs === writeWindowMilliseconds &&
+            deleteByKey.mock.invocationCallOrder[i] < changedAt,
+        )
+        .map(([key]) => key);
+      expect(refusedBeforeChange).toEqual(
+        expect.arrayContaining(
+          upsertSubscriptionsDto.safes.map((safe) => getCacheDir(safe).key),
+        ),
+      );
+    });
+
+    it('should register a device without Safes', async () => {
+      const upsertSubscriptionsDto = upsertSubscriptionsDtoBuilder()
+        .with('safes', [])
+        .build();
+      const deleteByKey = vi.spyOn(cacheService, 'deleteByKey');
+
+      await expect(
+        notificationsRepositoryService.upsertSubscriptions({
+          authPayload,
+          upsertSubscriptionsDto,
+        }),
+      ).resolves.toEqual({ deviceUuid: upsertSubscriptionsDto.deviceUuid });
+      expect(deleteByKey).not.toHaveBeenCalled();
     });
 
     it('should clear the checksummed address', async () => {

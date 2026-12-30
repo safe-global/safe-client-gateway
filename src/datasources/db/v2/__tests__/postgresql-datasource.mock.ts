@@ -4,7 +4,6 @@ import type { DataSource } from 'typeorm';
 import type { MockedObject } from 'vitest';
 
 export const mockPostgresDataSource = {
-  getRepository: vi.fn(),
   query: vi.fn(),
   runMigrations: vi.fn(),
   showMigrations: vi.fn(),

@@ -517,7 +517,13 @@ export class NotificationsRepositoryV2
     chainId: string;
     safeAddress: Address;
   }): Promise<void> {
-    await this.changeSubscribers([args], () =>
+    const safes = await this.getSafesOfSubscriptions({
+      chain_id: args.chainId,
+      safe_address: args.safeAddress,
+      push_notification_device: { device_uuid: args.deviceUuid },
+    });
+
+    await this.changeSubscribers(safes, () =>
       this.postgresDatabaseService.transaction(
         async (
           entityManager: EntityManager,
@@ -575,7 +581,9 @@ export class NotificationsRepositoryV2
           };
     });
 
-    await this.changeSubscribers(args.subscriptions, () =>
+    const safes = await this.getSafesOfSubscriptions(whereConditions);
+
+    await this.changeSubscribers(safes, () =>
       this.postgresDatabaseService.transaction(
         async (
           entityManager: EntityManager,
@@ -598,13 +606,26 @@ export class NotificationsRepositoryV2
     );
   }
 
-  public async deleteDevice(deviceUuid: UUID): Promise<void> {
-    const safes = await this.getSafesByDevice(
-      await this.postgresDatabaseService.getRepository(
-        NotificationSubscription,
-      ),
-      { device_uuid: deviceUuid },
+  /** Empty if there is nothing to delete, so that no cache is cleared. */
+  private async getSafesOfSubscriptions(
+    where:
+      | FindOptionsWhere<NotificationSubscription>
+      | Array<FindOptionsWhere<NotificationSubscription>>,
+  ): Promise<Array<ChainSafeAddress>> {
+    const repository = await this.postgresDatabaseService.getRepository(
+      NotificationSubscription,
     );
+    const subscriptions = await repository.find({
+      select: { chain_id: true, safe_address: true },
+      where,
+    });
+    return subscriptions.map(toChainSafeAddress);
+  }
+
+  public async deleteDevice(deviceUuid: UUID): Promise<void> {
+    const safes = await this.getSafesOfSubscriptions({
+      push_notification_device: { device_uuid: deviceUuid },
+    });
 
     await this.changeSubscribers(safes, () =>
       this.postgresDatabaseService.transaction(
