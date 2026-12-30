@@ -162,6 +162,20 @@ describe('Configuration validator', () => {
     );
   });
 
+  it.each(['-1', '1.5', 'five minutes'])(
+    'should reject %s as SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS',
+    (value) => {
+      process.env.NODE_ENV = 'production';
+
+      expect(() =>
+        configurationValidator(
+          { ...validConfiguration, SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS: value },
+          RootConfigurationSchema,
+        ),
+      ).toThrow(/SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS/);
+    },
+  );
+
   it.each([
     { key: 'TARGETED_MESSAGING_FILE_STORAGE_TYPE' },
     { key: 'CSV_EXPORT_FILE_STORAGE_TYPE' },
