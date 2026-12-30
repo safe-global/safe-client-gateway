@@ -219,6 +219,20 @@ describe('PolicyIndexerApi', () => {
       }
     });
 
+    it('should request the policy confirmations newest first', async () => {
+      await readOneSafe();
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            query: expect.stringMatching(
+              /PolicyConfirmation: SafePolicyGuard_PolicyConfirmed\([^)]*order_by: \[\{ blockNumber: desc \}, \{ logIndex: desc \}\]/,
+            ),
+          }),
+        }),
+      );
+    });
+
     it('should issue one request for many safes on many chains', async () => {
       const sepolia = safeRef(SEPOLIA);
       const polygon = safeRef(POLYGON);
