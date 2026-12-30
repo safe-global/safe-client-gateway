@@ -121,20 +121,21 @@ export class NotificationsRepositoryV2
     token: string;
     deviceUuid: UUID;
     notification: FirebaseNotification;
-  }): Promise<void> {
+  }): Promise<boolean> {
     try {
       await this.pushNotificationsApi.enqueueNotification(
         args.token,
         args.notification,
       );
+      return true;
     } catch (e) {
       if (e instanceof UnregisteredTokenError) {
         await this.deleteDeviceWithStaleToken(args);
-      } else {
-        throw new UnprocessableEntityException(
-          `Failed to enqueue notification, ${e}`,
-        );
+        return false;
       }
+      throw new UnprocessableEntityException(
+        `Failed to enqueue notification, ${e}`,
+      );
     }
   }
 

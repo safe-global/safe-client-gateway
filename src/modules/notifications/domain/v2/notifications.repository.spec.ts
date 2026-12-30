@@ -96,13 +96,23 @@ describe('NotificationsRepositoryV2', () => {
       );
     });
 
+    it('Should return true if the notification was sent', async () => {
+      await expect(
+        notificationsRepository.enqueueNotification(args),
+      ).resolves.toBe(true);
+
+      expect(mockEntityManager.findOne).not.toHaveBeenCalled();
+    });
+
     it('Should delete the device only if it still has the unregistered token', async () => {
       vi.mocked(
         mockPushNotificationsApi.enqueueNotification,
       ).mockRejectedValueOnce(new UnregisteredTokenError());
       mockEntityManager.findOne.mockResolvedValue({ id: 1 });
 
-      await notificationsRepository.enqueueNotification(args);
+      await expect(
+        notificationsRepository.enqueueNotification(args),
+      ).resolves.toBe(false);
 
       expect(mockEntityManager.findOne).toHaveBeenCalledExactlyOnceWith(
         NotificationDevice,

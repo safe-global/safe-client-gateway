@@ -694,6 +694,48 @@ describe('NotificationsRepositoryV2', () => {
 
       await expect(countDevices(deviceUuid)).resolves.toBe(1);
     });
+
+    it('should keep a device that gets a new token while the delete waits for it', async ({
+      signal,
+    }) => {
+      const deviceUuid = fakeUuid();
+      const { cloudMessagingToken } = await subscribe(deviceUuid);
+      vi.mocked(
+        mockPushNotificationsApi.enqueueNotification,
+      ).mockRejectedValueOnce(new UnregisteredTokenError());
+      const queryRunner = dataSource.createQueryRunner();
+      let sending: Promise<unknown> | undefined;
+      try {
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        await queryRunner.manager.update(
+          NotificationDevice,
+          { device_uuid: deviceUuid },
+          { cloud_messaging_token: faker.string.alphanumeric(32) },
+        );
+
+        sending = notificationsRepositoryService.enqueueNotification({
+          token: cloudMessagingToken,
+          deviceUuid,
+          notification: {},
+        });
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: sending,
+          signal,
+        });
+        await queryRunner.commitTransaction();
+      } finally {
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.rollbackTransaction();
+        }
+        await queryRunner.release();
+        await sending;
+      }
+
+      await expect(countDevices(deviceUuid)).resolves.toBe(1);
+    });
   });
 
   describe('getSubscribersBySafe()', () => {
