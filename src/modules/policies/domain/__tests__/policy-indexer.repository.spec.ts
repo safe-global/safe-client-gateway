@@ -349,6 +349,32 @@ describe('PolicyIndexerRepository', () => {
       };
     }
 
+    function removal(
+      confirmedAt: number,
+      removed = policy,
+    ): RawIndexerPolicyConfirmation {
+      return confirmation(
+        confirmedAt,
+        { policy: zeroAddress, kind: 'NONE', previousKind: removed.kind },
+        removed,
+      );
+    }
+
+    function replacement(
+      confirmedAt: number,
+      replaced = policy,
+    ): RawIndexerPolicyConfirmation {
+      return confirmation(
+        confirmedAt,
+        {
+          policy: cosignerPolicy.policy,
+          kind: cosignerPolicy.kind,
+          previousKind: replaced.kind,
+        },
+        replaced,
+      );
+    }
+
     /** The dates of the policy, given the guard's events, newest first. */
     async function datesOf(
       confirmations: Array<RawIndexerPolicyConfirmation>,
@@ -358,7 +384,6 @@ describe('PolicyIndexerRepository', () => {
         rawify(
           rawPolicyIndexerResponse({
             GuardPolicyBinding: [binding],
-            AllowlistContract: [policy, nativePolicy],
             PolicyConfirmation: confirmations,
           }),
         ),
@@ -383,8 +408,8 @@ describe('PolicyIndexerRepository', () => {
     it('should keep the creation date when the policy is changed', async () => {
       await expect(
         datesOf([
-          confirmation(third),
-          confirmation(second),
+          confirmation(third, { previousKind: policy.kind }),
+          confirmation(second, { previousKind: policy.kind }),
           confirmation(first),
         ]),
       ).resolves.toStrictEqual({ createdAt: first, updatedAt: third });
@@ -398,7 +423,7 @@ describe('PolicyIndexerRepository', () => {
       async (_, removed) => {
         await expect(
           datesOf([
-            confirmation(second, { policy: zeroAddress }, removed),
+            removal(second, removed),
             confirmation(first, {}, removed),
             confirmation(first),
           ]),
@@ -409,7 +434,7 @@ describe('PolicyIndexerRepository', () => {
     it('should count an allowlist rule replaced by another policy as an update', async () => {
       await expect(
         datesOf([
-          confirmation(second, { policy: cosignerPolicy.policy }, nativePolicy),
+          replacement(second, nativePolicy),
           confirmation(first, {}, nativePolicy),
           confirmation(first),
         ]),
@@ -423,7 +448,7 @@ describe('PolicyIndexerRepository', () => {
 
         await expect(
           datesOf([
-            confirmation(third, { policy: zeroAddress }, other),
+            removal(third, other),
             confirmation(second, {}, other),
             confirmation(first),
           ]),
@@ -431,7 +456,7 @@ describe('PolicyIndexerRepository', () => {
       },
     );
 
-    it('should date another policy by its own contract', async () => {
+    it('should date another policy by its own kind', async () => {
       await expect(
         datesOf(
           [
@@ -445,17 +470,13 @@ describe('PolicyIndexerRepository', () => {
     });
 
     it.each([
-      ['removed', zeroAddress],
-      ['replaced', getAddress(faker.finance.ethereumAddress())],
+      ['removed', removal(second)],
+      ['replaced', replacement(second)],
     ])(
       'should restart the creation date once the policy was %s',
-      async (_, other) => {
+      async (_, end) => {
         await expect(
-          datesOf([
-            confirmation(third),
-            confirmation(second, { policy: other }),
-            confirmation(first),
-          ]),
+          datesOf([confirmation(third), end, confirmation(first)]),
         ).resolves.toStrictEqual({ createdAt: third, updatedAt: third });
       },
     );

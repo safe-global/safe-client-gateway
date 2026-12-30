@@ -206,7 +206,6 @@ describe('PolicyIndexerApi', () => {
         'SafeAllowance',
         'SafeDelegate',
         'GuardPolicyBinding',
-        'AllowlistContract:',
         'ConfigurationRoot(',
         'RootRequest:',
         'PolicyConfirmation:',
@@ -219,6 +218,20 @@ describe('PolicyIndexerApi', () => {
           }),
         );
       }
+    });
+
+    it('should request the new and the replaced kind of each policy confirmation', async () => {
+      await readOneSafe();
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            query: expect.stringMatching(
+              /PolicyConfirmation: SafePolicyGuard_PolicyConfirmed\([^)]*\) \{[^}]* kind previousKind /,
+            ),
+          }),
+        }),
+      );
     });
 
     it('should request the policy confirmations newest first', async () => {

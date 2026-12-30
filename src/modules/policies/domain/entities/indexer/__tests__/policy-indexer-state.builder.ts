@@ -29,7 +29,6 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: Array<unknown>;
     SafeDelegate: Array<unknown>;
     GuardPolicyBinding: Array<unknown>;
-    AllowlistContract: Array<unknown>;
     ConfigurationRoot: Array<unknown>;
     RootRequest: Array<unknown>;
     PolicyConfirmation: Array<unknown>;
@@ -40,7 +39,6 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: [],
     SafeDelegate: [],
     GuardPolicyBinding: [],
-    AllowlistContract: [],
     ConfigurationRoot: [],
     RootRequest: [],
     PolicyConfirmation: [],

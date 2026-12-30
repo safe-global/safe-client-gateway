@@ -45,7 +45,6 @@ export const ROW_FIELDS = [
   'SafeAllowance',
   'SafeDelegate',
   'GuardPolicyBinding',
-  'AllowlistContract',
   'ConfigurationRoot',
   'RootRequest',
   'PolicyConfirmation',
