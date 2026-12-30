@@ -12,10 +12,11 @@ import type {
 } from '#/modules/policies/domain/entities/delayed-policy-change.entity';
 import { policyIndexerConfigurationRootBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import { policyIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
-import type {
-  PolicyIndexerConfigurationRoot,
-  PolicyIndexerGuardEnforcedPolicy,
-  PolicyIndexerGuardPolicyKind,
+import {
+  type PolicyIndexerConfigurationRoot,
+  type PolicyIndexerGuardEnforcedPolicy,
+  type PolicyIndexerGuardPolicyKind,
+  PolicyIndexerGuardPolicyKindSchema,
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import {
   PendingDelayedGuardPoliciesStatus,
@@ -29,6 +30,7 @@ import {
   erc20TransferTokenReferences,
   guardPolicyKindsOf,
   guardPolicyTypeOfKind,
+  kindsDatedWith,
   queuedApplyStatus,
   withErc20TransferTokenMetadata,
 } from '#/modules/policies/domain/utils/policy.utils';
@@ -88,6 +90,27 @@ describe('guardPolicyTypeOfKind', () => {
     'UNKNOWN',
   ])('should not report %s', (kind) => {
     expect(guardPolicyTypeOfKind(kind)).toBeNull();
+  });
+});
+
+describe('kindsDatedWith', () => {
+  it.each<PolicyIndexerGuardPolicyKind>(['ERC20_TRANSFER', 'NATIVE_TRANSFER'])(
+    'should date %s with both kinds of the allowlist',
+    (kind) => {
+      expect(kindsDatedWith(kind)).toStrictEqual([
+        'ERC20_TRANSFER',
+        'NATIVE_TRANSFER',
+      ]);
+    },
+  );
+
+  it.each(
+    PolicyIndexerGuardPolicyKindSchema.exclude([
+      'ERC20_TRANSFER',
+      'NATIVE_TRANSFER',
+    ]).options,
+  )('should date %s on its own', (kind) => {
+    expect(kindsDatedWith(kind)).toStrictEqual([kind]);
   });
 });
 

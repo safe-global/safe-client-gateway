@@ -80,6 +80,7 @@ function requestWith(groups: Array<ReturnType<typeof pairGroup>>): object {
         delegates: groups,
         guardPolicyBindings: groups,
         guardPolicyKinds: [...guardPolicyKinds],
+        guardPolicyChanges: groups,
         roots: groups,
         rootRequests: groups.map(({ safe }) => ({ safe })),
       },
@@ -200,6 +201,7 @@ describe('PolicyIndexerApi', () => {
         'SafeAllowance',
         'SafeDelegate',
         'GuardPolicyBinding',
+        'GuardPolicyChange:',
         'ConfigurationRoot(',
         'RootRequest:',
       ]) {
@@ -211,6 +213,20 @@ describe('PolicyIndexerApi', () => {
           }),
         );
       }
+    });
+
+    it('should request the dates of the guard policies', async () => {
+      await readOneSafe();
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            query: expect.stringMatching(
+              /createdAt\s*}\s*GuardPolicyChange:.*changedAt\s*}/s,
+            ),
+          }),
+        }),
+      );
     });
 
     it('should issue one request for many safes on many chains', async () => {
@@ -255,6 +271,7 @@ describe('PolicyIndexerApi', () => {
               delegates: [pairGroup(SEPOLIA, safe)],
               guardPolicyBindings: [],
               guardPolicyKinds: [],
+              guardPolicyChanges: [],
               roots: [],
               rootRequests: [],
             },

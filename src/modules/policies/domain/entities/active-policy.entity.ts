@@ -141,4 +141,8 @@ export type ActivePolicy = {
   enabled: boolean;
   data: ActivePolicyData;
   safe: SafeRef;
+  /** Unix seconds the policy was set. Guard policies only; `null` when unknown. */
+  createdAt?: number | null;
+  /** Unix seconds the policy's type last changed. Guard policies only; `null` when unknown. */
+  updatedAt?: number | null;
 };

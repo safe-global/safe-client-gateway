@@ -298,6 +298,7 @@ export class PolicyIndexerApi {
       SafeAllowance: [],
       SafeDelegate: [],
       GuardPolicyBinding: [],
+      GuardPolicyChange: [],
       ConfigurationRoot: [],
       RootRequest: [],
     };
@@ -344,6 +345,7 @@ export class PolicyIndexerApi {
       SafeAllowance: [],
       SafeDelegate: [],
       GuardPolicyBinding: [],
+      GuardPolicyChange: [],
       ConfigurationRoot: [],
       RootRequest: [],
     };

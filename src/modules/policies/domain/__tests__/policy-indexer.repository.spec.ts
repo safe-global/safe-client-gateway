@@ -9,7 +9,11 @@ import {
   rawIndexerConfigurationRootBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
-import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
+import {
+  type RawIndexerGuardPolicyChange,
+  rawIndexerGuardEnforcedPolicyBuilder,
+  rawIndexerGuardPolicyChangeBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
   rawPolicyIndexerResponse,
@@ -18,6 +22,7 @@ import {
   rawIndexerSafeAllowanceBuilder,
   rawIndexerSafeDelegateBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/safe-allowance.builder';
+import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import { PolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -299,6 +304,128 @@ describe('PolicyIndexerRepository', () => {
       });
 
       expect(result.roots).toStrictEqual([]);
+    });
+  });
+
+  describe('guard policy dates', () => {
+    const policy = rawIndexerGuardEnforcedPolicyBuilder()
+      .with('safe', safe)
+      .build();
+    const nativePolicy = { ...policy, kind: 'NATIVE_TRANSFER' };
+    const allowPolicy = { ...policy, kind: 'ALLOW' };
+    const [earlier, later] = faker.helpers
+      .uniqueArray(
+        () => faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 }),
+        2,
+      )
+      .sort((a, b) => a - b);
+
+    function change(
+      changedAt: number,
+      changed = policy,
+    ): RawIndexerGuardPolicyChange {
+      return rawIndexerGuardPolicyChangeBuilder(changed)
+        .with('changedAt', String(changedAt))
+        .build();
+    }
+
+    async function read(
+      changes: Array<RawIndexerGuardPolicyChange>,
+      binding = policy,
+    ): Promise<PolicyIndexerGuardEnforcedPolicy> {
+      mockPolicyIndexerApi.getState.mockResolvedValue(
+        rawify(
+          rawPolicyIndexerResponse({
+            GuardPolicyBinding: [binding],
+            GuardPolicyChange: changes,
+          }),
+        ),
+      );
+
+      const { guardPolicyBindings } = await target.getState({
+        safes: [{ chainId: SEPOLIA, address: safe }],
+        guardPolicyKinds,
+      });
+
+      return guardPolicyBindings[0];
+    }
+
+    it('should report when the policy was set and its kind last changed', async () => {
+      await expect(read([change(later)])).resolves.toMatchObject({
+        createdAt: Number(policy.createdAt),
+        updatedAt: later,
+      });
+      expect(mockLoggingService.warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['token policy', policy, nativePolicy],
+      ['native transfer policy', nativePolicy, policy],
+    ])(
+      'should date a %s by the later change of both allowlist kinds',
+      async (_, binding, other) => {
+        await expect(
+          read([change(earlier, binding), change(later, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: later });
+        await expect(
+          read([change(later, binding), change(earlier, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: later });
+      },
+    );
+
+    it.each([
+      ['an allowlist policy', policy, allowPolicy],
+      ['another policy', allowPolicy, policy],
+    ])(
+      'should not date %s by a change of an unrelated kind',
+      async (_, binding, other) => {
+        await expect(
+          read([change(earlier, binding), change(later, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: earlier });
+      },
+    );
+
+    it.each([
+      ['chain', { ...policy, chainId: faker.number.int({ max: 1_000 }) }],
+      [
+        'safe',
+        { ...policy, safe: getAddress(faker.finance.ethereumAddress()) },
+      ],
+      [
+        'guard',
+        { ...policy, guard: getAddress(faker.finance.ethereumAddress()) },
+      ],
+    ])('should ignore a change on another %s', async (_, other) => {
+      await expect(
+        read([change(earlier), change(later, other)]),
+      ).resolves.toMatchObject({ updatedAt: earlier });
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['unreadable', faker.lorem.word()],
+    ])(
+      'should keep a policy whose creation date is %s and log it',
+      async (_, createdAt) => {
+        const undated = { ...policy, createdAt } as typeof policy;
+
+        await expect(read([change(later)], undated)).resolves.toMatchObject({
+          policy: policy.policy,
+          createdAt: null,
+          updatedAt: later,
+        });
+        expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+          message: 'Policy indexer rows without a readable creation date',
+          field: 'GuardPolicyBinding',
+          undated: 1,
+          of: 1,
+        });
+      },
+    );
+
+    it('should report no update date when the indexer serves no change', async () => {
+      await expect(read([])).resolves.toMatchObject({ updatedAt: null });
     });
   });
 

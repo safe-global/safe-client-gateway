@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
+import max from 'lodash/max';
 import { type Address, getAddress } from 'viem';
 import type { z } from 'zod';
 import {
@@ -11,7 +12,11 @@ import {
   type PolicyIndexerConfigurationRoot,
   type PolicyIndexerConfigurationRootRow,
   PolicyIndexerConfigurationRootSchema,
+  type PolicyIndexerGuardEnforcedPolicy,
+  type PolicyIndexerGuardEnforcedPolicyRow,
   PolicyIndexerGuardEnforcedPolicySchema,
+  type PolicyIndexerGuardPolicyChange,
+  PolicyIndexerGuardPolicyChangeSchema,
   type PolicyIndexerGuardPolicyKind,
   PolicyIndexerMetaSchema,
   type PolicyIndexerRootRequest,
@@ -26,6 +31,7 @@ import {
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { kindsDatedWith } from '#/modules/policies/domain/utils/policy.utils';
 
 @Injectable()
 export class PolicyIndexerRepository implements IPolicyIndexerRepository {
@@ -62,6 +68,17 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       response.RootRequest,
       'RootRequest',
     );
+    const guardPolicyChanges = this.parseRows(
+      PolicyIndexerGuardPolicyChangeSchema,
+      response.GuardPolicyChange,
+      'GuardPolicyChange',
+    );
+    const guardPolicies = this.parseRows(
+      PolicyIndexerGuardEnforcedPolicySchema,
+      response.GuardPolicyBinding,
+      'GuardPolicyBinding',
+    );
+    this.warnAboutUndatedPolicies(guardPolicies);
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -78,10 +95,8 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         this.withAllowanceDelegateStatus(allowance, delegates),
       ),
       delegates,
-      guardPolicyBindings: this.parseRows(
-        PolicyIndexerGuardEnforcedPolicySchema,
-        response.GuardPolicyBinding,
-        'GuardPolicyBinding',
+      guardPolicyBindings: guardPolicies.map((policy) =>
+        this.withUpdatedAt(policy, guardPolicyChanges),
       ),
       roots: this.parseRows(
         PolicyIndexerConfigurationRootSchema,
@@ -112,6 +127,25 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     );
 
     return { ...root, requestedAt: request?.requestedAt ?? null };
+  }
+
+  /** Folds the last change of the policy's kind, or of its allowlist, onto it. */
+  private withUpdatedAt(
+    policy: PolicyIndexerGuardEnforcedPolicyRow,
+    changes: ReadonlyArray<PolicyIndexerGuardPolicyChange>,
+  ): PolicyIndexerGuardEnforcedPolicy {
+    const kinds = kindsDatedWith(policy.kind);
+    const dates = changes
+      .filter(
+        (change) =>
+          change.chainId === policy.chainId &&
+          change.safe === policy.safe &&
+          change.guard === policy.guard &&
+          kinds.includes(change.kind),
+      )
+      .map(({ changedAt }) => changedAt);
+
+    return { ...policy, updatedAt: max(dates) ?? null };
   }
 
   /**
@@ -162,6 +196,21 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     }
 
     return [...unique.values()];
+  }
+
+  private warnAboutUndatedPolicies(
+    policies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicyRow>,
+  ): void {
+    const undated = policies.filter(({ createdAt }) => createdAt === null);
+
+    if (undated.length > 0) {
+      this.loggingService.warn({
+        message: 'Policy indexer rows without a readable creation date',
+        field: 'GuardPolicyBinding',
+        undated: undated.length,
+        of: policies.length,
+      });
+    }
   }
 
   /**

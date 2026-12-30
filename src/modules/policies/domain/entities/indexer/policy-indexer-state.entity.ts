@@ -179,6 +179,11 @@ const PolicyIndexerGuardEnforcedPolicyBaseSchema = z.object({
   selector: HexSchema,
   operation: z.enum(PolicyOperation),
   policy: AddressSchema,
+  /**
+   * Unix seconds the policy was set. `null` when unreadable: a missing date must
+   * not hide the policy.
+   */
+  createdAt: PolicyIndexerIntegerSchema.nullable().catch(null),
 });
 
 export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
@@ -202,8 +207,33 @@ export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
   ],
 );
 
-export type PolicyIndexerGuardEnforcedPolicy = z.infer<
+/** One guard policy exactly as the indexer serves it. */
+export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
   typeof PolicyIndexerGuardEnforcedPolicySchema
+>;
+
+/** A guard policy with the last change of its kind folded in. */
+export type PolicyIndexerGuardEnforcedPolicy =
+  PolicyIndexerGuardEnforcedPolicyRow & {
+    /** Unix seconds the policy's kind last changed on the guard. */
+    updatedAt: number | null;
+  };
+
+/**
+ * When a policy of one kind last changed for a Safe on a guard. The indexer keeps
+ * the row when the last policy of the kind is gone.
+ */
+export const PolicyIndexerGuardPolicyChangeSchema = z.object({
+  chainId: PolicyIndexerChainIdSchema,
+  safe: AddressSchema,
+  guard: AddressSchema,
+  kind: PolicyIndexerGuardPolicyKindSchema,
+  /** Unix seconds. */
+  changedAt: PolicyIndexerIntegerSchema,
+});
+
+export type PolicyIndexerGuardPolicyChange = z.infer<
+  typeof PolicyIndexerGuardPolicyChangeSchema
 >;
 
 /**
@@ -329,6 +359,7 @@ export const PolicyIndexerRowsSchema = z.object({
   SafeAllowance: z.array(z.unknown()),
   SafeDelegate: z.array(z.unknown()),
   GuardPolicyBinding: z.array(z.unknown()),
+  GuardPolicyChange: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
   RootRequest: z.array(z.unknown()),
 });

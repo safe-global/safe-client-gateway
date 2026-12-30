@@ -14,7 +14,12 @@ export type RawIndexerGuardEnforcedPolicy = {
   kind: string;
   policy: string;
   state: unknown;
+  createdAt: string;
 };
+
+function unixSeconds(): number {
+  return faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 });
+}
 
 export function rawIndexerGuardEnforcedPolicyBuilder(): IBuilder<RawIndexerGuardEnforcedPolicy> {
   return (
@@ -36,6 +41,7 @@ export function rawIndexerGuardEnforcedPolicyBuilder(): IBuilder<RawIndexerGuard
           },
         ],
       })
+      .with('createdAt', String(unixSeconds()))
   );
 }
 
@@ -54,5 +60,27 @@ export function policyIndexerGuardEnforcedPolicyBuilder(): IBuilder<PolicyIndexe
     .with('operation', 'CALL')
     .with('kind', 'ERC20_TRANSFER')
     .with('policy', getAddress(raw.policy))
-    .with('state', raw.state);
+    .with('state', raw.state)
+    .with('createdAt', Number(raw.createdAt))
+    .with('updatedAt', unixSeconds());
+}
+
+export type RawIndexerGuardPolicyChange = {
+  chainId: number;
+  safe: string;
+  guard: string;
+  kind: string;
+  changedAt: string;
+};
+
+/** The last change of the kind of {@link policy}, as the indexer serves it. */
+export function rawIndexerGuardPolicyChangeBuilder(
+  policy: RawIndexerGuardEnforcedPolicy,
+): IBuilder<RawIndexerGuardPolicyChange> {
+  return new Builder<RawIndexerGuardPolicyChange>()
+    .with('chainId', policy.chainId)
+    .with('safe', policy.safe)
+    .with('guard', policy.guard)
+    .with('kind', policy.kind)
+    .with('changedAt', String(unixSeconds()));
 }

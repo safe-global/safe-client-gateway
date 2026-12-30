@@ -29,6 +29,7 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: Array<unknown>;
     SafeDelegate: Array<unknown>;
     GuardPolicyBinding: Array<unknown>;
+    GuardPolicyChange: Array<unknown>;
     ConfigurationRoot: Array<unknown>;
     RootRequest: Array<unknown>;
   }> = {},
@@ -38,6 +39,7 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: [],
     SafeDelegate: [],
     GuardPolicyBinding: [],
+    GuardPolicyChange: [],
     ConfigurationRoot: [],
     RootRequest: [],
     ...overrides,

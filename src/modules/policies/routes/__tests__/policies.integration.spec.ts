@@ -60,7 +60,10 @@ import {
   rawIndexerConfigurationRootBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
-import { rawIndexerGuardEnforcedPolicyBuilder } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
+import {
+  rawIndexerGuardEnforcedPolicyBuilder,
+  rawIndexerGuardPolicyChangeBuilder,
+} from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
   rawPolicyIndexerResponse,
@@ -847,8 +850,14 @@ describe('Space Policies Controller', () => {
           recipients: [{ account: recipient, permission: 'ALWAYS' }],
         })
         .build();
+      const change = rawIndexerGuardPolicyChangeBuilder(binding).build();
       mockUpstream();
-      mockIndexer(rawPolicyIndexerResponse({ GuardPolicyBinding: [binding] }));
+      mockIndexer(
+        rawPolicyIndexerResponse({
+          GuardPolicyBinding: [binding],
+          GuardPolicyChange: [change],
+        }),
+      );
       const { accessToken, spaceId } = await createSpaceWithSafe({
         withSafe: true,
       });
@@ -873,6 +882,8 @@ describe('Space Policies Controller', () => {
           },
           enabled: true,
           safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
+          createdAt: Number(binding.createdAt),
+          updatedAt: Number(change.changedAt),
           data: {
             tokenAddress: token,
             recipients: [{ account: recipient, permission: 'ALWAYS' }],

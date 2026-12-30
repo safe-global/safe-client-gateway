@@ -20,6 +20,7 @@ export type PolicyIndexerVariables = {
   delegates: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyBindings: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
+  guardPolicyChanges: ReadonlyArray<PolicyIndexerPairFilter>;
   roots: ReadonlyArray<PolicyIndexerPairFilter>;
   rootRequests: ReadonlyArray<PolicyIndexerSafeFilter>;
 };
@@ -36,12 +37,17 @@ export type PolicyIndexerVariables = {
  *
  * `RootRequest` is the guard's `RootConfigured` events, for the block time each
  * root was requested at.
+ *
+ * `GuardPolicyChange` is when a policy of each kind last changed on the guard. It
+ * is not filtered by kind: the kinds of one allowlist share their date, whichever
+ * of them the caller asked for.
  */
 export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $allowances: [SafeAllowance_bool_exp!]!
   $delegates: [SafeDelegate_bool_exp!]!
   $guardPolicyBindings: [SafePolicy_bool_exp!]!
   $guardPolicyKinds: [policykind!]!
+  $guardPolicyChanges: [SafePolicyLastChange_bool_exp!]!
   $roots: [ConfigurationRoot_bool_exp!]!
   $rootRequests: [SafePolicyGuard_RootConfigured_bool_exp!]!
 ) {
@@ -63,7 +69,13 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
     where: { _or: $guardPolicyBindings, active: { _eq: true }, kind: { _in: $guardPolicyKinds } }
     order_by: [{ chainId: asc }, { safe: asc }, { target: asc }, { selector: asc }]
   ) {
-    chainId safe guard target selector operation kind policy state
+    chainId safe guard target selector operation kind policy state createdAt
+  }
+  GuardPolicyChange: SafePolicyLastChange(
+    where: { _or: $guardPolicyChanges }
+    order_by: [{ chainId: asc }, { safe: asc }, { guard: asc }, { kind: asc }]
+  ) {
+    chainId safe guard kind changedAt
   }
   ConfigurationRoot(
     where: { _or: $roots }
@@ -111,6 +123,7 @@ export function toPolicyIndexerVariables(
     delegates: groups,
     guardPolicyBindings: guardPolicyGroups,
     guardPolicyKinds,
+    guardPolicyChanges: guardPolicyGroups,
     roots: guardPolicyGroups,
     rootRequests: rootRequestGroups,
   };
