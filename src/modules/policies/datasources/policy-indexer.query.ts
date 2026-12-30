@@ -43,6 +43,9 @@ export type PolicyIndexerVariables = {
  *
  * `PolicyConfirmation` is the guard's `PolicyConfirmed` events, for the block
  * time each policy was set or removed at, newest first.
+ *
+ * `AllowlistContract` is every policy contract an allowlist rule of the Safe ever
+ * used. It includes removed rules, whose kind the indexer keeps.
  */
 export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $allowances: [SafeAllowance_bool_exp!]!
@@ -73,6 +76,13 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   ) {
     chainId safe guard target selector operation kind policy state
   }
+  AllowlistContract: SafePolicy(
+    where: { _or: $guardPolicyBindings, kind: { _in: [ERC20_TRANSFER, NATIVE_TRANSFER] } }
+    distinct_on: [chainId, safe, policy]
+    order_by: [{ chainId: asc }, { safe: asc }, { policy: asc }]
+  ) {
+    chainId safe policy
+  }
   ConfigurationRoot(
     where: { _or: $roots }
     order_by: [{ chainId: asc }, { safe: asc }, { readyAt: asc }]
@@ -89,7 +99,7 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
     where: { _or: $policyConfirmations }
     order_by: [{ blockNumber: desc }, { logIndex: desc }]
   ) {
-    id safe guard target selector operation policy kind previousKind blockTimestamp
+    id safe guard target selector operation policy blockTimestamp
   }
 }`;
 

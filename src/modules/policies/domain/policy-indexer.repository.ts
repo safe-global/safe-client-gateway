@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import takeWhile from 'lodash/takeWhile';
-import { type Address, getAddress } from 'viem';
+import { type Address, getAddress, zeroAddress } from 'viem';
 import type { z } from 'zod';
 import {
   type ILoggingService,
@@ -9,6 +9,7 @@ import {
 } from '#/logging/logging.interface';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
+  PolicyIndexerAllowlistContractSchema,
   type PolicyIndexerConfigurationRoot,
   type PolicyIndexerConfigurationRootRow,
   PolicyIndexerConfigurationRootSchema,
@@ -72,6 +73,11 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       response.PolicyConfirmation,
       'PolicyConfirmation',
     );
+    const allowlistContracts = this.parseRows(
+      PolicyIndexerAllowlistContractSchema,
+      response.AllowlistContract,
+      'AllowlistContract',
+    ).map(({ policy }) => policy);
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -92,7 +98,9 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         PolicyIndexerGuardEnforcedPolicySchema,
         response.GuardPolicyBinding,
         'GuardPolicyBinding',
-      ).map((policy) => this.withPolicyDates(policy, policyConfirmations)),
+      ).map((policy) =>
+        this.withPolicyDates(policy, policyConfirmations, allowlistContracts),
+      ),
       roots: this.parseRows(
         PolicyIndexerConfigurationRootSchema,
         response.ConfigurationRoot,
@@ -132,6 +140,7 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
   private withPolicyDates(
     policy: PolicyIndexerGuardEnforcedPolicyRow,
     confirmations: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+    allowlistContracts: ReadonlyArray<Address>,
   ): PolicyIndexerGuardEnforcedPolicy {
     const onGuard = confirmations.filter((confirmation) =>
       isOnSameGuard(confirmation, policy),
@@ -144,16 +153,45 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       (confirmation) => confirmation.policy === policy.policy,
     );
 
-    const kinds = kindsDatedWith(policy.kind);
-    const lastChange = onGuard.find(({ kind, previousKind }) =>
-      kinds.some((dated) => dated === kind || dated === previousKind),
-    );
-
     return {
       ...policy,
       createdAt: sinceLastSet.at(-1)?.confirmedAt ?? null,
-      updatedAt: lastChange?.confirmedAt ?? null,
+      updatedAt: this.lastChangeOf(
+        isAllowlistRule(policy) ? allowlistContracts : [policy.policy],
+        onGuard,
+      ),
     };
+  }
+
+  /**
+   * When one of the contracts was last set, replaced or removed.
+   *
+   * @param confirmations Of one Safe and guard, newest first.
+   */
+  private lastChangeOf(
+    contracts: ReadonlyArray<Address>,
+    confirmations: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+  ): number | null {
+    const lastChange = confirmations.find(
+      (confirmation, index) =>
+        contracts.includes(confirmation.policy) ||
+        contracts.includes(
+          this.policyBefore(confirmation, confirmations.slice(index + 1)),
+        ),
+    );
+
+    return lastChange?.confirmedAt ?? null;
+  }
+
+  /** The policy a confirmation replaced or removed; the zero address for none. */
+  private policyBefore(
+    confirmation: PolicyIndexerPolicyConfirmation,
+    older: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+  ): Address {
+    return (
+      older.find((candidate) => isOnSameAccess(candidate, confirmation))
+        ?.policy ?? zeroAddress
+    );
   }
 
   /**
@@ -257,14 +295,9 @@ function isOnSameAccess(a: OnAccess, b: OnAccess): boolean {
   );
 }
 
-const ALLOWLIST_KINDS: ReadonlyArray<PolicyIndexerGuardPolicyKind> = [
-  'ERC20_TRANSFER',
-  'NATIVE_TRANSFER',
-];
-
 /** An allowlist is one policy per token and per native recipient. */
-function kindsDatedWith(
-  kind: PolicyIndexerGuardPolicyKind,
-): ReadonlyArray<PolicyIndexerGuardPolicyKind> {
-  return ALLOWLIST_KINDS.includes(kind) ? ALLOWLIST_KINDS : [kind];
+function isAllowlistRule({
+  kind,
+}: PolicyIndexerGuardEnforcedPolicyRow): boolean {
+  return kind === 'ERC20_TRANSFER' || kind === 'NATIVE_TRANSFER';
 }

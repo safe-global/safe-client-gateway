@@ -202,6 +202,11 @@ export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
   ],
 );
 
+/** A policy contract that an allowlist rule uses or used. */
+export const PolicyIndexerAllowlistContractSchema = z.object({
+  policy: AddressSchema,
+});
+
 /** One guard policy exactly as the indexer serves it. */
 export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
   typeof PolicyIndexerGuardEnforcedPolicySchema
@@ -218,7 +223,7 @@ export type PolicyIndexerGuardEnforcedPolicy =
     /** When the policy was set, since it was last removed or replaced. */
     createdAt: number | null;
     /**
-     * When a policy of the same kind was last set, changed or removed on the
+     * When a policy of the same contract was last set, changed or removed on the
      * guard. The ERC-20 and native transfer policies make up one allowlist, so
      * they share the date.
      */
@@ -322,14 +327,9 @@ export type PolicyIndexerRootRequest = z.infer<
   typeof PolicyIndexerRootRequestSchema
 >;
 
-const PolicyIndexerConfirmedKindSchema = z.enum([
-  ...PolicyIndexerGuardPolicyKindSchema.options,
-  'NONE',
-]);
-
 /**
  * A `PolicyConfirmed` event, one per policy set or removed on a guard. A removal
- * names the zero address as its `policy` and `NONE` as its `kind`.
+ * names the zero address as its `policy`.
  */
 export const PolicyIndexerPolicyConfirmationSchema = z
   .object({
@@ -340,9 +340,6 @@ export const PolicyIndexerPolicyConfirmationSchema = z
     selector: HexSchema,
     operation: z.enum(PolicyOperation),
     policy: AddressSchema,
-    kind: PolicyIndexerConfirmedKindSchema,
-    /** Kind of the policy the event replaced or removed; `NONE` for none. */
-    previousKind: PolicyIndexerConfirmedKindSchema,
     /** Unix seconds of the block the policy was set or removed in. */
     blockTimestamp: PolicyIndexerIntegerSchema,
   })
@@ -386,6 +383,7 @@ export const PolicyIndexerRowsSchema = z.object({
   SafeAllowance: z.array(z.unknown()),
   SafeDelegate: z.array(z.unknown()),
   GuardPolicyBinding: z.array(z.unknown()),
+  AllowlistContract: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
   RootRequest: z.array(z.unknown()),
   PolicyConfirmation: z.array(z.unknown()),

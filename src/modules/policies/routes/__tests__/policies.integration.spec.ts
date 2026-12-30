@@ -852,7 +852,6 @@ describe('Space Policies Controller', () => {
         .build();
       const setUp = rawIndexerPolicyConfirmationBuilder(binding).build();
       const edit = rawIndexerPolicyConfirmationBuilder(binding)
-        .with('previousKind', binding.kind)
         .with(
           'blockTimestamp',
           String(
@@ -865,6 +864,7 @@ describe('Space Policies Controller', () => {
       mockIndexer(
         rawPolicyIndexerResponse({
           GuardPolicyBinding: [binding],
+          AllowlistContract: [binding],
           PolicyConfirmation: [edit, setUp],
         }),
       );

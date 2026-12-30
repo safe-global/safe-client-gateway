@@ -74,14 +74,11 @@ export type RawIndexerPolicyConfirmation = {
   selector: string;
   operation: string;
   policy: string;
-  kind: string;
-  previousKind: string;
   blockTimestamp: string;
 };
 
 /**
- * A `PolicyConfirmed` event that first set {@link policy}, as the indexer serves
- * it.
+ * A `PolicyConfirmed` event that set {@link policy}, as the indexer serves it.
  */
 export function rawIndexerPolicyConfirmationBuilder(
   policy: RawIndexerGuardEnforcedPolicy,
@@ -96,8 +93,6 @@ export function rawIndexerPolicyConfirmationBuilder(
     .with('selector', policy.selector)
     .with('operation', policy.operation)
     .with('policy', policy.policy)
-    .with('kind', policy.kind)
-    .with('previousKind', 'NONE')
     .with(
       'blockTimestamp',
       String(faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 })),

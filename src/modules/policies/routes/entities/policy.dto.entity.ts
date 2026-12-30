@@ -388,7 +388,7 @@ export class ActivePolicyDto implements ActivePolicy {
     required: false,
     nullable: true,
     description:
-      'Unix seconds a policy of the same kind was last set, changed or removed for the Safe on the same guard. The ERC-20 and native transfer policies form one allowlist and share the date. Present for guard policies only; null when the date is unknown',
+      'Unix seconds a policy of the same contract was last set, changed or removed for the Safe on the same guard. The ERC-20 and native transfer policies form one allowlist and share the date. Present for guard policies only; null when the date is unknown',
   })
   public readonly updatedAt?: number | null;
 }
