@@ -2,6 +2,10 @@
 import { faker } from '@faker-js/faker';
 import { type Address, getAddress, zeroAddress } from 'viem';
 import type { IBuilder } from '#/__tests__/builder';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import type {
   ActivePolicy,
   SpendingLimitPolicyData,
@@ -11,10 +15,6 @@ import type { PolicyIndexerSafeAllowance } from '#/modules/policies/domain/entit
 import { PolicyType } from '#/modules/policies/domain/entities/policy-type.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { Token } from '#/modules/policies/domain/entities/token.entity';
-import {
-  type TokenMetadataKey,
-  tokenMetadataKey,
-} from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import { SpendingLimitMapper } from '#/modules/policies/routes/mappers/spending-limit.mapper';
 import { erc20TokenBuilder } from '#/modules/tokens/domain/__tests__/token.builder';
 
@@ -50,7 +50,7 @@ describe('SpendingLimitMapper', () => {
   function map(
     allowances: Array<PolicyIndexerSafeAllowance>,
     enabledModules: Array<Address> = [allowanceModule],
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token> = new Map(),
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token> = new Map(),
   ): Array<ActivePolicy> {
     return target.map({ safe, allowances, enabledModules, tokenMetadata });
   }
@@ -421,7 +421,7 @@ describe('SpendingLimitMapper', () => {
       const metadata = erc20TokenBuilder().build();
       const tokenMetadata = new Map([
         [
-          tokenMetadataKey({ chainId: row.chainId, address: row.token }),
+          getChainAddressKey({ chainId: row.chainId, address: row.token }),
           metadata,
         ],
       ]);
@@ -448,7 +448,7 @@ describe('SpendingLimitMapper', () => {
       const otherToken = getAddress(faker.finance.ethereumAddress());
       const tokenMetadata = new Map([
         [
-          tokenMetadataKey({ chainId: row.chainId, address: otherToken }),
+          getChainAddressKey({ chainId: row.chainId, address: otherToken }),
           erc20TokenBuilder().build(),
         ],
       ]);

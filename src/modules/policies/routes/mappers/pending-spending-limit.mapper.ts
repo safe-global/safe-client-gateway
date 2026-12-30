@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Injectable } from '@nestjs/common';
 import { type Address, type Hex, isAddressEqual } from 'viem';
+import {
+  type ChainAddressKey,
+  getChainAddressKey,
+} from '#/domain/common/utils/chain-address-key';
 import { getAllowanceModuleDeployments } from '#/domain/common/utils/deployments';
 import { AllowanceModuleDecoder } from '#/modules/contracts/domain/decoders/allowance-module-decoder.helper';
 import { MultiSendDecoder } from '#/modules/contracts/domain/decoders/multi-send-decoder.helper';
@@ -21,8 +25,6 @@ import {
   pendingTransactionOf,
   queuedCalls,
 } from '#/modules/policies/domain/utils/queued-calls.utils';
-import type { TokenMetadataKey } from '#/modules/policies/domain/utils/token-metadata-key.utils';
-import { tokenMetadataKey } from '#/modules/policies/domain/utils/token-metadata-key.utils';
 import type { MultisigTransaction } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 
 type ModuleChange = { module: Address; change: PendingSpendingLimitChange };
@@ -86,7 +88,7 @@ export class PendingSpendingLimitMapper {
    */
   public attachTokenMetadata(
     policies: ReadonlyArray<PendingQueuedPolicy>,
-    tokenMetadata: ReadonlyMap<TokenMetadataKey, Token>,
+    tokenMetadata: ReadonlyMap<ChainAddressKey, Token>,
   ): Array<PendingQueuedPolicy> {
     return policies.map((policy) => ({
       ...policy,
@@ -100,7 +102,7 @@ export class PendingSpendingLimitMapper {
             ...change,
             tokenMetadata:
               tokenMetadata.get(
-                tokenMetadataKey({
+                getChainAddressKey({
                   chainId: policy.safe.chainId,
                   address: change.token,
                 }),
