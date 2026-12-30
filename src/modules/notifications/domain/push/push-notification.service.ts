@@ -34,10 +34,8 @@ import type {
 } from '#/modules/notifications/domain/push/entities/push-notification-job-data.entity';
 import type { IPushNotificationService } from '#/modules/notifications/domain/push/push-notification.service.interface';
 import {
-  type ConfirmationRequestNotification,
   type IncomingEtherNotification,
   type IncomingTokenNotification,
-  type MessageConfirmationNotification,
   type Notification,
   NotificationType,
 } from '#/modules/notifications/domain/v2/entities/notification.entity';
@@ -45,6 +43,12 @@ import { INotificationsRepositoryV2 } from '#/modules/notifications/domain/v2/no
 import type { Confirmation } from '#/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Safe } from '#/modules/safe/domain/entities/safe.entity';
 import { ISafeRepository } from '#/modules/safe/domain/safe.repository.interface';
+
+type Signer = {
+  subscription: ResolvedSubscriber;
+  address: Address;
+  delegates: Array<Delegate>;
+};
 
 @Injectable()
 export class PushNotificationService implements IPushNotificationService {
@@ -124,12 +128,7 @@ export class PushNotificationService implements IPushNotificationService {
       await Promise.all(
         subscriptions.map(async (subscription): Promise<number> => {
           try {
-            const notification = await this.mapEventNotification(
-              event,
-              subscription.subscriber,
-              safe,
-              subscription.delegates ?? [],
-            );
+            const notification = await this.mapEventNotification(event);
 
             if (!notification) {
               return 0;
@@ -286,63 +285,101 @@ export class PushNotificationService implements IPushNotificationService {
   }
 
   /**
-   * Gets subscribers and their device UUID/cloud messaging tokens for the
-   * given Safe depending on the event type. For owner-only events, resolves
-   * delegate records and attaches them to each subscriber for downstream use.
+   * Gets whom to notify about the event, one subscriber per device.
    *
    * @param event - The webhook {@link Event} to get subscribers for
-   * @param safe - The safe to get subscribers for
-   * @returns Resolved subscribers with pre-fetched delegate records
+   * @param safe - Pre-fetched Safe (null for non-owner events)
+   * @returns All subscribers, or for owner-only events those that have to sign
    */
   private async getRelevantSubscribers(
     event: EventToNotify,
     safe: Safe | null,
   ): Promise<Array<ResolvedSubscriber>> {
-    // If two or more owner keys are registered for the same device we shouldn't send the notification multiple times and therefore we need to group by their cloudMessagingToken
-    const subscriptions = uniqBy(
-      await this.notificationsRepository.getSubscribersBySafe({
-        chainId: event.chainId,
-        safeAddress: event.address,
-      }),
-      'cloudMessagingToken',
+    const subscribers = await this.notificationsRepository.getSubscribersBySafe(
+      { chainId: event.chainId, safeAddress: event.address },
     );
+    const relevant =
+      safe && this.isOwnerOrDelegateOnlyEventToNotify(event)
+        ? await this.getMissingSigners(event, safe, subscribers)
+        : subscribers;
 
-    if (!this.isOwnerOrDelegateOnlyEventToNotify(event)) {
-      return subscriptions;
+    // Several keys can be registered on one device, which is notified once
+    return uniqBy(relevant, 'cloudMessagingToken');
+  }
+
+  /**
+   * Gets the subscribers that are an owner, or the delegate of one, and that
+   * haven't signed yet (neither has their delegator).
+   */
+  private async getMissingSigners(
+    event: PendingTransactionEvent | MessageCreatedEvent,
+    safe: Safe,
+    subscribers: Array<ResolvedSubscriber>,
+  ): Promise<Array<ResolvedSubscriber>> {
+    // Threshold 1 = already confirmed - do not notify
+    if (safe.threshold === 1) {
+      return [];
     }
 
+    const signers = await this.getSigners(event, safe, subscribers);
+    if (signers.length === 0) {
+      return [];
+    }
+
+    // Read once for all. If it fails, the job is retried.
+    const confirmations = await this.getConfirmations(event);
+    if (!confirmations) {
+      return [];
+    }
+
+    return signers
+      .filter(
+        ({ address, delegates }) =>
+          !this.hasSubscriberSigned(address, confirmations, delegates),
+      )
+      .map(({ subscription }) => subscription);
+  }
+
+  private async getSigners(
+    event: PendingTransactionEvent | MessageCreatedEvent,
+    safe: Safe,
+    subscribers: Array<ResolvedSubscriber>,
+  ): Promise<Array<Signer>> {
     const resolved = await Promise.allSettled(
-      subscriptions.map(
-        async (subscription): Promise<ResolvedSubscriber | null> => {
-          if (!subscription.subscriber) {
-            return null;
-          }
-
-          const delegates = await this.resolveSubscriberDelegates({
-            safe,
-            chainId: event.chainId,
-            safeAddress: event.address,
-            subscriber: subscription.subscriber,
-          });
-
-          if (!delegates) {
-            return null;
-          }
-
-          return { ...subscription, delegates };
-        },
-      ),
+      subscribers.map(async (subscription): Promise<Signer | null> => {
+        const address = subscription.subscriber;
+        if (!address) {
+          return null;
+        }
+        const delegates = await this.resolveSubscriberDelegates({
+          safe,
+          chainId: event.chainId,
+          subscriber: address,
+        });
+        return delegates && { subscription, address, delegates };
+      }),
     );
 
-    return resolved
-      .filter(
-        (
-          item,
-        ): item is PromiseFulfilledResult<NonNullable<ResolvedSubscriber>> => {
-          return item.status === 'fulfilled' && item.value !== null;
-        },
-      )
-      .map((result) => result.value);
+    return resolved.flatMap((result) =>
+      result.status === 'fulfilled' && result.value ? [result.value] : [],
+    );
+  }
+
+  private async getConfirmations(
+    event: PendingTransactionEvent | MessageCreatedEvent,
+  ): Promise<Array<Confirmation | MessageConfirmation> | null> {
+    if (event.type === TransactionEventType.PENDING_MULTISIG_TRANSACTION) {
+      const transaction = await this.safeRepository.getMultiSigTransaction({
+        chainId: event.chainId,
+        safeTransactionHash: event.safeTxHash,
+      });
+      return transaction.confirmations;
+    }
+    const message = await this.messagesRepository.getMessageByHash({
+      chainId: event.chainId,
+      messageHash: event.messageHash,
+    });
+    return message.confirmations;
   }
 
   /**
@@ -353,20 +390,11 @@ export class PushNotificationService implements IPushNotificationService {
    *          Empty array means the subscriber is a direct owner (no delegate lookup needed).
    */
   private async resolveSubscriberDelegates(args: {
-    safe: Safe | null;
+    safe: Safe;
     chainId: string;
-    safeAddress: Address;
     subscriber: Address;
   }): Promise<Array<Delegate> | null> {
-    // We don't use Promise.all to avoid unnecessary calls for delegates
-    const safe =
-      args.safe ??
-      (await this.safeRepository.getSafe({
-        chainId: args.chainId,
-        address: args.safeAddress,
-      }));
-
-    if (safe.owners.includes(args.subscriber)) {
+    if (args.safe.owners.includes(args.subscriber)) {
       return [];
     }
     // Unfortunately, the delegate endpoint does not return any results when querying for the delegators of a safe. Instead, you need to query for the delegators of a delegate key.
@@ -377,7 +405,7 @@ export class PushNotificationService implements IPushNotificationService {
 
     const results = delegates?.results ?? [];
     const isDelegate = results.some((delegate) =>
-      isDelegatedByOwner(delegate, safe.owners),
+      isDelegatedByOwner(delegate, args.safe.owners),
     );
 
     return isDelegate ? results : null;
@@ -387,18 +415,12 @@ export class PushNotificationService implements IPushNotificationService {
    * Maps an {@link EventToNotify} to a notification.
    *
    * @param event - {@link EventToNotify} to map
-   * @param subscriber - Subscriber address
-   * @param safe - Pre-fetched Safe (null for non-owner events)
-   * @param delegates - Pre-fetched delegate records for this subscriber
    *
    * @returns The {@link Notification} if the conditions are met, otherwise null
    */
   // biome-ignore lint/suspicious/useAwait: async needed to wrap non-Promise returns in Promise
   private async mapEventNotification(
     event: EventToNotify,
-    subscriber: Address | null,
-    safe: Safe | null,
-    delegates: Array<Delegate>,
   ): Promise<Notification | null> {
     if (
       event.type === TransactionEventType.INCOMING_ETHER ||
@@ -407,26 +429,21 @@ export class PushNotificationService implements IPushNotificationService {
       return this.mapIncomingAssetEventNotification(event);
     }
     if (event.type === TransactionEventType.PENDING_MULTISIG_TRANSACTION) {
-      if (!subscriber) {
-        return null;
-      }
-      return this.mapPendingMultisigTransactionEventNotification(
-        event,
-        subscriber,
-        safe,
-        delegates,
-      );
+      return {
+        type: NotificationType.CONFIRMATION_REQUEST,
+        to: event.to,
+        chainId: event.chainId,
+        address: event.address,
+        safeTxHash: event.safeTxHash,
+      };
     }
     if (event.type === TransactionEventType.MESSAGE_CREATED) {
-      if (!subscriber) {
-        return null;
-      }
-      return this.mapMessageCreatedEventNotification(
-        event,
-        subscriber,
-        safe,
-        delegates,
-      );
+      return {
+        type: NotificationType.MESSAGE_CONFIRMATION_REQUEST,
+        chainId: event.chainId,
+        address: event.address,
+        messageHash: event.messageHash,
+      };
     }
     if (event.type === TransactionEventType.DELETED_MULTISIG_TRANSACTION) {
       return {
@@ -510,117 +527,6 @@ export class PushNotificationService implements IPushNotificationService {
     }
 
     return event;
-  }
-
-  /**
-   * Maps {@link PendingTransactionEvent} to {@link ConfirmationRequestNotification} if:
-   *
-   * - The Safe has a threshold > 1.
-   * - The subscriber (or their delegator) hasn't already signed.
-   *
-   * @param event - {@link PendingTransactionEvent} to map
-   * @param subscriber - Subscriber address
-   * @param safe - Pre-fetched Safe (null triggers lazy fetch)
-   * @param delegates - Pre-fetched delegate records for this subscriber
-   *
-   * @returns The {@link ConfirmationRequestNotification} if the conditions are met, otherwise null
-   */
-  private async mapPendingMultisigTransactionEventNotification(
-    event: PendingTransactionEvent,
-    subscriber: Address,
-    safe: Safe | null,
-    delegates: Array<Delegate>,
-  ): Promise<ConfirmationRequestNotification | null> {
-    const resolvedSafe =
-      safe ??
-      (await this.safeRepository.getSafe({
-        chainId: event.chainId,
-        address: event.address,
-      }));
-
-    // Threshold 1 = confirmed and awaiting execution - do not notify
-    if (resolvedSafe.threshold === 1) {
-      return null;
-    }
-
-    const transaction = await this.safeRepository.getMultiSigTransaction({
-      chainId: event.chainId,
-      safeTransactionHash: event.safeTxHash,
-    });
-
-    // Subscriber has already signed - do not notify
-    if (!transaction?.confirmations) {
-      return null;
-    }
-
-    if (
-      this.hasSubscriberSigned(subscriber, transaction.confirmations, delegates)
-    ) {
-      return null;
-    }
-
-    return {
-      type: NotificationType.CONFIRMATION_REQUEST,
-      to: event.to,
-      chainId: event.chainId,
-      address: event.address,
-      safeTxHash: event.safeTxHash,
-    };
-  }
-
-  /**
-   * Maps {@link MessageCreatedEvent} to {@link MessageConfirmationNotification} if:
-   *
-   * - The Safe has a threshold > 1.
-   * - The subscriber (or their delegator) hasn't already signed.
-   *
-   * @param event - {@link MessageCreatedEvent} to map
-   * @param subscriber - Subscriber address
-   * @param safe - Pre-fetched Safe (null triggers lazy fetch)
-   * @param delegates - Pre-fetched delegate records for this subscriber
-   *
-   * @returns The {@link MessageConfirmationNotification} if the conditions are met, otherwise null
-   */
-  private async mapMessageCreatedEventNotification(
-    event: MessageCreatedEvent,
-    subscriber: Address,
-    safe: Safe | null,
-    delegates: Array<Delegate>,
-  ): Promise<MessageConfirmationNotification | null> {
-    const resolvedSafe =
-      safe ??
-      (await this.safeRepository.getSafe({
-        chainId: event.chainId,
-        address: event.address,
-      }));
-
-    // Threshold 1 = message is confirmed - do not notify
-    if (resolvedSafe.threshold === 1) {
-      return null;
-    }
-
-    const message = await this.messagesRepository.getMessageByHash({
-      chainId: event.chainId,
-      messageHash: event.messageHash,
-    });
-
-    // Subscriber has already signed - do not notify
-    if (!message?.confirmations) {
-      return null;
-    }
-
-    if (
-      this.hasSubscriberSigned(subscriber, message.confirmations, delegates)
-    ) {
-      return null;
-    }
-
-    return {
-      type: NotificationType.MESSAGE_CONFIRMATION_REQUEST,
-      chainId: event.chainId,
-      address: event.address,
-      messageHash: event.messageHash,
-    };
   }
 
   /**
