@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { Inject, Injectable } from '@nestjs/common';
 import takeWhile from 'lodash/takeWhile';
-import { type Address, getAddress } from 'viem';
+import { type Address, getAddress, zeroAddress } from 'viem';
 import type { z } from 'zod';
 import {
   type ILoggingService,
@@ -9,6 +9,7 @@ import {
 } from '#/logging/logging.interface';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
+  PolicyIndexerAllowlistContractSchema,
   type PolicyIndexerConfigurationRoot,
   type PolicyIndexerConfigurationRootRow,
   PolicyIndexerConfigurationRootSchema,
@@ -72,6 +73,11 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       response.PolicyConfirmation,
       'PolicyConfirmation',
     );
+    const allowlistContracts = this.parseRows(
+      PolicyIndexerAllowlistContractSchema,
+      response.AllowlistContract,
+      'AllowlistContract',
+    ).map(({ policy }) => policy);
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -92,7 +98,9 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         PolicyIndexerGuardEnforcedPolicySchema,
         response.GuardPolicyBinding,
         'GuardPolicyBinding',
-      ).map((policy) => this.withPolicyDates(policy, policyConfirmations)),
+      ).map((policy) =>
+        this.withPolicyDates(policy, policyConfirmations, allowlistContracts),
+      ),
       roots: this.parseRows(
         PolicyIndexerConfigurationRootSchema,
         response.ConfigurationRoot,
@@ -132,18 +140,13 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
   private withPolicyDates(
     policy: PolicyIndexerGuardEnforcedPolicyRow,
     confirmations: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+    allowlistContracts: ReadonlyArray<Address>,
   ): PolicyIndexerGuardEnforcedPolicy {
-    const onGuard = confirmations.filter(
-      (confirmation) =>
-        confirmation.chainId === policy.chainId &&
-        confirmation.safe === policy.safe &&
-        confirmation.guard === policy.guard,
+    const onGuard = confirmations.filter((confirmation) =>
+      isOnSameGuard(confirmation, policy),
     );
-    const onAccess = onGuard.filter(
-      (confirmation) =>
-        confirmation.target === policy.target &&
-        confirmation.selector === policy.selector &&
-        confirmation.operation === policy.operation,
+    const onAccess = onGuard.filter((confirmation) =>
+      isOnSameAccess(confirmation, policy),
     );
     const sinceLastSet = takeWhile(
       onAccess,
@@ -153,8 +156,42 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     return {
       ...policy,
       createdAt: sinceLastSet.at(-1)?.confirmedAt ?? null,
-      updatedAt: onGuard.at(0)?.confirmedAt ?? null,
+      updatedAt: this.lastChangeOf(
+        isAllowlistRule(policy) ? allowlistContracts : [policy.policy],
+        onGuard,
+      ),
     };
+  }
+
+  /**
+   * When one of the contracts was last set, replaced or removed.
+   *
+   * @param confirmations Of one Safe and guard, newest first.
+   */
+  private lastChangeOf(
+    contracts: ReadonlyArray<Address>,
+    confirmations: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+  ): number | null {
+    const lastChange = confirmations.find(
+      (confirmation, index) =>
+        contracts.includes(confirmation.policy) ||
+        contracts.includes(
+          this.policyBefore(confirmation, confirmations.slice(index + 1)),
+        ),
+    );
+
+    return lastChange?.confirmedAt ?? null;
+  }
+
+  /** The policy a confirmation replaced or removed; the zero address for none. */
+  private policyBefore(
+    confirmation: PolicyIndexerPolicyConfirmation,
+    older: ReadonlyArray<PolicyIndexerPolicyConfirmation>,
+  ): Address {
+    return (
+      older.find((candidate) => isOnSameAccess(candidate, confirmation))
+        ?.policy ?? zeroAddress
+    );
   }
 
   /**
@@ -234,4 +271,33 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
 
     return parsed.flatMap((result) => (result.success ? [result.data] : []));
   }
+}
+
+type OnGuard = Pick<
+  PolicyIndexerGuardEnforcedPolicyRow,
+  'chainId' | 'safe' | 'guard'
+>;
+
+type OnAccess = Pick<
+  PolicyIndexerGuardEnforcedPolicyRow,
+  'target' | 'selector' | 'operation'
+>;
+
+function isOnSameGuard(a: OnGuard, b: OnGuard): boolean {
+  return a.chainId === b.chainId && a.safe === b.safe && a.guard === b.guard;
+}
+
+function isOnSameAccess(a: OnAccess, b: OnAccess): boolean {
+  return (
+    a.target === b.target &&
+    a.selector === b.selector &&
+    a.operation === b.operation
+  );
+}
+
+/** An allowlist is one policy per token and per native recipient. */
+function isAllowlistRule({
+  kind,
+}: PolicyIndexerGuardEnforcedPolicyRow): boolean {
+  return kind === 'ERC20_TRANSFER' || kind === 'NATIVE_TRANSFER';
 }

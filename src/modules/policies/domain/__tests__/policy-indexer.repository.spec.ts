@@ -310,6 +310,25 @@ describe('PolicyIndexerRepository', () => {
     const policy = rawIndexerGuardEnforcedPolicyBuilder()
       .with('safe', safe)
       .build();
+    const nativePolicy = rawIndexerGuardEnforcedPolicyBuilder()
+      .with('safe', safe)
+      .with('guard', policy.guard)
+      .with('selector', '0x00000000')
+      .with('kind', 'NATIVE_TRANSFER')
+      .with('state', null)
+      .build();
+    const otherTokenPolicy = {
+      ...policy,
+      target: getAddress(faker.finance.ethereumAddress()),
+    };
+    const cosignerPolicy = rawIndexerGuardEnforcedPolicyBuilder()
+      .with('safe', safe)
+      .with('guard', policy.guard)
+      .with('kind', 'COSIGNER')
+      .with('state', {
+        cosigner: getAddress(faker.finance.ethereumAddress()),
+      })
+      .build();
     const [first, second, third] = faker.helpers
       .uniqueArray(
         () => faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 }),
@@ -320,23 +339,26 @@ describe('PolicyIndexerRepository', () => {
     function confirmation(
       confirmedAt: number,
       overrides?: Partial<RawIndexerPolicyConfirmation>,
+      confirmed = policy,
     ): RawIndexerPolicyConfirmation {
       return {
-        ...rawIndexerPolicyConfirmationBuilder(policy)
+        ...rawIndexerPolicyConfirmationBuilder(confirmed)
           .with('blockTimestamp', String(confirmedAt))
           .build(),
         ...overrides,
       };
     }
 
-    /** The dates of `policy`, given the guard's events, newest first. */
+    /** The dates of the policy, given the guard's events, newest first. */
     async function datesOf(
       confirmations: Array<RawIndexerPolicyConfirmation>,
+      binding = policy,
     ): Promise<{ createdAt: number | null; updatedAt: number | null }> {
       mockPolicyIndexerApi.getState.mockResolvedValue(
         rawify(
           rawPolicyIndexerResponse({
-            GuardPolicyBinding: [policy],
+            GuardPolicyBinding: [binding],
+            AllowlistContract: [policy, nativePolicy],
             PolicyConfirmation: confirmations,
           }),
         ),
@@ -368,15 +390,57 @@ describe('PolicyIndexerRepository', () => {
       ).resolves.toStrictEqual({ createdAt: first, updatedAt: third });
     });
 
-    it('should count the removal of another policy on the guard as an update', async () => {
+    it.each([
+      ['token', otherTokenPolicy],
+      ['native recipient', nativePolicy],
+    ])(
+      'should count the removal of the last other %s as an update',
+      async (_, removed) => {
+        await expect(
+          datesOf([
+            confirmation(second, { policy: zeroAddress }, removed),
+            confirmation(first, {}, removed),
+            confirmation(first),
+          ]),
+        ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
+      },
+    );
+
+    it('should count an allowlist rule replaced by another policy as an update', async () => {
       await expect(
         datesOf([
-          confirmation(second, {
-            target: getAddress(faker.finance.ethereumAddress()),
-            policy: zeroAddress,
-          }),
+          confirmation(second, { policy: cosignerPolicy.policy }, nativePolicy),
+          confirmation(first, {}, nativePolicy),
           confirmation(first),
         ]),
+      ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
+    });
+
+    it.each(['COSIGNER', 'ALLOW'])(
+      'should not count a %s policy set and removed on the guard',
+      async (kind) => {
+        const other = { ...cosignerPolicy, kind };
+
+        await expect(
+          datesOf([
+            confirmation(third, { policy: zeroAddress }, other),
+            confirmation(second, {}, other),
+            confirmation(first),
+          ]),
+        ).resolves.toStrictEqual({ createdAt: first, updatedAt: first });
+      },
+    );
+
+    it('should date another policy by its own contract', async () => {
+      await expect(
+        datesOf(
+          [
+            confirmation(third),
+            confirmation(second, {}, cosignerPolicy),
+            confirmation(first, {}, cosignerPolicy),
+          ],
+          cosignerPolicy,
+        ),
       ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
     });
 

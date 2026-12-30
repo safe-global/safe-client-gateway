@@ -147,8 +147,9 @@ export type ActivePolicy = {
    */
   createdAt?: number | null;
   /**
-   * Unix seconds of the last change to any policy of the Safe on the same guard,
-   * removals included. Guard policies only; `null` when the date is unknown.
+   * Unix seconds a policy of the same contract was last set, changed or removed
+   * for the Safe on the same guard. The ERC-20 and native transfer policies share
+   * one date. Guard policies only; `null` when the date is unknown.
    */
   updatedAt?: number | null;
 };

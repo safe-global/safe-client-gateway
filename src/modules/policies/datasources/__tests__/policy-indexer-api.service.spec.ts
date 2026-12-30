@@ -206,6 +206,7 @@ describe('PolicyIndexerApi', () => {
         'SafeAllowance',
         'SafeDelegate',
         'GuardPolicyBinding',
+        'AllowlistContract:',
         'ConfigurationRoot(',
         'RootRequest:',
         'PolicyConfirmation:',

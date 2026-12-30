@@ -202,6 +202,11 @@ export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
   ],
 );
 
+/** A policy contract that an allowlist rule uses or used. */
+export const PolicyIndexerAllowlistContractSchema = z.object({
+  policy: AddressSchema,
+});
+
 /** One guard policy exactly as the indexer serves it. */
 export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
   typeof PolicyIndexerGuardEnforcedPolicySchema
@@ -218,8 +223,9 @@ export type PolicyIndexerGuardEnforcedPolicy =
     /** When the policy was set, since it was last removed or replaced. */
     createdAt: number | null;
     /**
-     * When any policy of the Safe on the guard last changed. A removed policy is
-     * no longer reported, so its removal only shows on the ones that remain.
+     * When a policy of the same contract was last set, changed or removed on the
+     * guard. The ERC-20 and native transfer policies make up one allowlist, so
+     * they share the date.
      */
     updatedAt: number | null;
   };
@@ -377,6 +383,7 @@ export const PolicyIndexerRowsSchema = z.object({
   SafeAllowance: z.array(z.unknown()),
   SafeDelegate: z.array(z.unknown()),
   GuardPolicyBinding: z.array(z.unknown()),
+  AllowlistContract: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
   RootRequest: z.array(z.unknown()),
   PolicyConfirmation: z.array(z.unknown()),

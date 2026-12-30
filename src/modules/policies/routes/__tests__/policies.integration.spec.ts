@@ -864,6 +864,7 @@ describe('Space Policies Controller', () => {
       mockIndexer(
         rawPolicyIndexerResponse({
           GuardPolicyBinding: [binding],
+          AllowlistContract: [binding],
           PolicyConfirmation: [edit, setUp],
         }),
       );
