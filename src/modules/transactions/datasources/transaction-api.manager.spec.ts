@@ -82,6 +82,9 @@ describe('Transaction API Manager Tests', () => {
       if (key === 'expirationTimeInSeconds.notFound.token') {
         return notFoundExpireTimeSeconds;
       }
+      if (key === 'expirationTimeInSeconds.notFound.safe') {
+        return notFoundExpireTimeSeconds;
+      }
       if (key === 'owners.ownersTtlSeconds') {
         return ownersTtlSeconds;
       }

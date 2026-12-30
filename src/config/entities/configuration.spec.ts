@@ -131,3 +131,22 @@ describe('configuration - entitlements.gracePeriodClaimEndsAt', () => {
     },
   );
 });
+
+describe('configuration - expirationTimeInSeconds.notFound.safe', () => {
+  const ENV_KEY = 'SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS';
+  const original = process.env[ENV_KEY];
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env[ENV_KEY];
+    } else {
+      process.env[ENV_KEY] = original;
+    }
+  });
+
+  it('defaults to five minutes when unset', () => {
+    delete process.env[ENV_KEY];
+
+    expect(configuration().expirationTimeInSeconds.notFound.safe).toBe(300);
+  });
+});

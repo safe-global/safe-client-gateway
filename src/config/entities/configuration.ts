@@ -507,6 +507,11 @@ export default () => ({
         process.env.TOKEN_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${60}`,
         10,
       ),
+      // Cleared when the Safe is created. Limits how long a lost event shows.
+      safe: Number.parseInt(
+        process.env.SAFE_NOT_FOUND_EXPIRE_TIME_SECONDS ?? `${300}`,
+        10,
+      ),
       // A missing CoW order can be created later (e.g. the next TWAP part),
       // so a 404 is not cached by default
       swaps: Number.parseInt(

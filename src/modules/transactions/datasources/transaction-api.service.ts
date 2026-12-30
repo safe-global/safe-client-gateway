@@ -46,6 +46,7 @@ export class TransactionApi implements ITransactionApi {
   private readonly indexingExpirationTimeInSeconds: number;
   private readonly defaultNotFoundExpirationTimeSeconds: number;
   private readonly tokenNotFoundExpirationTimeSeconds: number;
+  private readonly safeNotFoundExpirationTimeSeconds: number;
   private readonly ownersExpirationTimeSeconds: number;
   private readonly ownersTimeout: number;
 
@@ -79,6 +80,7 @@ export class TransactionApi implements ITransactionApi {
       this.defaultExpirationTimeInSeconds = hoodiExpirationTime;
       this.defaultNotFoundExpirationTimeSeconds = hoodiExpirationTime;
       this.tokenNotFoundExpirationTimeSeconds = hoodiExpirationTime;
+      this.safeNotFoundExpirationTimeSeconds = hoodiExpirationTime;
       this.ownersExpirationTimeSeconds = hoodiExpirationTime;
     } else {
       this.defaultExpirationTimeInSeconds =
@@ -92,6 +94,10 @@ export class TransactionApi implements ITransactionApi {
       this.tokenNotFoundExpirationTimeSeconds =
         this.configurationService.getOrThrow<number>(
           'expirationTimeInSeconds.notFound.token',
+        );
+      this.safeNotFoundExpirationTimeSeconds =
+        this.configurationService.getOrThrow<number>(
+          'expirationTimeInSeconds.notFound.safe',
         );
       this.ownersExpirationTimeSeconds =
         this.configurationService.getOrThrow<number>('owners.ownersTtlSeconds');
@@ -186,7 +192,7 @@ export class TransactionApi implements ITransactionApi {
       return await this.dataSource.get<Safe>({
         cacheDir,
         url,
-        notFoundExpireTimeSeconds: this.defaultNotFoundExpirationTimeSeconds,
+        notFoundExpireTimeSeconds: this.safeNotFoundExpirationTimeSeconds,
         expireTimeSeconds: this.defaultExpirationTimeInSeconds,
         networkRequest: {
           circuitBreaker: {
