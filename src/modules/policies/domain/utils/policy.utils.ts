@@ -72,6 +72,21 @@ export function guardPolicyTypeOfKind(
   return GUARD_POLICY_TYPE_BY_KIND.get(kind) ?? null;
 }
 
+const ALLOWLIST_KINDS: ReadonlyArray<PolicyIndexerGuardPolicyKind> = [
+  'ERC20_TRANSFER',
+  'NATIVE_TRANSFER',
+];
+
+/**
+ * The kinds that share the update date of {@link kind}. Token and native transfer
+ * policies form one allowlist.
+ */
+export function kindsDatedWith(
+  kind: PolicyIndexerGuardPolicyKind,
+): ReadonlyArray<PolicyIndexerGuardPolicyKind> {
+  return ALLOWLIST_KINDS.includes(kind) ? ALLOWLIST_KINDS : [kind];
+}
+
 /**
  * Whether {@link args.configurations} may set a requested policy type.
  *

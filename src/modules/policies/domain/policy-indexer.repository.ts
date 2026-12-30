@@ -31,6 +31,7 @@ import {
 } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import type { SafeRef } from '#/modules/policies/domain/entities/safe-ref.entity';
 import type { IPolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository.interface';
+import { kindsDatedWith } from '#/modules/policies/domain/utils/policy.utils';
 
 @Injectable()
 export class PolicyIndexerRepository implements IPolicyIndexerRepository {
@@ -220,16 +221,4 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
 
     return parsed.flatMap((result) => (result.success ? [result.data] : []));
   }
-}
-
-const ALLOWLIST_KINDS: ReadonlyArray<PolicyIndexerGuardPolicyKind> = [
-  'ERC20_TRANSFER',
-  'NATIVE_TRANSFER',
-];
-
-/** Token and native transfer policies form one allowlist. */
-function kindsDatedWith(
-  kind: PolicyIndexerGuardPolicyKind,
-): ReadonlyArray<PolicyIndexerGuardPolicyKind> {
-  return ALLOWLIST_KINDS.includes(kind) ? ALLOWLIST_KINDS : [kind];
 }
