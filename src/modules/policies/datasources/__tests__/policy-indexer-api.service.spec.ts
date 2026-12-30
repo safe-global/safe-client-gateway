@@ -8,6 +8,7 @@ import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
+import { POLICY_INDEXER_ROW_LIMIT } from '#/modules/policies/datasources/policy-indexer.query';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
   rawIndexerConfigurationRootBuilder,
@@ -282,6 +283,45 @@ describe('PolicyIndexerApi', () => {
           }),
         }),
       );
+    });
+  });
+
+  describe('policy confirmations at the row limit', () => {
+    const mine = safeRef(SEPOLIA);
+    const policy = rawIndexerGuardEnforcedPolicyBuilder()
+      .with('safe', mine.address)
+      .build();
+    const confirmations = Array.from({ length: POLICY_INDEXER_ROW_LIMIT }, () =>
+      rawIndexerPolicyConfirmationBuilder(policy).build(),
+    );
+
+    it('should drop them all and warn when the limit is reached', async () => {
+      mockIndexerState({
+        GuardPolicyBinding: [policy],
+        PolicyConfirmation: confirmations,
+      });
+
+      const state = await target.getState({ safes: [mine], guardPolicyKinds });
+
+      expect(state).toMatchObject({
+        GuardPolicyBinding: [policy],
+        PolicyConfirmation: [],
+      });
+      expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+        message:
+          'Policy confirmations reached the row limit, dates are unknown',
+        rowLimit: POLICY_INDEXER_ROW_LIMIT,
+      });
+    });
+
+    it('should keep them all below the limit', async () => {
+      const belowLimit = confirmations.slice(1);
+      mockIndexerState({ PolicyConfirmation: belowLimit });
+
+      const state = await target.getState({ safes: [mine], guardPolicyKinds });
+
+      expect(state).toMatchObject({ PolicyConfirmation: belowLimit });
+      expect(mockLoggingService.warn).not.toHaveBeenCalled();
     });
   });
 

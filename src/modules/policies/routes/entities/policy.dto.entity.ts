@@ -380,7 +380,7 @@ export class ActivePolicyDto implements ActivePolicy {
     required: false,
     nullable: true,
     description:
-      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only; null when the policy indexer reports no event for it',
+      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only; null when the date is unknown',
   })
   public readonly createdAt?: number | null;
   @ApiProperty({
@@ -388,7 +388,7 @@ export class ActivePolicyDto implements ActivePolicy {
     required: false,
     nullable: true,
     description:
-      'Unix seconds of the last change to any policy of the Safe on the same guard, removals included. Present for guard policies only; null when the policy indexer reports no event for the guard',
+      'Unix seconds of the last change to any policy of the Safe on the same guard, removals included. Present for guard policies only; null when the date is unknown',
   })
   public readonly updatedAt?: number | null;
 }

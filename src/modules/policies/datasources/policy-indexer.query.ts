@@ -10,6 +10,9 @@ type PolicyIndexerPairFilter = {
   safe: { _in: Array<string> };
 };
 
+/** The most rows the indexer host serves per field; it cuts the rest silently. */
+export const POLICY_INDEXER_ROW_LIMIT = 1_000;
+
 /** Event rows carry no `chainId`; the chain is checked on read, from the id. */
 type PolicyIndexerSafeFilter = {
   safe: { _in: Array<string> };

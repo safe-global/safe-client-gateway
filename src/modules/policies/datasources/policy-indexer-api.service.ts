@@ -18,6 +18,7 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import {
+  POLICY_INDEXER_ROW_LIMIT,
   POLICY_INDEXER_STATE_QUERY,
   toPolicyIndexerVariables,
 } from '#/modules/policies/datasources/policy-indexer.query';
@@ -162,7 +163,10 @@ export class PolicyIndexerApi {
           },
         });
 
-      return { rows: this.queried(data), requestStartedAtMs };
+      return {
+        rows: this.withoutCutConfirmations(this.queried(data)),
+        requestStartedAtMs,
+      };
     } catch (error) {
       throw this.httpErrorFactory.from(error);
     }
@@ -194,6 +198,22 @@ export class PolicyIndexerApi {
     }
 
     return response.data;
+  }
+
+  /**
+   * Drops the policy confirmations of an answer that reached the row limit: with
+   * the oldest ones missing, a policy would get a creation date that is too late.
+   */
+  private withoutCutConfirmations(rows: PolicyIndexerRows): PolicyIndexerRows {
+    if (rows.PolicyConfirmation.length < POLICY_INDEXER_ROW_LIMIT) {
+      return rows;
+    }
+
+    this.loggingService.warn({
+      message: 'Policy confirmations reached the row limit, dates are unknown',
+      rowLimit: POLICY_INDEXER_ROW_LIMIT,
+    });
+    return { ...rows, PolicyConfirmation: [] };
   }
 
   private async cachedSlice(

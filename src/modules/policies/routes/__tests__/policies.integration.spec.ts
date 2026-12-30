@@ -852,7 +852,13 @@ describe('Space Policies Controller', () => {
         .build();
       const setUp = rawIndexerPolicyConfirmationBuilder(binding).build();
       const edit = rawIndexerPolicyConfirmationBuilder(binding)
-        .with('blockTimestamp', String(Number(setUp.blockTimestamp) + 60))
+        .with(
+          'blockTimestamp',
+          String(
+            Number(setUp.blockTimestamp) +
+              faker.number.int({ min: 1, max: 1_000_000 }),
+          ),
+        )
         .build();
       mockUpstream();
       mockIndexer(

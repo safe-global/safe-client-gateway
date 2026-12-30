@@ -398,7 +398,7 @@ describe('PolicyIndexerRepository', () => {
 
     it.each([
       ['target', getAddress(faker.finance.ethereumAddress())],
-      ['selector', '0x23b872dd'],
+      ['selector', faker.string.hexadecimal({ length: 8, casing: 'lower' })],
       ['operation', 'DELEGATECALL'],
     ])(
       'should not take the creation date from an event with another %s',
@@ -413,7 +413,15 @@ describe('PolicyIndexerRepository', () => {
     );
 
     it.each([
-      ['chain', { id: '137_1_1' }],
+      [
+        'chain',
+        {
+          id: rawIndexerPolicyConfirmationBuilder({
+            ...policy,
+            chainId: faker.number.int({ min: 1, max: 1_000 }),
+          }).build().id,
+        },
+      ],
       ['safe', { safe: getAddress(faker.finance.ethereumAddress()) }],
       ['guard', { guard: getAddress(faker.finance.ethereumAddress()) }],
     ])('should ignore an event of another %s', async (_, overrides) => {
