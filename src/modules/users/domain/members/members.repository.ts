@@ -399,21 +399,20 @@ export class MembersRepository implements IMembersRepository {
       throw duplicateInviteError();
     }
 
-    if (existingMember.status === 'INVITED') {
-      await entityManager.update(DbMember, existingMember.id, inviteData);
-      return { reinvite: true };
-    }
-
-    if (existingMember.status === 'DECLINED') {
-      // Guarded on the status so that only one concurrent re-invite wins the row.
+    const { status } = existingMember;
+    if (status === 'INVITED' || status === 'DECLINED') {
+      // Guarded on the status so that a concurrent status change or removal is not overwritten.
       const { affected } = await entityManager.update(
         DbMember,
-        { id: existingMember.id, status: 'DECLINED' },
+        { id: existingMember.id, status },
         { ...inviteData, status: 'INVITED' },
       );
-      if (affected) {
-        return { reinvite: true };
+      if (!affected) {
+        throw new UniqueConstraintError(
+          'The invite changed, please try again.',
+        );
       }
+      return { reinvite: true };
     }
 
     throw duplicateInviteError();
@@ -477,7 +476,7 @@ export class MembersRepository implements IMembersRepository {
     );
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
-      await entityManager.update(DbMember, member.id, {
+      await this.updatePendingInviteOrFail(entityManager, member.id, {
         status: 'ACTIVE',
         name: encryptedName,
         inviteExpiresAt: null,
@@ -516,7 +515,7 @@ export class MembersRepository implements IMembersRepository {
     this.assertInviteNotExpired(member);
 
     await this.postgresDatabaseService.transaction(async (entityManager) => {
-      await entityManager.update(DbMember, member.id, {
+      await this.updatePendingInviteOrFail(entityManager, member.id, {
         status: 'DECLINED',
         inviteExpiresAt: null,
       });
@@ -529,6 +528,22 @@ export class MembersRepository implements IMembersRepository {
         payload: { targetUserId: userId },
       });
     });
+  }
+
+  private async updatePendingInviteOrFail(
+    entityManager: EntityManager,
+    memberId: Member['id'],
+    changes: Partial<Pick<DbMember, 'status' | 'name' | 'inviteExpiresAt'>>,
+  ): Promise<void> {
+    const { affected } = await entityManager.update(
+      DbMember,
+      { id: memberId, status: 'INVITED' },
+      changes,
+    );
+    if (!affected) {
+      // The answer a caller without a pending invite gets.
+      throw new NotFoundException('Workspace not found.');
+    }
   }
 
   private assertInviteNotExpired(member: DbMember): void {
