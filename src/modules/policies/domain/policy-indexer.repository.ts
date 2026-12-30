@@ -73,6 +73,12 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
       response.GuardPolicyChange,
       'GuardPolicyChange',
     );
+    const guardPolicies = this.parseRows(
+      PolicyIndexerGuardEnforcedPolicySchema,
+      response.GuardPolicyBinding,
+      'GuardPolicyBinding',
+    );
+    this.warnAboutUndatedPolicies(guardPolicies);
     const delegates = this.parseRows(
       PolicyIndexerSafeDelegateSchema,
       response.SafeDelegate,
@@ -89,11 +95,9 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
         this.withAllowanceDelegateStatus(allowance, delegates),
       ),
       delegates,
-      guardPolicyBindings: this.parseRows(
-        PolicyIndexerGuardEnforcedPolicySchema,
-        response.GuardPolicyBinding,
-        'GuardPolicyBinding',
-      ).map((policy) => this.withUpdatedAt(policy, guardPolicyChanges)),
+      guardPolicyBindings: guardPolicies.map((policy) =>
+        this.withUpdatedAt(policy, guardPolicyChanges),
+      ),
       roots: this.parseRows(
         PolicyIndexerConfigurationRootSchema,
         response.ConfigurationRoot,
@@ -192,6 +196,21 @@ export class PolicyIndexerRepository implements IPolicyIndexerRepository {
     }
 
     return [...unique.values()];
+  }
+
+  private warnAboutUndatedPolicies(
+    policies: ReadonlyArray<PolicyIndexerGuardEnforcedPolicyRow>,
+  ): void {
+    const undated = policies.filter(({ createdAt }) => createdAt === null);
+
+    if (undated.length > 0) {
+      this.loggingService.warn({
+        message: 'Policy indexer rows without a readable creation date',
+        field: 'GuardPolicyBinding',
+        undated: undated.length,
+        of: policies.length,
+      });
+    }
   }
 
   /**

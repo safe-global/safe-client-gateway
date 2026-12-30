@@ -355,6 +355,7 @@ describe('PolicyIndexerRepository', () => {
         createdAt: Number(policy.createdAt),
         updatedAt: later,
       });
+      expect(mockLoggingService.warn).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -405,7 +406,7 @@ describe('PolicyIndexerRepository', () => {
       ['null', null],
       ['unreadable', faker.lorem.word()],
     ])(
-      'should keep a policy whose creation date is %s',
+      'should keep a policy whose creation date is %s and log it',
       async (_, createdAt) => {
         const undated = { ...policy, createdAt } as typeof policy;
 
@@ -413,6 +414,12 @@ describe('PolicyIndexerRepository', () => {
           policy: policy.policy,
           createdAt: null,
           updatedAt: later,
+        });
+        expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
+          message: 'Policy indexer rows without a readable creation date',
+          field: 'GuardPolicyBinding',
+          undated: 1,
+          of: 1,
         });
       },
     );
