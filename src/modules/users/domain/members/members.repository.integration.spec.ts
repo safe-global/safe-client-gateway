@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 
 import { faker } from '@faker-js/faker';
-import { ForbiddenException, GoneException } from '@nestjs/common';
+import { ForbiddenException, GoneException, HttpStatus } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource, In } from 'typeorm';
 import { type Address, getAddress } from 'viem';
@@ -16,6 +16,7 @@ import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-er
 import { DB_MAX_SAFE_INTEGER } from '#/domain/common/constants';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
 import { getStringEnumKeys } from '#/domain/common/utils/enum';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import {
   oidcAuthPayloadDtoBuilder,
@@ -26,14 +27,21 @@ import { SpaceSafe } from '#/modules/spaces/datasources/safes/entities/space-saf
 import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity.db';
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
+import type { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import { SpaceStatus } from '#/modules/spaces/domain/entities/space.entity';
 import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
+import {
+  emailInviteUserDtoBuilder,
+  walletInviteUserDtoBuilder,
+} from '#/modules/spaces/routes/members/entities/__tests__/invite-user.dto.builder';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import {
   createEncryptingMockUserEncryptionService,
   createMockUserEncryptionService,
 } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
+import type { Invitation } from '#/modules/users/domain/entities/invitation.entity';
 import {
   InviteType,
   type InviteUserInput,
@@ -44,13 +52,19 @@ import {
 } from '#/modules/users/domain/entities/member.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import type { ExistingInvitePolicy } from '#/modules/users/domain/members/members.repository.interface';
+import type { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
 import { WalletsRepository } from '#/modules/wallets/domain/wallets.repository';
-import { EmailAddressSchema } from '#/validation/entities/schemas/email-address.schema';
+import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
+import {
+  type EmailAddress,
+  EmailAddressSchema,
+} from '#/validation/entities/schemas/email-address.schema';
 
 const mockLoggingService = {
   debug: vi.fn(),
@@ -70,6 +84,8 @@ const MemberStatusKeys = getStringEnumKeys(MemberStatus);
 describe('MembersRepository', () => {
   let postgresDatabaseService: PostgresDatabaseService;
   let membersRepository: MembersRepository;
+  let spaceAuditRepository: MockedObject<ISpaceAuditRepository>;
+  let userProvisioningRepository: MockedObject<IUserProvisioningRepository>;
 
   const testDatabaseName = faker.string.alpha({
     length: 10,
@@ -144,6 +160,8 @@ describe('MembersRepository', () => {
       postgresDatabaseService,
       createMockWalletEncryptionService(),
     );
+    spaceAuditRepository = createMockSpaceAuditRepository();
+    userProvisioningRepository = createMockUserProvisioningRepository();
     membersRepository = new MembersRepository(
       postgresDatabaseService,
       new UsersRepository(
@@ -152,6 +170,8 @@ describe('MembersRepository', () => {
         createMockSpaceAuditRepository(),
         createMockUserEncryptionService(),
         createMockWalletEncryptionService(),
+        createMockUserProvisioningRepository(),
+        mockLoggingService,
       ),
       new SpacesRepository(
         postgresDatabaseService,
@@ -160,12 +180,13 @@ describe('MembersRepository', () => {
         createMockSpaceEncryptionService(),
         createMockMemberEncryptionService(),
       ),
-      createMockSpaceAuditRepository(),
+      spaceAuditRepository,
       walletsRepo,
       createMockUserEncryptionService(),
       createMockWalletEncryptionService(),
       createMockMemberEncryptionService(),
       mockLoggingService,
+      userProvisioningRepository,
     );
   });
 
@@ -732,6 +753,7 @@ describe('MembersRepository', () => {
             email: null,
             emailIndex: null,
             extUserId: null,
+            authUserId: null,
             id: member.generatedMaps[0].id,
             status: 'ACTIVE',
             updatedAt: expect.any(Date),
@@ -1278,6 +1300,312 @@ describe('MembersRepository', () => {
       }
     });
 
+    describe('provisioning', () => {
+      async function createSpaceWithAdmin(): Promise<{
+        actorUserId: number;
+        spaceId: Space['id'];
+      }> {
+        const { userId, user } = await createSiweUser();
+        const space = await dbSpacesRepository.insert({
+          name: nameBuilder(),
+          status: 'ACTIVE',
+        });
+        await dbMembersRepository.insert({
+          user,
+          space: space.generatedMaps[0],
+          name: nameBuilder(),
+          role: 'ADMIN',
+          status: 'ACTIVE',
+          invitedBy: null,
+        });
+        return { actorUserId: userId, spaceId: space.generatedMaps[0].id };
+      }
+
+      it('should store the ids of new wallet and email invitees', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const walletInvite = walletInviteUserDtoBuilder().build();
+        const emailInvite = emailInviteUserDtoBuilder().build();
+        const walletAuthUserId = fakeUuid();
+        const emailAuthUserId = fakeUuid();
+        userProvisioningRepository.provision.mockImplementation((identity) =>
+          Promise.resolve(
+            'address' in identity ? walletAuthUserId : emailAuthUserId,
+          ),
+        );
+
+        const [walletInvitation, emailInvitation] =
+          await membersRepository.inviteUsers({
+            actorUserId,
+            spaceId,
+            users: [walletInvite, emailInvite],
+            inviteExpiresAt: faker.date.future(),
+          });
+
+        await expect(
+          dbUserRepo.findOneByOrFail({ id: walletInvitation.userId }),
+        ).resolves.toEqual(
+          expect.objectContaining({
+            status: 'PENDING',
+            authUserId: walletAuthUserId,
+          }),
+        );
+        await expect(
+          dbUserRepo.findOneByOrFail({ id: emailInvitation.userId }),
+        ).resolves.toEqual(
+          expect.objectContaining({
+            status: 'PENDING',
+            authUserId: emailAuthUserId,
+          }),
+        );
+      });
+
+      it('should provision only the email with no user yet', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const knownInvite = emailInviteUserDtoBuilder().build();
+        const newInvite = emailInviteUserDtoBuilder().build();
+        const authUserId = fakeUuid();
+        const known = await dbUserRepo.insert({
+          status: 'ACTIVE',
+          email: knownInvite.email,
+          authUserId,
+        });
+
+        const [knownInvitation] = await membersRepository.inviteUsers({
+          actorUserId,
+          spaceId,
+          users: [knownInvite, newInvite],
+          inviteExpiresAt: faker.date.future(),
+        });
+
+        expect(
+          userProvisioningRepository.provision,
+        ).toHaveBeenCalledExactlyOnceWith({ email: newInvite.email });
+        expect(knownInvitation.userId).toBe(known.identifiers[0].id);
+        await expect(
+          dbUserRepo.findOneByOrFail({ id: knownInvitation.userId }),
+        ).resolves.toEqual(expect.objectContaining({ authUserId }));
+      });
+
+      it('should save nothing when one invitee cannot be provisioned', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const failure = new DataSourceError(
+          faker.lorem.sentence(),
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+        userProvisioningRepository.provision
+          .mockResolvedValueOnce(fakeUuid())
+          .mockRejectedValueOnce(failure);
+
+        await expect(
+          membersRepository.inviteUsers({
+            actorUserId,
+            spaceId,
+            users: [
+              walletInviteUserDtoBuilder().build(),
+              emailInviteUserDtoBuilder().build(),
+            ],
+            inviteExpiresAt: faker.date.future(),
+          }),
+        ).rejects.toBe(failure);
+
+        // Only the admin.
+        await expect(dbUserRepo.count()).resolves.toBe(1);
+        await expect(dbMembersRepository.count()).resolves.toBe(1);
+        expect(spaceAuditRepository.record).not.toHaveBeenCalled();
+      });
+
+      it('should save nothing when the account belongs to another user', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const authUserId = fakeUuid();
+        await dbUserRepo.insert({ status: 'ACTIVE', authUserId });
+        userProvisioningRepository.provision
+          .mockResolvedValueOnce(fakeUuid())
+          .mockResolvedValueOnce(authUserId);
+
+        await expect(
+          membersRepository.inviteUsers({
+            actorUserId,
+            spaceId,
+            users: [
+              walletInviteUserDtoBuilder().build(),
+              emailInviteUserDtoBuilder().build(),
+            ],
+            inviteExpiresAt: faker.date.future(),
+          }),
+        ).rejects.toThrow(
+          new UniqueConstraintError('One of the users cannot be invited.'),
+        );
+
+        // The admin and the owner of the account.
+        await expect(dbUserRepo.count()).resolves.toBe(2);
+        await expect(dbMembersRepository.count()).resolves.toBe(1);
+      });
+
+      describe('when an invitee with a user changes while another is provisioned', () => {
+        /** Runs `change` during the call for the new invitee, then expects nothing to be saved. */
+        async function expectInviteRefused(args: {
+          knownInvite: InviteUserInput;
+          change: () => Promise<unknown>;
+        }): Promise<void> {
+          const { actorUserId, spaceId } = await createSpaceWithAdmin();
+          let userIdsAfterChange: Array<User['id']> = [];
+          userProvisioningRepository.provision.mockImplementationOnce(
+            async () => {
+              await args.change();
+              userIdsAfterChange = await findUserIds();
+              return fakeUuid();
+            },
+          );
+
+          await expect(
+            membersRepository.inviteUsers({
+              actorUserId,
+              spaceId,
+              users: [args.knownInvite, emailInviteUserDtoBuilder().build()],
+              inviteExpiresAt: faker.date.future(),
+            }),
+          ).rejects.toThrow(InviteeChangedError);
+
+          expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(1);
+          await expect(findUserIds()).resolves.toEqual(userIdsAfterChange);
+          // Only the admin.
+          await expect(dbMembersRepository.count()).resolves.toBe(1);
+        }
+
+        async function findUserIds(): Promise<Array<User['id']>> {
+          const users = await dbUserRepo.find({ order: { id: 'ASC' } });
+          return users.map((user) => user.id);
+        }
+
+        async function insertUser(user: Partial<User>): Promise<User['id']> {
+          const { identifiers } = await dbUserRepo.insert({
+            status: 'ACTIVE',
+            ...user,
+          });
+          return identifiers[0].id;
+        }
+
+        it('should save nothing when the wallet moved to another user', async () => {
+          const knownInvite = walletInviteUserDtoBuilder().build();
+          const { address } = knownInvite;
+          const previousOwner = await insertUser({});
+          await dbWalletRepo.insert({ address, user: { id: previousOwner } });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: async () => {
+              await dbWalletRepo.delete({ address });
+              const newOwner = await insertUser({});
+              await dbWalletRepo.insert({ address, user: { id: newOwner } });
+            },
+          });
+        });
+
+        it('should save nothing when the user of the wallet was deleted', async () => {
+          const knownInvite = walletInviteUserDtoBuilder().build();
+          const id = await insertUser({});
+          await dbWalletRepo.insert({
+            address: knownInvite.address,
+            user: { id },
+          });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: () => dbUserRepo.delete({ id }),
+          });
+        });
+
+        it('should save nothing when the user of the email was deleted', async () => {
+          const knownInvite = emailInviteUserDtoBuilder().build();
+          const id = await insertUser({ email: knownInvite.email });
+
+          await expectInviteRefused({
+            knownInvite,
+            change: () => dbUserRepo.delete({ id }),
+          });
+        });
+      });
+
+      it('should keep the account of a user who adds the invited wallet meanwhile', async () => {
+        const { actorUserId, spaceId } = await createSpaceWithAdmin();
+        const invite = walletInviteUserDtoBuilder().build();
+        const authUserId = fakeUuid();
+        const { identifiers } = await dbUserRepo.insert({
+          status: 'ACTIVE',
+          authUserId,
+        });
+        const { id } = identifiers[0];
+        userProvisioningRepository.provision.mockImplementationOnce(
+          async () => {
+            await dbWalletRepo.insert({
+              address: invite.address,
+              user: { id },
+            });
+            return fakeUuid();
+          },
+        );
+        const inviteWallet = (): Promise<Array<Invitation>> =>
+          membersRepository.inviteUsers({
+            actorUserId,
+            spaceId,
+            users: [invite],
+            inviteExpiresAt: faker.date.future(),
+          });
+
+        await expect(inviteWallet()).rejects.toThrow(InviteeChangedError);
+
+        await expect(dbUserRepo.findOneByOrFail({ id })).resolves.toEqual(
+          expect.objectContaining({ authUserId }),
+        );
+        // Only the admin.
+        await expect(dbMembersRepository.count()).resolves.toBe(1);
+
+        // The wallet now has a user, so a second try needs no account.
+        await expect(inviteWallet()).resolves.toEqual([
+          expect.objectContaining({ userId: id }),
+        ]);
+        expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(1);
+        await expect(dbUserRepo.findOneByOrFail({ id })).resolves.toEqual(
+          expect.objectContaining({ authUserId }),
+        );
+      });
+
+      it('should link one user when two spaces invite the same new wallet at once', async () => {
+        const first = await createSpaceWithAdmin();
+        const second = await createSpaceWithAdmin();
+        const invite = walletInviteUserDtoBuilder().build();
+        const authUserId = fakeUuid();
+        // Holds the first call until the second one, so that both invites look
+        // the wallet up before either creates its user.
+        const bothInvitesProvision = Promise.withResolvers<void>();
+        userProvisioningRepository.provision
+          .mockImplementationOnce(async () => {
+            await bothInvitesProvision.promise;
+            return authUserId;
+          })
+          .mockImplementationOnce(() => {
+            bothInvitesProvision.resolve();
+            return Promise.resolve(authUserId);
+          });
+
+        const [[firstInvitation], [secondInvitation]] = await Promise.all(
+          [first, second].map((space) =>
+            membersRepository.inviteUsers({
+              ...space,
+              users: [invite],
+              inviteExpiresAt: faker.date.future(),
+            }),
+          ),
+        );
+
+        expect(userProvisioningRepository.provision).toHaveBeenCalledTimes(2);
+        expect(firstInvitation.userId).toBe(secondInvitation.userId);
+        await expect(dbUserRepo.findBy({ authUserId })).resolves.toEqual([
+          expect.objectContaining({ id: firstInvitation.userId }),
+        ]);
+      });
+    });
+
     it('should throw an error if the space does not exist', async () => {
       const inviteExpiresAt = faker.date.future();
       const { authPayload } = await createSiweUser();
@@ -1444,6 +1772,7 @@ describe('MembersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userId,
         status: 'ACTIVE', // No longer PENDING
         updatedAt: expect.any(Date),
@@ -1592,6 +1921,7 @@ describe('MembersRepository', () => {
           email: null,
           emailIndex: null,
           extUserId: null,
+          authUserId: null,
           id: userId,
           status: 'ACTIVE', // No longer PENDING
           updatedAt: expect.any(Date),
@@ -1912,6 +2242,7 @@ describe('MembersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userId,
         status: 'PENDING', // Remains PENDING
         updatedAt: expect.any(Date),
@@ -2244,6 +2575,7 @@ describe('MembersRepository', () => {
             email: null,
             emailIndex: null,
             extUserId: null,
+            authUserId: null,
             id: userId,
             status: userStatus,
             updatedAt: expect.any(Date),
@@ -3802,8 +4134,11 @@ describe('MembersRepository', () => {
     // users' emails land in the database as `kms:v1:` ciphertext and read
     // paths must decrypt them.
     let encryptingMembersRepository: MembersRepository;
+    let encryptingUserProvisioningRepository: MockedObject<IUserProvisioningRepository>;
 
     beforeEach(() => {
+      encryptingUserProvisioningRepository =
+        createMockUserProvisioningRepository();
       const userEncryptionService = createEncryptingMockUserEncryptionService();
       encryptingMembersRepository = new MembersRepository(
         postgresDatabaseService,
@@ -3816,6 +4151,8 @@ describe('MembersRepository', () => {
           createMockSpaceAuditRepository(),
           userEncryptionService,
           createMockWalletEncryptionService(),
+          createMockUserProvisioningRepository(),
+          mockLoggingService,
         ),
         new SpacesRepository(
           postgresDatabaseService,
@@ -3833,6 +4170,7 @@ describe('MembersRepository', () => {
         createMockWalletEncryptionService(),
         createMockMemberEncryptionService(),
         mockLoggingService,
+        encryptingUserProvisioningRepository,
       );
     });
 
@@ -3845,7 +4183,7 @@ describe('MembersRepository', () => {
     async function inviteMemberWithEncryptedEmail(): Promise<{
       spaceId: Space['id'];
       adminAuthPayload: AuthPayload;
-      inviteEmail: string;
+      inviteEmail: EmailAddress;
       invitedUserId: number;
     }> {
       const { user: owner, authPayload } = await createSiweUser();
@@ -3892,6 +4230,24 @@ describe('MembersRepository', () => {
         invitedUserId,
       };
     }
+
+    it('should not provision an invitee whose encrypted email has a user', async () => {
+      const { spaceId, adminAuthPayload, inviteEmail, invitedUserId } =
+        await inviteMemberWithEncryptedEmail();
+
+      const [reinvitation] = await encryptingMembersRepository.inviteUsers({
+        actorUserId: Number(adminAuthPayload.sub),
+        spaceId,
+        users: [emailInviteUserDtoBuilder().with('email', inviteEmail).build()],
+        inviteExpiresAt: faker.date.future(),
+      });
+
+      expect(reinvitation.userId).toBe(invitedUserId);
+      // By the first invite only.
+      expect(
+        encryptingUserProvisioningRepository.provision,
+      ).toHaveBeenCalledExactlyOnceWith({ email: inviteEmail });
+    });
 
     it('should return decrypted member emails from findAuthorizedMembersOrFail', async () => {
       const { spaceId, adminAuthPayload, inviteEmail, invitedUserId } =

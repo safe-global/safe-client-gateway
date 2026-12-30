@@ -13,6 +13,7 @@ export function userBuilder(): IBuilder<User> {
     .with('status', faker.helpers.arrayElement(getStringEnumKeys(UserStatus)))
     .with('extUserId', null)
     .with('email', null)
+    .with('authUserId', null)
     .with('wallets', [])
     .with('members', [])
     .with('createdAt', new Date())

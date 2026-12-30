@@ -12,12 +12,17 @@ import { EntityManager, In, IsNull } from 'typeorm';
 import type { Address } from 'viem';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { isUniqueConstraintError } from '#/datasources/errors/helpers/is-unique-constraint-error.helper';
+import {
+  type ILoggingService,
+  LoggingService,
+} from '#/logging/logging.interface';
 import { AuthPayload } from '#/modules/auth/domain/entities/auth-payload.entity';
 import { getAuthenticatedUserIdOrFail } from '#/modules/auth/utils/assert-authenticated.utils';
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository.interface';
 import { Member as DbMember } from '#/modules/users/datasources/entities/member.entity.db';
 import { User as DbUser } from '#/modules/users/datasources/entities/users.entity.db';
+import type { ProvisionIdentity } from '#/modules/users/domain/entities/provisioned-user.entity';
 import type { User } from '#/modules/users/domain/entities/user.entity';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { UserEmailAlreadyInUseError } from '#/modules/users/domain/errors/user-email-already-in-use.error';
@@ -28,6 +33,7 @@ import {
   lockUserForAdminChange,
 } from '#/modules/users/domain/members/utils/members.utils';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
+import { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
 import type { IUsersRepository } from '#/modules/users/domain/users.repository.interface';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { WalletEncryptionService } from '#/modules/wallets/domain/wallet-encryption.service';
@@ -44,6 +50,10 @@ export class UsersRepository implements IUsersRepository {
     private readonly spaceAuditRepository: ISpaceAuditRepository,
     private readonly userEncryptionService: UserEncryptionService,
     private readonly walletEncryptionService: WalletEncryptionService,
+    @Inject(IUserProvisioningRepository)
+    private readonly userProvisioningRepository: IUserProvisioningRepository,
+    @Inject(LoggingService)
+    private readonly loggingService: ILoggingService,
   ) {}
 
   /**
@@ -92,7 +102,7 @@ export class UsersRepository implements IUsersRepository {
 
     const walletAddress = args.authPayload.signer_address;
 
-    return this.postgresDatabaseService.transaction(
+    const user = await this.postgresDatabaseService.transaction(
       async (entityManager: EntityManager) => {
         const userId = await this.create(args.status, entityManager);
 
@@ -107,6 +117,33 @@ export class UsersRepository implements IUsersRepository {
         return { id: userId };
       },
     );
+    await this.provisionSignup(user.id, { address: walletAddress });
+    return user;
+  }
+
+  /**
+   * Links a user this request created to their safe-auth-service account. Call
+   * it after the commit: it never throws, so a signup succeeds without the
+   * link, and the backfill fills in what is missing.
+   */
+  private async provisionSignup(
+    userId: User['id'],
+    identity: ProvisionIdentity,
+  ): Promise<void> {
+    try {
+      const authUserId =
+        await this.userProvisioningRepository.provision(identity);
+      if (!authUserId) {
+        return;
+      }
+      const userRepository =
+        await this.postgresDatabaseService.getRepository(DbUser);
+      await userRepository.update(userId, { authUserId });
+    } catch (error) {
+      this.loggingService.warn(
+        `Failed to link a new user to safe-auth-service. userId=${userId}, error=${error instanceof Error ? error.name : 'unknown error'}`,
+      );
+    }
   }
 
   public async create(
@@ -174,6 +211,7 @@ export class UsersRepository implements IUsersRepository {
     };
   }
 
+  // Provisioning assumes one wallet per user, see src/modules/auth/AUTH.md.
   async addWalletToUser(args: {
     walletAddress: Address;
     authPayload: AuthPayload;
@@ -331,14 +369,20 @@ export class UsersRepository implements IUsersRepository {
     return decryptedUser;
   }
 
-  public findOrCreateByWalletAddress(
+  /**
+   * Returns the id of the user who owns this wallet, or creates the user and
+   * the wallet. A user created here is provisioned in safe-auth-service, unless
+   * `entityManager` is given: provisioning is then up to the caller, who owns
+   * the transaction.
+   */
+  public async findOrCreateByWalletAddress(
     address: Address,
     status: keyof typeof UserStatus = 'ACTIVE',
     entityManager?: EntityManager,
   ): Promise<User['id']> {
     const findOrCreate = async (
       manager: EntityManager,
-    ): Promise<User['id']> => {
+    ): Promise<{ userId: User['id']; isCreated: boolean }> => {
       // Match encrypted rows on the blind index; with encryption disabled
       // (no index key configured) the address is stored and matched as
       // plaintext.
@@ -349,7 +393,7 @@ export class UsersRepository implements IUsersRepository {
         relations: { user: true },
       });
       if (existing) {
-        return existing.user.id;
+        return { userId: existing.user.id, isCreated: false };
       }
 
       // status only applies when creating a user for a new wallet.
@@ -377,7 +421,7 @@ export class UsersRepository implements IUsersRepository {
         .execute();
 
       if (insert.identifiers[0]) {
-        return userId;
+        return { userId, isCreated: true };
       }
 
       await manager.delete(DbUser, userId);
@@ -388,14 +432,19 @@ export class UsersRepository implements IUsersRepository {
       if (!raced) {
         throw new NotFoundException(`Wallet not found. Address=${address}`);
       }
-      return raced.user.id;
+      return { userId: raced.user.id, isCreated: false };
     };
 
     if (entityManager) {
-      return findOrCreate(entityManager);
+      return (await findOrCreate(entityManager)).userId;
     }
 
-    return this.postgresDatabaseService.transaction(findOrCreate);
+    const { userId, isCreated } =
+      await this.postgresDatabaseService.transaction(findOrCreate);
+    if (isCreated) {
+      await this.provisionSignup(userId, { address });
+    }
+    return userId;
   }
 
   /**
@@ -459,7 +508,8 @@ export class UsersRepository implements IUsersRepository {
    *  1. existing user with this `extUserId` → reconcile email
    *  2. PENDING placeholder created by a prior email invite → claim by
    *     setting `extUserId` and flipping to ACTIVE
-   *  3. otherwise INSERT a fresh ACTIVE user with email at insert time
+   *  3. otherwise INSERT a fresh ACTIVE user with email at insert time, and
+   *     provision it in safe-auth-service
    *
    * @param extUserId - The external (OIDC provider) user identifier.
    * @param email - The verified email address to associate with the user.
@@ -485,8 +535,9 @@ export class UsersRepository implements IUsersRepository {
       return claimed;
     }
 
+    let userId: User['id'];
     try {
-      return await this.postgresDatabaseService.transaction(
+      userId = await this.postgresDatabaseService.transaction(
         async (entityManager) => {
           return await this.create('ACTIVE', entityManager, {
             extUserId,
@@ -514,6 +565,9 @@ export class UsersRepository implements IUsersRepository {
       }
       throw error;
     }
+
+    await this.provisionSignup(userId, { email });
+    return userId;
   }
 
   /**

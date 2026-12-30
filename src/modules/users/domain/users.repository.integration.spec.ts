@@ -39,14 +39,17 @@ import type { ISpaceAuditRepository } from '#/modules/spaces/domain/audit/space-
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
 import { UserStatus } from '#/modules/users/domain/entities/user.entity';
 import { UserEmailAlreadyInUseError } from '#/modules/users/domain/errors/user-email-already-in-use.error';
 import { UserEncryptionService } from '#/modules/users/domain/user-encryption.service';
+import type { IUserProvisioningRepository } from '#/modules/users/domain/user-provisioning.repository.interface';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
 import { Wallet } from '#/modules/wallets/datasources/entities/wallets.entity.db';
 import { createMockWalletEncryptionService } from '#/modules/wallets/domain/__tests__/wallet-encryption.service.mock';
 import { WalletsRepository } from '#/modules/wallets/domain/wallets.repository';
 import { fakeEmailAddress } from '#/validation/entities/schemas/__tests__/email-address.builder';
+import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 import type { EmailAddress } from '#/validation/entities/schemas/email-address.schema';
 
 const mockLoggingService = {
@@ -62,6 +65,7 @@ describe('UsersRepository', () => {
   let postgresDatabaseService: PostgresDatabaseService;
   let usersRepository: UsersRepository;
   let spaceAuditRepository: MockedObject<ISpaceAuditRepository>;
+  let userProvisioningRepository: MockedObject<IUserProvisioningRepository>;
 
   const testDatabaseName = faker.string.alpha({
     length: 10,
@@ -124,6 +128,7 @@ describe('UsersRepository', () => {
     await migrator.migrate();
 
     spaceAuditRepository = createMockSpaceAuditRepository();
+    userProvisioningRepository = createMockUserProvisioningRepository();
     usersRepository = new UsersRepository(
       postgresDatabaseService,
       new WalletsRepository(
@@ -133,6 +138,8 @@ describe('UsersRepository', () => {
       spaceAuditRepository,
       createMockUserEncryptionService(),
       createMockWalletEncryptionService(),
+      userProvisioningRepository,
+      mockLoggingService,
     );
   });
 
@@ -253,6 +260,7 @@ describe('UsersRepository', () => {
           email: null,
           emailIndex: null,
           extUserId: null,
+          authUserId: null,
           id: wallet.user.id,
           status,
           updatedAt: expect.any(Date),
@@ -343,6 +351,7 @@ describe('UsersRepository', () => {
           email: null,
           emailIndex: null,
           extUserId: null,
+          authUserId: null,
           id: users[0].id,
           status,
           updatedAt: expect.any(Date),
@@ -527,6 +536,7 @@ describe('UsersRepository', () => {
           email: null,
           emailIndex: null,
           extUserId: null,
+          authUserId: null,
           id: wallet.user.id,
           status,
           updatedAt: expect.any(Date),
@@ -895,6 +905,7 @@ describe('UsersRepository', () => {
             email: null,
             emailIndex: null,
             extUserId: null,
+            authUserId: null,
             id: wallets[0].user.id,
             status,
             updatedAt: expect.any(Date),
@@ -952,6 +963,7 @@ describe('UsersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userInsertResult.identifiers[0].id,
         status,
         updatedAt: expect.any(Date),
@@ -990,6 +1002,7 @@ describe('UsersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userInsertResult.identifiers[0].id,
         status,
         updatedAt: expect.any(Date),
@@ -1044,6 +1057,7 @@ describe('UsersRepository', () => {
         status: 'ACTIVE',
         updatedAt: expect.any(Date),
         extUserId: null,
+        authUserId: null,
       });
 
       const wallet = await dbWalletRepository.findOneOrFail({
@@ -1064,6 +1078,7 @@ describe('UsersRepository', () => {
           status: 'ACTIVE',
           updatedAt: expect.any(Date),
           extUserId: null,
+          authUserId: null,
         },
       });
     });
@@ -1254,6 +1269,85 @@ describe('UsersRepository', () => {
     });
   });
 
+  describe('provisioning of new users', () => {
+    it.each([
+      {
+        label: 'wallet signup',
+        signup: async () => {
+          const { id } = await usersRepository.createWithWallet({
+            status: 'ACTIVE',
+            authPayload: new AuthPayload(siweAuthPayloadDtoBuilder().build()),
+          });
+          return id;
+        },
+      },
+      {
+        label: 'SIWE login',
+        signup: () =>
+          usersRepository.findOrCreateByWalletAddress(
+            getAddress(faker.finance.ethereumAddress()),
+          ),
+      },
+      {
+        label: 'Auth0 login',
+        signup: () =>
+          usersRepository.findOrCreateByExtUserIdAndEmail(
+            faker.string.uuid(),
+            fakeEmailAddress(),
+          ),
+      },
+    ])('should store the id of a user a $label creates', async ({ signup }) => {
+      const authUserId = fakeUuid();
+      userProvisioningRepository.provision.mockResolvedValue(authUserId);
+
+      const userId = await signup();
+
+      await expect(
+        dataSource.getRepository(User).findOneByOrFail({ id: userId }),
+      ).resolves.toEqual(expect.objectContaining({ authUserId }));
+    });
+
+    it('should keep a signup unlinked when its account belongs to another user', async () => {
+      const authUserId = fakeUuid();
+      await dataSource
+        .getRepository(User)
+        .insert({ status: 'ACTIVE', authUserId });
+      userProvisioningRepository.provision.mockResolvedValue(authUserId);
+
+      const userId = await usersRepository.findOrCreateByWalletAddress(
+        getAddress(faker.finance.ethereumAddress()),
+      );
+
+      await expect(
+        dataSource.getRepository(User).findOneByOrFail({ id: userId }),
+      ).resolves.toEqual(expect.objectContaining({ authUserId: null }));
+      expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(`userId=${userId}`),
+      );
+    });
+
+    it('should keep the id of an invited email that logs in', async () => {
+      const authUserId = fakeUuid();
+      const email = fakeEmailAddress();
+      const inserted = await dataSource
+        .getRepository(User)
+        .insert({ status: 'PENDING', email, authUserId });
+
+      const userId = await usersRepository.findOrCreateByExtUserIdAndEmail(
+        faker.string.uuid(),
+        email,
+      );
+
+      expect(userId).toBe(inserted.identifiers[0].id);
+      await expect(
+        dataSource.getRepository(User).findOneByOrFail({ id: userId }),
+      ).resolves.toEqual(
+        expect.objectContaining({ authUserId, status: 'ACTIVE' }),
+      );
+      expect(userProvisioningRepository.provision).not.toHaveBeenCalled();
+    });
+  });
+
   describe('findOrCreateByEmail', () => {
     it('should insert a PENDING user when no row with the email exists', async () => {
       const dbUserRepository = dataSource.getRepository(User);
@@ -1319,6 +1413,7 @@ describe('UsersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userId,
         status: 'ACTIVE',
         updatedAt: expect.any(Date),
@@ -1352,6 +1447,7 @@ describe('UsersRepository', () => {
         email: null,
         emailIndex: null,
         extUserId: null,
+        authUserId: null,
         id: userId,
         status,
         updatedAt: expect.any(Date),
@@ -1541,6 +1637,8 @@ describe('UsersRepository', () => {
         createMockSpaceAuditRepository(),
         userEncryptionService,
         createMockWalletEncryptionService(),
+        createMockUserProvisioningRepository(),
+        mockLoggingService,
       );
     }
 

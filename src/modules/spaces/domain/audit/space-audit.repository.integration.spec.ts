@@ -24,6 +24,7 @@ import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
 import {
   InviteType,
   type InviteUserInput,
@@ -147,6 +148,8 @@ describe('SpaceAuditRepository', () => {
       spaceAuditRepository,
       createMockUserEncryptionService(),
       createMockWalletEncryptionService(),
+      createMockUserProvisioningRepository(),
+      mockLoggingService,
     );
     membersRepository = new MembersRepository(
       postgresDatabaseService,
@@ -158,6 +161,7 @@ describe('SpaceAuditRepository', () => {
       createMockWalletEncryptionService(),
       createMockMemberEncryptionService(),
       mockLoggingService,
+      createMockUserProvisioningRepository(),
     );
   });
 

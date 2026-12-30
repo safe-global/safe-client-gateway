@@ -133,7 +133,7 @@ The redirect target is the `redirectUrl` of the state cookie's verified state wh
 | `AUTH0_SIGNING_SECRET` | HS256 secret for verifying Auth0 JWTs        |
 | `AUTH0_SCOPE`          | Requested scopes, defaults to `openid`       |
 
-Auth0 tokens are verified using **HS256** (HMAC-SHA256). The verifier checks issuer (`https://{domain}/`), audience, and signature before extracting claims. The Auth0 `sub` (external user ID) is then mapped to an internal numeric user ID via `usersRepository.findOrCreateByExtUserId()`.
+Auth0 tokens are verified using **HS256** (HMAC-SHA256). The verifier checks issuer (`https://{domain}/`), audience, and signature before extracting claims. The Auth0 `sub` (external user ID) is then mapped to an internal numeric user ID via `usersRepository.findOrCreateByExtUserIdAndEmail()`.
 
 > **Auth0 dashboard requirements:** Both redirect URLs must be allowlisted in the Auth0 application settings:
 >
@@ -141,6 +141,22 @@ Auth0 tokens are verified using **HS256** (HMAC-SHA256). The verifier checks iss
 > - The post-login redirect target (`AUTH_POST_LOGIN_REDIRECT_URI`) must be added to **Allowed Logout URLs**
 >
 > Requests using URLs not on these lists will be rejected by Auth0.
+
+### Provisioning in safe-auth-service
+
+With `FF_AUTH_SERVICE=true`, the gateway gets an account in safe-auth-service for every user it creates, and stores its UUID in `users.auth_user_id`. A login that finds an existing user makes no call.
+
+| New user created by                    | Identity sent           | When the call fails                                                     |
+| -------------------------------------- | ----------------------- | ----------------------------------------------------------------------- |
+| SIWE login, or `POST /v1/users/wallet` | Wallet address          | The signup succeeds, `auth_user_id` stays empty and a warning is logged |
+| Auth0 login                            | Email                   | Same as above                                                           |
+| Workspace invite                       | Wallet address or email | The whole invite request fails with a 503 and nobody is invited         |
+
+The Auth0 `sub` is never sent: a failed invite can leave an account that has only the email, and provisioning by `sub` would create a second one for that person.
+
+An invite fails with a 409 when the user or wallet record of an invitee changes while accounts are being provisioned, for example because someone deletes their user. Sending the invite again works.
+
+> **One wallet per user:** provisioning assumes that a user has a single wallet, because safe-auth-service has a separate account per wallet address. `POST /v1/users/wallet/add` and `DELETE /v1/users/wallet/:walletAddress` do not update `users.auth_user_id`, and the Wallet app does not use them. Before users can have several wallets, handle logins with an added wallet, and users who keep the UUID of a wallet they removed.
 
 ---
 

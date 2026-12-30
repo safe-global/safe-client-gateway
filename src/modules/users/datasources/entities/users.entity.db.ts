@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
+import type { UUID } from 'node:crypto';
 import {
   Column,
   Entity,
@@ -61,6 +62,18 @@ export class User implements DomainUser {
     nullable: true,
   })
   emailIndex?: string | null;
+
+  /** The user's id in safe-auth-service. */
+  @Index('idx_users_auth_user_id', {
+    unique: true,
+    where: '"auth_user_id" IS NOT NULL',
+  })
+  @Column({
+    name: 'auth_user_id',
+    type: 'uuid',
+    nullable: true,
+  })
+  authUserId!: UUID | null;
 
   @OneToMany(
     () => Wallet,

@@ -22,6 +22,7 @@ import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import { createMockUserProvisioningRepository } from '#/modules/users/domain/__tests__/user-provisioning.repository.mock';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
@@ -105,6 +106,8 @@ describe('UsersRepository concurrency', () => {
       createMockSpaceAuditRepository(),
       createMockUserEncryptionService(),
       createMockWalletEncryptionService(),
+      createMockUserProvisioningRepository(),
+      mockLoggingService,
     );
 
     const fakeConfigurationService = new FakeConfigurationService();
@@ -128,6 +131,7 @@ describe('UsersRepository concurrency', () => {
       createMockWalletEncryptionService(),
       createMockMemberEncryptionService(),
       mockLoggingService,
+      createMockUserProvisioningRepository(),
     );
   });
 

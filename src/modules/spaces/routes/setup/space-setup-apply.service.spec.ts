@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { NotFoundException } from '@nestjs/common';
+import { HttpStatus, NotFoundException } from '@nestjs/common';
 import type { MockedObject } from 'vitest';
 import { UniqueConstraintError } from '#/datasources/errors/unique-constraint-error';
+import { DataSourceError } from '#/domain/errors/data-source.error';
 import type { ILoggingService } from '#/logging/logging.interface';
 import { QuotaExceededError } from '#/modules/entitlements/domain/errors/quota-exceeded.error';
 import type { IAddressBookItemsRepository } from '#/modules/spaces/domain/address-books/address-book-items.repository.interface';
@@ -30,6 +31,7 @@ import type { ISurveysRepository } from '#/modules/surveys/domain/surveys.reposi
 import { memberBuilder } from '#/modules/users/datasources/entities/__tests__/member.entity.db.builder';
 import { userBuilder } from '#/modules/users/datasources/entities/__tests__/users.entity.db.builder';
 import { InviteEmailLimitExceededError } from '#/modules/users/domain/members/errors/invite-email-limit-exceeded.error';
+import { InviteeChangedError } from '#/modules/users/domain/members/errors/invitee-changed.error';
 import type { IMembersRepository } from '#/modules/users/domain/members/members.repository.interface';
 import { fakeUuid } from '#/validation/entities/schemas/__tests__/uuid.builder';
 
@@ -394,6 +396,31 @@ describe('SpaceSetupApplyService', () => {
       spaceId,
       claimId: expect.any(String),
     });
+  });
+
+  it('leaves the setup claimed when an invitee could not be provisioned', async () => {
+    const spaceId = claimed({
+      invites: [emailInviteUserDtoBuilder().build()],
+    });
+    const failure = new DataSourceError(
+      faker.lorem.sentence(),
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+    membersService.inviteAs.mockRejectedValue(failure);
+
+    await expect(target.apply(spaceId)).rejects.toBe(failure);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
+  });
+
+  it('leaves the setup claimed when an invitee changed during the invite', async () => {
+    const spaceId = claimed({
+      invites: [walletInviteUserDtoBuilder().build()],
+    });
+    const failure = new InviteeChangedError();
+    membersService.inviteAs.mockRejectedValue(failure);
+
+    await expect(target.apply(spaceId)).rejects.toBe(failure);
+    expect(spaceSetupsRepository.markApplied).not.toHaveBeenCalled();
   });
 
   it('saves the survey answer, answered by the creator', async () => {
