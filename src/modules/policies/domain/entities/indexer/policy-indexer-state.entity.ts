@@ -179,6 +179,8 @@ const PolicyIndexerGuardEnforcedPolicyBaseSchema = z.object({
   selector: HexSchema,
   operation: z.enum(PolicyOperation),
   policy: AddressSchema,
+  /** Unix seconds the policy was set, since it was last removed or replaced. */
+  createdAt: PolicyIndexerIntegerSchema,
 });
 
 export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
@@ -202,33 +204,37 @@ export const PolicyIndexerGuardEnforcedPolicySchema = z.discriminatedUnion(
   ],
 );
 
-/** A policy contract that an allowlist rule uses or used. */
-export const PolicyIndexerAllowlistContractSchema = z.object({
-  policy: AddressSchema,
-});
-
 /** One guard policy exactly as the indexer serves it. */
 export type PolicyIndexerGuardEnforcedPolicyRow = z.infer<
   typeof PolicyIndexerGuardEnforcedPolicySchema
 >;
 
-/**
- * A guard policy with its dates folded in, in unix seconds.
- *
- * They are CGW's, not the indexer's: the repository reads them from the
- * {@link PolicyIndexerPolicyConfirmation}s of the policy's Safe and guard.
- */
+/** A guard policy with the last change of its kind folded in. */
 export type PolicyIndexerGuardEnforcedPolicy =
   PolicyIndexerGuardEnforcedPolicyRow & {
-    /** When the policy was set, since it was last removed or replaced. */
-    createdAt: number | null;
     /**
-     * When a policy of the same contract was last set, changed or removed on the
-     * guard. The ERC-20 and native transfer policies make up one allowlist, so
-     * they share the date.
+     * Unix seconds a policy of the same kind was last set, changed, removed or
+     * replaced on the guard. The kinds of an allowlist share the latest date.
      */
     updatedAt: number | null;
   };
+
+/**
+ * When a policy of one kind last changed for a Safe on a guard. The indexer keeps
+ * the row when the last policy of the kind is gone.
+ */
+export const PolicyIndexerGuardPolicyChangeSchema = z.object({
+  chainId: PolicyIndexerChainIdSchema,
+  safe: AddressSchema,
+  guard: AddressSchema,
+  kind: PolicyIndexerGuardPolicyKindSchema,
+  /** Unix seconds. */
+  changedAt: PolicyIndexerIntegerSchema,
+});
+
+export type PolicyIndexerGuardPolicyChange = z.infer<
+  typeof PolicyIndexerGuardPolicyChangeSchema
+>;
 
 /**
  * Where a delayed configuration root stands on-chain.
@@ -293,21 +299,17 @@ export type PolicyIndexerConfigurationRoot =
   };
 
 /**
- * The chain of an event row. The indexer stores events without a `chainId`
- * column; the chain is the prefix of the id,
- * `${chainId}_${blockNumber}_${logIndex}`.
- */
-const PolicyIndexerEventChainIdSchema = z
-  .string()
-  .transform((id) => id.split('_')[0])
-  .pipe(ChainIdSchema);
-
-/**
  * A `RootConfigured` event, one per `requestConfiguration` executed on chain.
+ *
+ * The indexer stores the event without a `chainId` column; the chain is the
+ * prefix of its id, `${chainId}_${blockNumber}_${logIndex}`.
  */
 export const PolicyIndexerRootRequestSchema = z
   .object({
-    id: PolicyIndexerEventChainIdSchema,
+    id: z
+      .string()
+      .transform((id) => id.split('_')[0])
+      .pipe(ChainIdSchema),
     safe: AddressSchema,
     guard: AddressSchema,
     root: PolicyIndexerRootSchema,
@@ -325,32 +327,6 @@ export const PolicyIndexerRootRequestSchema = z
 
 export type PolicyIndexerRootRequest = z.infer<
   typeof PolicyIndexerRootRequestSchema
->;
-
-/**
- * A `PolicyConfirmed` event, one per policy set or removed on a guard. A removal
- * names the zero address as its `policy`.
- */
-export const PolicyIndexerPolicyConfirmationSchema = z
-  .object({
-    id: PolicyIndexerEventChainIdSchema,
-    safe: AddressSchema,
-    guard: AddressSchema,
-    target: AddressSchema,
-    selector: HexSchema,
-    operation: z.enum(PolicyOperation),
-    policy: AddressSchema,
-    /** Unix seconds of the block the policy was set or removed in. */
-    blockTimestamp: PolicyIndexerIntegerSchema,
-  })
-  .transform(({ id, blockTimestamp, ...confirmation }) => ({
-    ...confirmation,
-    chainId: id,
-    confirmedAt: blockTimestamp,
-  }));
-
-export type PolicyIndexerPolicyConfirmation = z.infer<
-  typeof PolicyIndexerPolicyConfirmationSchema
 >;
 
 /**
@@ -383,10 +359,9 @@ export const PolicyIndexerRowsSchema = z.object({
   SafeAllowance: z.array(z.unknown()),
   SafeDelegate: z.array(z.unknown()),
   GuardPolicyBinding: z.array(z.unknown()),
-  AllowlistContract: z.array(z.unknown()),
+  GuardPolicyChange: z.array(z.unknown()),
   ConfigurationRoot: z.array(z.unknown()),
   RootRequest: z.array(z.unknown()),
-  PolicyConfirmation: z.array(z.unknown()),
 });
 
 export type PolicyIndexerRows = z.infer<typeof PolicyIndexerRowsSchema>;

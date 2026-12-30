@@ -10,9 +10,6 @@ type PolicyIndexerPairFilter = {
   safe: { _in: Array<string> };
 };
 
-/** The most rows the indexer host serves per field; it cuts the rest silently. */
-export const POLICY_INDEXER_ROW_LIMIT = 1_000;
-
 /** Event rows carry no `chainId`; the chain is checked on read, from the id. */
 type PolicyIndexerSafeFilter = {
   safe: { _in: Array<string> };
@@ -23,9 +20,9 @@ export type PolicyIndexerVariables = {
   delegates: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyBindings: ReadonlyArray<PolicyIndexerPairFilter>;
   guardPolicyKinds: ReadonlyArray<PolicyIndexerGuardPolicyKind>;
+  guardPolicyChanges: ReadonlyArray<PolicyIndexerPairFilter>;
   roots: ReadonlyArray<PolicyIndexerPairFilter>;
   rootRequests: ReadonlyArray<PolicyIndexerSafeFilter>;
-  policyConfirmations: ReadonlyArray<PolicyIndexerSafeFilter>;
 };
 
 /**
@@ -41,20 +38,18 @@ export type PolicyIndexerVariables = {
  * `RootRequest` is the guard's `RootConfigured` events, for the block time each
  * root was requested at.
  *
- * `PolicyConfirmation` is the guard's `PolicyConfirmed` events, for the block
- * time each policy was set or removed at, newest first.
- *
- * `AllowlistContract` is every policy contract an allowlist rule of the Safe ever
- * used. It includes removed rules, whose kind the indexer keeps.
+ * `GuardPolicyChange` is when a policy of each kind last changed on the guard. It
+ * is not filtered by kind: the kinds of one allowlist share their date, whichever
+ * of them the caller asked for.
  */
 export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
   $allowances: [SafeAllowance_bool_exp!]!
   $delegates: [SafeDelegate_bool_exp!]!
   $guardPolicyBindings: [SafePolicy_bool_exp!]!
   $guardPolicyKinds: [policykind!]!
+  $guardPolicyChanges: [SafePolicyLastChange_bool_exp!]!
   $roots: [ConfigurationRoot_bool_exp!]!
   $rootRequests: [SafePolicyGuard_RootConfigured_bool_exp!]!
-  $policyConfirmations: [SafePolicyGuard_PolicyConfirmed_bool_exp!]!
 ) {
   _meta { chainId progressBlock sourceBlock isReady }
   SafeAllowance(
@@ -74,14 +69,13 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
     where: { _or: $guardPolicyBindings, active: { _eq: true }, kind: { _in: $guardPolicyKinds } }
     order_by: [{ chainId: asc }, { safe: asc }, { target: asc }, { selector: asc }]
   ) {
-    chainId safe guard target selector operation kind policy state
+    chainId safe guard target selector operation kind policy state createdAt
   }
-  AllowlistContract: SafePolicy(
-    where: { _or: $guardPolicyBindings, kind: { _in: [ERC20_TRANSFER, NATIVE_TRANSFER] } }
-    distinct_on: [chainId, safe, policy]
-    order_by: [{ chainId: asc }, { safe: asc }, { policy: asc }]
+  GuardPolicyChange: SafePolicyLastChange(
+    where: { _or: $guardPolicyChanges }
+    order_by: [{ chainId: asc }, { safe: asc }, { guard: asc }, { kind: asc }]
   ) {
-    chainId safe policy
+    chainId safe guard kind changedAt
   }
   ConfigurationRoot(
     where: { _or: $roots }
@@ -94,12 +88,6 @@ export const POLICY_INDEXER_STATE_QUERY = `query PolicyIndexerState(
     order_by: [{ blockNumber: asc }, { logIndex: asc }]
   ) {
     id safe guard root timestamp blockTimestamp
-  }
-  PolicyConfirmation: SafePolicyGuard_PolicyConfirmed(
-    where: { _or: $policyConfirmations }
-    order_by: [{ blockNumber: desc }, { logIndex: desc }]
-  ) {
-    id safe guard target selector operation policy blockTimestamp
   }
 }`;
 
@@ -126,17 +114,17 @@ export function toPolicyIndexerVariables(
   }));
 
   const guardPolicyGroups = guardPolicyKinds.length > 0 ? groups : [];
-  const guardEventGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
+  const rootRequestGroups = guardPolicyGroups.map(({ safe }) => ({ safe }));
 
   // The same groups for each, since the pairs are the same set; event rows
-  // have no chainId, so they filter by Safe only.
+  // have no chainId, so root requests filter by Safe only.
   return {
     allowances: groups,
     delegates: groups,
     guardPolicyBindings: guardPolicyGroups,
     guardPolicyKinds,
+    guardPolicyChanges: guardPolicyGroups,
     roots: guardPolicyGroups,
-    rootRequests: guardEventGroups,
-    policyConfirmations: guardEventGroups,
+    rootRequests: rootRequestGroups,
   };
 }

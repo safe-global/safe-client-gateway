@@ -378,17 +378,16 @@ export class ActivePolicyDto implements ActivePolicy {
   @ApiProperty({
     type: Number,
     required: false,
-    nullable: true,
     description:
-      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only; null when the date is unknown',
+      'Unix seconds this guard policy was set, since it was last removed or replaced. Present for guard policies only',
   })
-  public readonly createdAt?: number | null;
+  public readonly createdAt?: number;
   @ApiProperty({
     type: Number,
     required: false,
     nullable: true,
     description:
-      'Unix seconds a policy of the same contract was last set, changed or removed for the Safe on the same guard. The ERC-20 and native transfer policies form one allowlist and share the date. Present for guard policies only; null when the date is unknown',
+      'Unix seconds a policy of the same type was last set, changed, removed or replaced for the Safe on the same guard. The ERC-20 and native transfer policies form one allowlist and share the latest date. Present for guard policies only; null when the date is unknown',
   })
   public readonly updatedAt?: number | null;
 }

@@ -29,10 +29,9 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: Array<unknown>;
     SafeDelegate: Array<unknown>;
     GuardPolicyBinding: Array<unknown>;
-    AllowlistContract: Array<unknown>;
+    GuardPolicyChange: Array<unknown>;
     ConfigurationRoot: Array<unknown>;
     RootRequest: Array<unknown>;
-    PolicyConfirmation: Array<unknown>;
   }> = {},
 ): Record<string, Array<unknown>> {
   return {
@@ -40,10 +39,9 @@ export function rawPolicyIndexerResponse(
     SafeAllowance: [],
     SafeDelegate: [],
     GuardPolicyBinding: [],
-    AllowlistContract: [],
+    GuardPolicyChange: [],
     ConfigurationRoot: [],
     RootRequest: [],
-    PolicyConfirmation: [],
     ...overrides,
   };
 }

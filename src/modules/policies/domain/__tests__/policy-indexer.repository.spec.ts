@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-MIT
 import { faker } from '@faker-js/faker';
-import { getAddress, zeroAddress } from 'viem';
+import { getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { ZodError } from 'zod';
 import type { ILoggingService } from '#/logging/logging.interface';
@@ -10,9 +10,9 @@ import {
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import {
-  type RawIndexerPolicyConfirmation,
+  type RawIndexerGuardPolicyChange,
   rawIndexerGuardEnforcedPolicyBuilder,
-  rawIndexerPolicyConfirmationBuilder,
+  rawIndexerGuardPolicyChangeBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
@@ -22,6 +22,7 @@ import {
   rawIndexerSafeAllowanceBuilder,
   rawIndexerSafeDelegateBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/safe-allowance.builder';
+import type { PolicyIndexerGuardEnforcedPolicy } from '#/modules/policies/domain/entities/indexer/policy-indexer-state.entity';
 import { PolicyIndexerRepository } from '#/modules/policies/domain/policy-indexer.repository';
 import { rawify } from '#/validation/entities/raw.entity';
 
@@ -310,56 +311,33 @@ describe('PolicyIndexerRepository', () => {
     const policy = rawIndexerGuardEnforcedPolicyBuilder()
       .with('safe', safe)
       .build();
-    const nativePolicy = rawIndexerGuardEnforcedPolicyBuilder()
-      .with('safe', safe)
-      .with('guard', policy.guard)
-      .with('selector', '0x00000000')
-      .with('kind', 'NATIVE_TRANSFER')
-      .with('state', null)
-      .build();
-    const otherTokenPolicy = {
-      ...policy,
-      target: getAddress(faker.finance.ethereumAddress()),
-    };
-    const cosignerPolicy = rawIndexerGuardEnforcedPolicyBuilder()
-      .with('safe', safe)
-      .with('guard', policy.guard)
-      .with('kind', 'COSIGNER')
-      .with('state', {
-        cosigner: getAddress(faker.finance.ethereumAddress()),
-      })
-      .build();
-    const [first, second, third] = faker.helpers
+    const nativePolicy = { ...policy, kind: 'NATIVE_TRANSFER' };
+    const allowPolicy = { ...policy, kind: 'ALLOW' };
+    const [earlier, later] = faker.helpers
       .uniqueArray(
         () => faker.number.int({ min: 1_700_000_000, max: 1_800_000_000 }),
-        3,
+        2,
       )
       .sort((a, b) => a - b);
 
-    function confirmation(
-      confirmedAt: number,
-      overrides?: Partial<RawIndexerPolicyConfirmation>,
-      confirmed = policy,
-    ): RawIndexerPolicyConfirmation {
-      return {
-        ...rawIndexerPolicyConfirmationBuilder(confirmed)
-          .with('blockTimestamp', String(confirmedAt))
-          .build(),
-        ...overrides,
-      };
+    function change(
+      changedAt: number,
+      changed = policy,
+    ): RawIndexerGuardPolicyChange {
+      return rawIndexerGuardPolicyChangeBuilder(changed)
+        .with('changedAt', String(changedAt))
+        .build();
     }
 
-    /** The dates of the policy, given the guard's events, newest first. */
-    async function datesOf(
-      confirmations: Array<RawIndexerPolicyConfirmation>,
+    async function read(
+      changes: Array<RawIndexerGuardPolicyChange>,
       binding = policy,
-    ): Promise<{ createdAt: number | null; updatedAt: number | null }> {
+    ): Promise<PolicyIndexerGuardEnforcedPolicy> {
       mockPolicyIndexerApi.getState.mockResolvedValue(
         rawify(
           rawPolicyIndexerResponse({
             GuardPolicyBinding: [binding],
-            AllowlistContract: [policy, nativePolicy],
-            PolicyConfirmation: confirmations,
+            GuardPolicyChange: changes,
           }),
         ),
       );
@@ -369,136 +347,61 @@ describe('PolicyIndexerRepository', () => {
         guardPolicyKinds,
       });
 
-      const [{ createdAt, updatedAt }] = guardPolicyBindings;
-      return { createdAt, updatedAt };
+      return guardPolicyBindings[0];
     }
 
-    it('should report one date for a policy set once', async () => {
-      await expect(datesOf([confirmation(first)])).resolves.toStrictEqual({
-        createdAt: first,
-        updatedAt: first,
+    it('should report when the policy was set and its kind last changed', async () => {
+      await expect(read([change(later)])).resolves.toMatchObject({
+        createdAt: Number(policy.createdAt),
+        updatedAt: later,
       });
     });
 
-    it('should keep the creation date when the policy is changed', async () => {
-      await expect(
-        datesOf([
-          confirmation(third),
-          confirmation(second),
-          confirmation(first),
-        ]),
-      ).resolves.toStrictEqual({ createdAt: first, updatedAt: third });
-    });
-
     it.each([
-      ['token', otherTokenPolicy],
-      ['native recipient', nativePolicy],
+      ['token policy', policy, nativePolicy],
+      ['native transfer policy', nativePolicy, policy],
     ])(
-      'should count the removal of the last other %s as an update',
-      async (_, removed) => {
+      'should date a %s by the later change of both allowlist kinds',
+      async (_, binding, other) => {
         await expect(
-          datesOf([
-            confirmation(second, { policy: zeroAddress }, removed),
-            confirmation(first, {}, removed),
-            confirmation(first),
-          ]),
-        ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
+          read([change(earlier, binding), change(later, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: later });
+        await expect(
+          read([change(later, binding), change(earlier, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: later });
       },
     );
-
-    it('should count an allowlist rule replaced by another policy as an update', async () => {
-      await expect(
-        datesOf([
-          confirmation(second, { policy: cosignerPolicy.policy }, nativePolicy),
-          confirmation(first, {}, nativePolicy),
-          confirmation(first),
-        ]),
-      ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
-    });
-
-    it.each(['COSIGNER', 'ALLOW'])(
-      'should not count a %s policy set and removed on the guard',
-      async (kind) => {
-        const other = { ...cosignerPolicy, kind };
-
-        await expect(
-          datesOf([
-            confirmation(third, { policy: zeroAddress }, other),
-            confirmation(second, {}, other),
-            confirmation(first),
-          ]),
-        ).resolves.toStrictEqual({ createdAt: first, updatedAt: first });
-      },
-    );
-
-    it('should date another policy by its own contract', async () => {
-      await expect(
-        datesOf(
-          [
-            confirmation(third),
-            confirmation(second, {}, cosignerPolicy),
-            confirmation(first, {}, cosignerPolicy),
-          ],
-          cosignerPolicy,
-        ),
-      ).resolves.toStrictEqual({ createdAt: first, updatedAt: second });
-    });
 
     it.each([
-      ['removed', zeroAddress],
-      ['replaced', getAddress(faker.finance.ethereumAddress())],
+      ['an allowlist policy', policy, allowPolicy],
+      ['another policy', allowPolicy, policy],
     ])(
-      'should restart the creation date once the policy was %s',
-      async (_, other) => {
+      'should not date %s by a change of an unrelated kind',
+      async (_, binding, other) => {
         await expect(
-          datesOf([
-            confirmation(third),
-            confirmation(second, { policy: other }),
-            confirmation(first),
-          ]),
-        ).resolves.toStrictEqual({ createdAt: third, updatedAt: third });
+          read([change(earlier, binding), change(later, other)], binding),
+        ).resolves.toMatchObject({ updatedAt: earlier });
       },
     );
 
     it.each([
-      ['target', getAddress(faker.finance.ethereumAddress())],
-      ['selector', faker.string.hexadecimal({ length: 8, casing: 'lower' })],
-      ['operation', 'DELEGATECALL'],
-    ])(
-      'should not take the creation date from an event with another %s',
-      async (field, value) => {
-        await expect(
-          datesOf([
-            confirmation(second),
-            confirmation(first, { [field]: value }),
-          ]),
-        ).resolves.toStrictEqual({ createdAt: second, updatedAt: second });
-      },
-    );
-
-    it.each([
+      ['chain', { ...policy, chainId: faker.number.int({ max: 1_000 }) }],
       [
-        'chain',
-        {
-          id: rawIndexerPolicyConfirmationBuilder({
-            ...policy,
-            chainId: faker.number.int({ min: 1, max: 1_000 }),
-          }).build().id,
-        },
+        'safe',
+        { ...policy, safe: getAddress(faker.finance.ethereumAddress()) },
       ],
-      ['safe', { safe: getAddress(faker.finance.ethereumAddress()) }],
-      ['guard', { guard: getAddress(faker.finance.ethereumAddress()) }],
-    ])('should ignore an event of another %s', async (_, overrides) => {
+      [
+        'guard',
+        { ...policy, guard: getAddress(faker.finance.ethereumAddress()) },
+      ],
+    ])('should ignore a change on another %s', async (_, other) => {
       await expect(
-        datesOf([confirmation(second, overrides), confirmation(first)]),
-      ).resolves.toStrictEqual({ createdAt: first, updatedAt: first });
+        read([change(earlier), change(later, other)]),
+      ).resolves.toMatchObject({ updatedAt: earlier });
     });
 
-    it('should report no dates when the indexer serves no event', async () => {
-      await expect(datesOf([])).resolves.toStrictEqual({
-        createdAt: null,
-        updatedAt: null,
-      });
+    it('should report no update date when the indexer serves no change', async () => {
+      await expect(read([])).resolves.toMatchObject({ updatedAt: null });
     });
   });
 

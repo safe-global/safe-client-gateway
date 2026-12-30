@@ -62,7 +62,7 @@ import {
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
 import {
   rawIndexerGuardEnforcedPolicyBuilder,
-  rawIndexerPolicyConfirmationBuilder,
+  rawIndexerGuardPolicyChangeBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import {
   rawIndexerMetaBuilder,
@@ -850,22 +850,12 @@ describe('Space Policies Controller', () => {
           recipients: [{ account: recipient, permission: 'ALWAYS' }],
         })
         .build();
-      const setUp = rawIndexerPolicyConfirmationBuilder(binding).build();
-      const edit = rawIndexerPolicyConfirmationBuilder(binding)
-        .with(
-          'blockTimestamp',
-          String(
-            Number(setUp.blockTimestamp) +
-              faker.number.int({ min: 1, max: 1_000_000 }),
-          ),
-        )
-        .build();
+      const change = rawIndexerGuardPolicyChangeBuilder(binding).build();
       mockUpstream();
       mockIndexer(
         rawPolicyIndexerResponse({
           GuardPolicyBinding: [binding],
-          AllowlistContract: [binding],
-          PolicyConfirmation: [edit, setUp],
+          GuardPolicyChange: [change],
         }),
       );
       const { accessToken, spaceId } = await createSpaceWithSafe({
@@ -892,8 +882,8 @@ describe('Space Policies Controller', () => {
           },
           enabled: true,
           safe: { chainId: SEPOLIA_CHAIN_ID, address: safeAddress },
-          createdAt: Number(setUp.blockTimestamp),
-          updatedAt: Number(edit.blockTimestamp),
+          createdAt: Number(binding.createdAt),
+          updatedAt: Number(change.changedAt),
           data: {
             tokenAddress: token,
             recipients: [{ account: recipient, permission: 'ALWAYS' }],

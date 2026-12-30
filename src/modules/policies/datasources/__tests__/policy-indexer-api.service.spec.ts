@@ -8,16 +8,11 @@ import { CacheDir } from '#/datasources/cache/entities/cache-dir.entity';
 import { HttpErrorFactory } from '#/datasources/errors/http-error-factory';
 import type { INetworkService } from '#/datasources/network/network.service.interface';
 import type { ILoggingService } from '#/logging/logging.interface';
-import { POLICY_INDEXER_ROW_LIMIT } from '#/modules/policies/datasources/policy-indexer.query';
 import { PolicyIndexerApi } from '#/modules/policies/datasources/policy-indexer-api.service';
 import {
   rawIndexerConfigurationRootBuilder,
   rawIndexerRootRequestBuilder,
 } from '#/modules/policies/domain/entities/indexer/__tests__/configuration-root.builder';
-import {
-  rawIndexerGuardEnforcedPolicyBuilder,
-  rawIndexerPolicyConfirmationBuilder,
-} from '#/modules/policies/domain/entities/indexer/__tests__/guard-enforced-policy.builder';
 import type { RawIndexerMeta } from '#/modules/policies/domain/entities/indexer/__tests__/policy-indexer-state.builder';
 import {
   rawIndexerMetaBuilder,
@@ -85,9 +80,9 @@ function requestWith(groups: Array<ReturnType<typeof pairGroup>>): object {
         delegates: groups,
         guardPolicyBindings: groups,
         guardPolicyKinds: [...guardPolicyKinds],
+        guardPolicyChanges: groups,
         roots: groups,
         rootRequests: groups.map(({ safe }) => ({ safe })),
-        policyConfirmations: groups.map(({ safe }) => ({ safe })),
       },
     }),
   });
@@ -206,10 +201,9 @@ describe('PolicyIndexerApi', () => {
         'SafeAllowance',
         'SafeDelegate',
         'GuardPolicyBinding',
-        'AllowlistContract:',
+        'GuardPolicyChange:',
         'ConfigurationRoot(',
         'RootRequest:',
-        'PolicyConfirmation:',
       ]) {
         expect(mockNetworkService.post).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -219,20 +213,6 @@ describe('PolicyIndexerApi', () => {
           }),
         );
       }
-    });
-
-    it('should request the policy confirmations newest first', async () => {
-      await readOneSafe();
-
-      expect(mockNetworkService.post).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            query: expect.stringMatching(
-              /PolicyConfirmation: SafePolicyGuard_PolicyConfirmed\([^)]*order_by: \[\{ blockNumber: desc \}, \{ logIndex: desc \}\]/,
-            ),
-          }),
-        }),
-      );
     });
 
     it('should issue one request for many safes on many chains', async () => {
@@ -277,52 +257,13 @@ describe('PolicyIndexerApi', () => {
               delegates: [pairGroup(SEPOLIA, safe)],
               guardPolicyBindings: [],
               guardPolicyKinds: [],
+              guardPolicyChanges: [],
               roots: [],
               rootRequests: [],
-              policyConfirmations: [],
             },
           }),
         }),
       );
-    });
-  });
-
-  describe('policy confirmations at the row limit', () => {
-    const mine = safeRef(SEPOLIA);
-    const policy = rawIndexerGuardEnforcedPolicyBuilder()
-      .with('safe', mine.address)
-      .build();
-    const confirmations = Array.from({ length: POLICY_INDEXER_ROW_LIMIT }, () =>
-      rawIndexerPolicyConfirmationBuilder(policy).build(),
-    );
-
-    it('should drop them all and warn when the limit is reached', async () => {
-      mockIndexerState({
-        GuardPolicyBinding: [policy],
-        PolicyConfirmation: confirmations,
-      });
-
-      const state = await target.getState({ safes: [mine], guardPolicyKinds });
-
-      expect(state).toMatchObject({
-        GuardPolicyBinding: [policy],
-        PolicyConfirmation: [],
-      });
-      expect(mockLoggingService.warn).toHaveBeenCalledExactlyOnceWith({
-        message:
-          'Policy confirmations reached the row limit, dates are unknown',
-        rowLimit: POLICY_INDEXER_ROW_LIMIT,
-      });
-    });
-
-    it('should keep them all below the limit', async () => {
-      const belowLimit = confirmations.slice(1);
-      mockIndexerState({ PolicyConfirmation: belowLimit });
-
-      const state = await target.getState({ safes: [mine], guardPolicyKinds });
-
-      expect(state).toMatchObject({ PolicyConfirmation: belowLimit });
-      expect(mockLoggingService.warn).not.toHaveBeenCalled();
     });
   });
 
@@ -514,37 +455,6 @@ describe('PolicyIndexerApi', () => {
           rawPolicyIndexerResponse({
             _meta: [sepoliaMeta],
             RootRequest: [myRequest],
-          }),
-        ),
-        expirationTimeSeconds,
-      );
-    });
-
-    it('should keep the policy confirmations of a safe, in the order served', async () => {
-      const mine = safeRef(SEPOLIA);
-      const sepoliaMeta = meta(SEPOLIA);
-      const policy = rawIndexerGuardEnforcedPolicyBuilder()
-        .with('safe', mine.address)
-        .build();
-      const newer = rawIndexerPolicyConfirmationBuilder(policy).build();
-      const older = rawIndexerPolicyConfirmationBuilder(policy).build();
-      const otherChain = {
-        ...newer,
-        id: newer.id.replace(/^\d+_/, `${POLYGON}_`),
-      };
-      mockIndexerState({
-        _meta: [sepoliaMeta],
-        PolicyConfirmation: [otherChain, newer, older],
-      });
-
-      await target.getState({ safes: [mine], guardPolicyKinds });
-
-      expect(mockCacheService.hSet).toHaveBeenCalledWith(
-        cacheDirOf(mine),
-        JSON.stringify(
-          rawPolicyIndexerResponse({
-            _meta: [sepoliaMeta],
-            PolicyConfirmation: [newer, older],
           }),
         ),
         expirationTimeSeconds,

@@ -45,8 +45,7 @@ export const ROW_FIELDS = [
   'SafeAllowance',
   'SafeDelegate',
   'GuardPolicyBinding',
-  'AllowlistContract',
+  'GuardPolicyChange',
   'ConfigurationRoot',
   'RootRequest',
-  'PolicyConfirmation',
 ] as const satisfies ReadonlyArray<keyof PolicyIndexerRows>;

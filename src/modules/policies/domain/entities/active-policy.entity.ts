@@ -143,13 +143,13 @@ export type ActivePolicy = {
   safe: SafeRef;
   /**
    * Unix seconds this guard policy was set, since it was last removed or
-   * replaced. Guard policies only; `null` when the date is unknown.
+   * replaced. Guard policies only.
    */
-  createdAt?: number | null;
+  createdAt?: number;
   /**
-   * Unix seconds a policy of the same contract was last set, changed or removed
-   * for the Safe on the same guard. The ERC-20 and native transfer policies share
-   * one date. Guard policies only; `null` when the date is unknown.
+   * Unix seconds a policy of the same type was last set, changed, removed or
+   * replaced for the Safe on the same guard. The ERC-20 and native transfer
+   * policies share the latest date. Guard policies only; `null` when the date is unknown.
    */
   updatedAt?: number | null;
 };

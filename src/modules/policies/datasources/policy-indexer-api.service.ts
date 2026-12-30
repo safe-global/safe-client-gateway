@@ -18,7 +18,6 @@ import {
   LoggingService,
 } from '#/logging/logging.interface';
 import {
-  POLICY_INDEXER_ROW_LIMIT,
   POLICY_INDEXER_STATE_QUERY,
   toPolicyIndexerVariables,
 } from '#/modules/policies/datasources/policy-indexer.query';
@@ -40,8 +39,8 @@ import { type Raw, rawify } from '#/validation/entities/raw.entity';
  *
  * The indexer aggregates the `AllowanceModule` logs into
  * current-state rows, so this client fetches state, plus the guard's decoded
- * `RootConfigured` and `PolicyConfirmed` events for when a root was requested
- * and a policy changed: no payload decoding, no contract call.
+ * `RootConfigured` events for when a root was requested: no log replay, no
+ * payload decoding, no contract call.
  *
  * Reads are cached **per Safe** but fetched **in one request**.
  */
@@ -163,10 +162,7 @@ export class PolicyIndexerApi {
           },
         });
 
-      return {
-        rows: this.withoutCutConfirmations(this.queried(data)),
-        requestStartedAtMs,
-      };
+      return { rows: this.queried(data), requestStartedAtMs };
     } catch (error) {
       throw this.httpErrorFactory.from(error);
     }
@@ -198,22 +194,6 @@ export class PolicyIndexerApi {
     }
 
     return response.data;
-  }
-
-  /**
-   * Drops the policy confirmations of an answer that reached the row limit: with
-   * the oldest ones missing, a policy would get a creation date that is too late.
-   */
-  private withoutCutConfirmations(rows: PolicyIndexerRows): PolicyIndexerRows {
-    if (rows.PolicyConfirmation.length < POLICY_INDEXER_ROW_LIMIT) {
-      return rows;
-    }
-
-    this.loggingService.warn({
-      message: 'Policy confirmations reached the row limit, dates are unknown',
-      rowLimit: POLICY_INDEXER_ROW_LIMIT,
-    });
-    return { ...rows, PolicyConfirmation: [] };
   }
 
   private async cachedSlice(
@@ -318,10 +298,9 @@ export class PolicyIndexerApi {
       SafeAllowance: [],
       SafeDelegate: [],
       GuardPolicyBinding: [],
-      AllowlistContract: [],
+      GuardPolicyChange: [],
       ConfigurationRoot: [],
       RootRequest: [],
-      PolicyConfirmation: [],
     };
     const chains = new Set<number>();
 
@@ -366,10 +345,9 @@ export class PolicyIndexerApi {
       SafeAllowance: [],
       SafeDelegate: [],
       GuardPolicyBinding: [],
-      AllowlistContract: [],
+      GuardPolicyChange: [],
       ConfigurationRoot: [],
       RootRequest: [],
-      PolicyConfirmation: [],
     };
 
     for (const field of ROW_FIELDS) {
