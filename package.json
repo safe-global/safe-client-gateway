@@ -93,7 +93,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.11",
     "@faker-js/faker": "10.6.0",
     "@nestjs/testing": "12.6.0",
     "@smithy/util-stream": "4.8.2",
