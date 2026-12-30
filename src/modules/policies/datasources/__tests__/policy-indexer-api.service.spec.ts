@@ -215,6 +215,20 @@ describe('PolicyIndexerApi', () => {
       }
     });
 
+    it('should request the dates of the guard policies', async () => {
+      await readOneSafe();
+
+      expect(mockNetworkService.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            query: expect.stringMatching(
+              /createdAt\s*}\s*GuardPolicyChange:.*changedAt\s*}/s,
+            ),
+          }),
+        }),
+      );
+    });
+
     it('should issue one request for many safes on many chains', async () => {
       const sepolia = safeRef(SEPOLIA);
       const polygon = safeRef(POLYGON);
