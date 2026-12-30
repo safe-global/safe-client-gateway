@@ -3,10 +3,10 @@ import { faker } from '@faker-js/faker';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { getAddress } from 'viem';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
 import type { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import type { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
-import { siweAuthPayloadDtoBuilder } from '#/modules/auth/domain/entities/__tests__/auth-payload-dto.entity.builder';
 import { materializedSubscriptionBuilder } from '#/modules/entitlements/domain/entities/__tests__/materialized-subscription.builder';
 import type { FeatureKey } from '#/modules/entitlements/domain/entities/feature.entity';
 import type { EntitlementsService } from '#/modules/entitlements/routes/entitlements.service';
@@ -19,17 +19,7 @@ export async function createSpaceForSigner(args: {
   postgresDatabaseService: PostgresDatabaseService;
 }): Promise<{ accessToken: string; spaceUuid: string; spaceId: number }> {
   const { app, jwtService, postgresDatabaseService } = args;
-  const walletResponse = await request(app.getHttpServer())
-    .post('/v1/users/wallet')
-    .set('Cookie', [
-      `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-    ])
-    .expect(201);
-  const accessToken = jwtService.sign(
-    siweAuthPayloadDtoBuilder()
-      .with('sub', String(walletResponse.body.id))
-      .build(),
-  );
+  const accessToken = await createWalletUserSession(app, jwtService);
   const spaceResponse = await request(app.getHttpServer())
     .post('/v1/spaces')
     .set('Cookie', [`access_token=${accessToken}`])

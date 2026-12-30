@@ -13,6 +13,11 @@ export class TestController {
   getWithGuard(): string {
     return 'test';
   }
+  @Get('multi-guarded')
+  @UseGuards(AnotherGuard, TestGuard)
+  getWithGuards(): string {
+    return 'test';
+  }
   @Get('unguarded')
   getWithoutGuard(): string {
     return 'test';
@@ -22,6 +27,10 @@ export class TestController {
 describe('checkGuardIsApplied', () => {
   it('should verify that the specified guard is applied to the controller function', () => {
     checkGuardIsApplied(TestGuard, TestController.prototype.getWithGuard);
+  });
+
+  it('should find a guard that is not the first one applied', () => {
+    checkGuardIsApplied(TestGuard, TestController.prototype.getWithGuards);
   });
 
   it('should throw an error if the guard is not applied to the controller function', () => {

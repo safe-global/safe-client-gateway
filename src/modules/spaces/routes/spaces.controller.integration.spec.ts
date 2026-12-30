@@ -11,7 +11,9 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
-import configuration from '#/config/entities/__tests__/configuration';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import { nameBuilder } from '#/domain/common/entities/name.builder';
@@ -111,6 +113,7 @@ describe('SpacesController GET /v1/spaces/:id access', () => {
   async function createUser(): Promise<number> {
     const response = await request(app.getHttpServer())
       .post('/v1/users/wallet')
+      .set('Origin', accountMutationOrigin)
       .set('Cookie', [
         `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
       ])

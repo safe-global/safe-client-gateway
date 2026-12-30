@@ -139,32 +139,4 @@ describe('WalletsRepository', () => {
       );
     });
   });
-
-  describe('deleteByAddress', () => {
-    it('should delete by plaintext when no index key is configured', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      walletRepository.delete.mockResolvedValue({ raw: [], affected: 1 });
-
-      await expect(target.deleteByAddress(address)).resolves.toStrictEqual({
-        raw: [],
-        affected: 1,
-      });
-      expect(walletRepository.delete).toHaveBeenCalledWith({ address });
-      expect(walletRepository.find).not.toHaveBeenCalled();
-    });
-
-    it('should delete by blind index when an index key is configured', async () => {
-      const address = getAddress(faker.finance.ethereumAddress());
-      const addressIndex = faker.string.alphanumeric(24);
-      walletEncryptionService.addressIndex.mockReturnValue(addressIndex);
-      walletRepository.delete.mockResolvedValue({ raw: [], affected: 1 });
-
-      await expect(target.deleteByAddress(address)).resolves.toStrictEqual({
-        raw: [],
-        affected: 1,
-      });
-      expect(walletRepository.delete).toHaveBeenCalledWith({ addressIndex });
-      expect(walletRepository.find).not.toHaveBeenCalled();
-    });
-  });
 });

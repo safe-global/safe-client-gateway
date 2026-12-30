@@ -237,6 +237,17 @@ Use `assertAuthenticated(payload)` from `utils/assert-authenticated.utils.ts` to
 
 ---
 
+## Account writes
+
+Every `/v1/users` write (`POST /wallet`, `POST /wallet/add`, `DELETE /wallet/:address`, `DELETE /`, `POST /authorization-challenges`) needs an `Origin` header listed in `AUTH_ACCOUNT_MUTATION_ORIGINS`, or it gets `403 untrusted_origin`.
+
+Linking a wallet, removing a wallet and deleting the account also need fresh authorization:
+
+- **SiWe:** `POST /v1/users/authorization-challenges` with the action (and `walletAddress` for wallet actions) returns a `challengeId` and a `message`. The current signer signs the message, and the client sends both in `X-Account-Authorization-Challenge` and `X-Account-Authorization-Signature` on the write. The challenge is bound to the session cookie, origin, action and wallet, and is consumed in the write transaction: it works once, and survives only if the write rolls back. Otherwise `403 account_authorization_required`.
+- **OIDC:** account deletion needs MFA within `AUTH_ELEVATION_WINDOW_SECONDS` when `FF_MFA_STEP_UP` is on, or `403 elevation_required`. OIDC sessions can't request a challenge (`403 siwe_session_required`).
+
+---
+
 ## Redirect Validation
 
 Redirect targets (logout, OIDC authorization, billing and Workspace setup return URLs) are validated against `AUTH_POST_LOGIN_REDIRECT_URI` by `resolveAndValidateRedirectUrl`. With no target the gateway uses `AUTH_POST_LOGIN_REDIRECT_URI`; a target that fails validation is refused with `400` and never redirected to.
@@ -249,16 +260,18 @@ Redirect targets (logout, OIDC authorization, billing and Workspace setup return
 
 ## Other Auth Config
 
-| Env var                          | Default  | Description                                             |
-| -------------------------------- | -------- | ------------------------------------------------------- |
-| `AUTH_NONCE_TTL_SECONDS`         | `300`    | How long a SiWe nonce is valid                          |
-| `AUTH_VALIDITY_PERIOD_SECONDS`   | `86400`  | Max token lifetime                                      |
-| `AUTH_CLOCK_SKEW_SECONDS`        | `30`     | Tolerated client/server clock skew for SiWe time bounds |
-| `AUTH_STATE_TTL_MILLISECONDS`    | `300000` | OIDC state and state cookie TTL                         |
-| `AUTH_POST_LOGIN_REDIRECT_URI`   | —        | Required. Default redirect after login                  |
-| `AUTH_ALLOWED_REDIRECT_DOMAIN`   | —        | Optional. Extra allowed redirect domain (non-prod)      |
-| `AUTH_RATE_LIMIT_MAX`            | `5`      | OIDC requests per window                                |
-| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `60`     | Rate limit window                                       |
+| Env var                                  | Default                                  | Description                                                |
+| ---------------------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| `AUTH_NONCE_TTL_SECONDS`                 | `300`                                    | How long a SiWe nonce is valid                             |
+| `AUTH_VALIDITY_PERIOD_SECONDS`           | `86400`                                  | Max token lifetime                                         |
+| `AUTH_CLOCK_SKEW_SECONDS`                | `30`                                     | Tolerated client/server clock skew for SiWe time bounds    |
+| `AUTH_STATE_TTL_MILLISECONDS`            | `300000`                                 | OIDC state and state cookie TTL                            |
+| `AUTH_POST_LOGIN_REDIRECT_URI`           | —                                        | Required. Default redirect after login                     |
+| `AUTH_ALLOWED_REDIRECT_DOMAIN`           | —                                        | Optional. Extra allowed redirect domain (non-prod)         |
+| `AUTH_RATE_LIMIT_MAX`                    | `5`                                      | OIDC and challenge requests per window, per route          |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS`         | `60`                                     | Rate limit window                                          |
+| `AUTH_ACCOUNT_MUTATION_ORIGINS`          | origin of `AUTH_POST_LOGIN_REDIRECT_URI` | Comma-separated origins allowed to write to `/v1/users`    |
+| `AUTH_ACCOUNT_AUTHORIZATION_TTL_SECONDS` | `300`                                    | Lifetime of an account authorization challenge (max `900`) |
 
 ---
 

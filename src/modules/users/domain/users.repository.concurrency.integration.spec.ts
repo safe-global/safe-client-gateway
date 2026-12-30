@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker';
 import { ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { type Address, getAddress } from 'viem';
 import type { MockedObject } from 'vitest';
 import { waitUntilBlockedBy } from '#/__tests__/util/wait-until-blocked-by';
 import { FakeConfigurationService } from '#/config/__tests__/fake.configuration.service';
@@ -19,9 +20,11 @@ import { Space } from '#/modules/spaces/datasources/spaces/entities/space.entity
 import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__tests__/space-encryption.service.mock';
 import { createMockSpaceAuditRepository } from '#/modules/spaces/domain/audit/__tests__/space-audit.repository.mock';
 import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
+import type { AccountAuthorization } from '#/modules/users/domain/entities/account-authorization-challenge.entity';
 import { createMockMemberEncryptionService } from '#/modules/users/domain/members/__tests__/member-encryption.service.mock';
 import { MembersRepository } from '#/modules/users/domain/members/members.repository';
 import { UsersRepository } from '#/modules/users/domain/users.repository';
@@ -52,7 +55,14 @@ describe('UsersRepository concurrency', () => {
       database: testDatabaseName,
     }),
     migrationsTableName: testConfiguration.db.orm.migrationsTableName,
-    entities: [Member, Space, SpaceSafe, User, Wallet],
+    entities: [
+      AccountAuthorizationChallenge,
+      Member,
+      Space,
+      SpaceSafe,
+      User,
+      Wallet,
+    ],
   });
 
   beforeAll(async () => {
@@ -156,6 +166,35 @@ describe('UsersRepository concurrency', () => {
     return result.identifiers[0].id as User['id'];
   };
 
+  const createWalletSession = async (
+    userId: User['id'],
+  ): Promise<AuthPayload> => {
+    const payload = siweAuthPayloadDtoBuilder()
+      .with('sub', String(userId))
+      .build();
+    await dataSource.getRepository(Wallet).insert({
+      user: { id: userId },
+      address: payload.signer_address,
+    });
+    return new AuthPayload(payload);
+  };
+
+  const approve = async (): Promise<{ method: 'siwe'; binding: string }> => {
+    const binding = faker.string.hexadecimal({
+      length: 64,
+      prefix: '',
+      casing: 'lower',
+    });
+    await usersRepository.storeAccountAuthorization(binding, faker.date.soon());
+    return { method: 'siwe', binding };
+  };
+
+  type WalletChangeArgs = {
+    authPayload: AuthPayload;
+    authorization: AccountAuthorization;
+    walletAddress: Address;
+  };
+
   const insertSpace = async (): Promise<Space['id']> => {
     const result = await dataSource
       .getRepository(Space)
@@ -189,9 +228,8 @@ describe('UsersRepository concurrency', () => {
       userId: coAdminUserId,
       spaceId,
     });
-    const authPayload = new AuthPayload(
-      siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
-    );
+    const authPayload = await createWalletSession(userId);
+    const authorization = await approve();
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -205,7 +243,7 @@ describe('UsersRepository concurrency', () => {
       });
       await queryRunner.manager.delete(Member, coAdminMemberId);
 
-      deletion = usersRepository.delete(authPayload);
+      deletion = usersRepository.delete(authPayload, authorization);
       await waitUntilBlockedBy({
         dataSource,
         holder: queryRunner,
@@ -235,6 +273,8 @@ describe('UsersRepository concurrency', () => {
     signal,
   }) => {
     const userId = await insertUser();
+    const authPayload = await createWalletSession(userId);
+    const authorization = await approve();
 
     const queryRunner = dataSource.createQueryRunner();
     let deletion: Promise<void> | undefined;
@@ -253,11 +293,7 @@ describe('UsersRepository concurrency', () => {
         invitedBy: null,
       });
 
-      deletion = usersRepository.delete(
-        new AuthPayload(
-          siweAuthPayloadDtoBuilder().with('sub', userId.toString()).build(),
-        ),
-      );
+      deletion = usersRepository.delete(authPayload, authorization);
       await waitUntilBlockedBy({
         dataSource,
         holder: queryRunner,
@@ -332,6 +368,65 @@ describe('UsersRepository concurrency', () => {
 
     await promotion;
   });
+
+  it.for([
+    {
+      name: 'adding a wallet',
+      act: (args: WalletChangeArgs): Promise<unknown> =>
+        usersRepository.addWalletToUser({
+          ...args,
+          walletAddress: getAddress(faker.finance.ethereumAddress()),
+        }),
+    },
+    {
+      name: 'removing a wallet',
+      act: (args: WalletChangeArgs): Promise<unknown> =>
+        usersRepository.deleteWalletFromUser(args),
+    },
+  ])(
+    'makes $name wait for an in-flight change to the user',
+    async ({ act }, { signal }) => {
+      const userId = await insertUser();
+      const authPayload = await createWalletSession(userId);
+      const walletAddress = getAddress(faker.finance.ethereumAddress());
+      await dataSource.getRepository(Wallet).insert({
+        user: { id: userId },
+        address: walletAddress,
+      });
+      const authorization = await approve();
+
+      const queryRunner = dataSource.createQueryRunner();
+      let change: Promise<unknown> | undefined;
+      try {
+        await queryRunner.connect();
+        await queryRunner.startTransaction();
+        // Weaker than the repository's lock, so a wallet insert's foreign-key
+        // check does not wait on it: only the explicit user lock does.
+        await queryRunner.manager.findOne(User, {
+          where: { id: userId },
+          select: { id: true },
+          lock: { mode: 'for_no_key_update' },
+        });
+
+        change = act({ authPayload, authorization, walletAddress });
+        await waitUntilBlockedBy({
+          dataSource,
+          holder: queryRunner,
+          call: change,
+          signal,
+        });
+
+        await queryRunner.commitTransaction();
+      } finally {
+        if (queryRunner.isTransactionActive) {
+          await queryRunner.rollbackTransaction();
+        }
+        await queryRunner.release();
+      }
+
+      await change;
+    },
+  );
 
   it.for([
     {

@@ -21,6 +21,7 @@ import { createMockSpaceEncryptionService } from '#/modules/spaces/domain/__test
 import { SpaceAuditEventType } from '#/modules/spaces/domain/audit/entities/space-audit-event.entity';
 import { SpaceAuditRepository } from '#/modules/spaces/domain/audit/space-audit.repository';
 import { SpacesRepository } from '#/modules/spaces/domain/spaces.repository';
+import { AccountAuthorizationChallenge } from '#/modules/users/datasources/entities/account-authorization-challenge.entity.db';
 import { Member } from '#/modules/users/datasources/entities/member.entity.db';
 import { User } from '#/modules/users/datasources/entities/users.entity.db';
 import { createMockUserEncryptionService } from '#/modules/users/domain/__tests__/user-encryption.service.mock';
@@ -64,7 +65,15 @@ describe('SpaceAuditRepository', () => {
       database: testDatabaseName,
     }),
     migrationsTableName: testConfiguration.db.orm.migrationsTableName,
-    entities: [Member, Space, SpaceAuditLog, SpaceSafe, User, Wallet],
+    entities: [
+      AccountAuthorizationChallenge,
+      Member,
+      Space,
+      SpaceAuditLog,
+      SpaceSafe,
+      User,
+      Wallet,
+    ],
   });
 
   const dbUserRepo = dataSource.getRepository(User);
@@ -388,7 +397,19 @@ describe('SpaceAuditRepository', () => {
         payload: { name: nameBuilder() },
       });
 
-      await usersRepository.delete(invitee.authPayload);
+      const binding = faker.string.hexadecimal({
+        length: 64,
+        prefix: '',
+        casing: 'lower',
+      });
+      await usersRepository.storeAccountAuthorization(
+        binding,
+        faker.date.soon(),
+      );
+      await usersRepository.delete(invitee.authPayload, {
+        method: 'siwe',
+        binding,
+      });
 
       const rowsA = await dbAuditRepo.findBy({
         spaceId: spaceA.spaceId,

@@ -13,7 +13,10 @@ import {
   TestAppProvider,
 } from '#/__tests__/test-app.provider';
 import { createTestModule } from '#/__tests__/testing-module';
-import configuration from '#/config/entities/__tests__/configuration';
+import { createWalletUserSession } from '#/__tests__/util/user-fixtures';
+import configuration, {
+  accountMutationOrigin,
+} from '#/config/entities/__tests__/configuration';
 import { PostgresDatabaseService } from '#/datasources/db/v2/postgres-database.service';
 import { IJwtService } from '#/datasources/jwt/jwt.service.interface';
 import {
@@ -109,17 +112,7 @@ describe('Safe address encryption', () => {
     accessToken: string;
     spaceUuid: string;
   }> {
-    const walletResponse = await request(app.getHttpServer())
-      .post('/v1/users/wallet')
-      .set('Cookie', [
-        `access_token=${jwtService.sign(siweAuthPayloadDtoBuilder().build())}`,
-      ])
-      .expect(201);
-    const accessToken = jwtService.sign(
-      siweAuthPayloadDtoBuilder()
-        .with('sub', String(walletResponse.body.id))
-        .build(),
-    );
+    const accessToken = await createWalletUserSession(app, jwtService);
     const spaceResponse = await request(app.getHttpServer())
       .post('/v1/spaces')
       .set('Cookie', [`access_token=${accessToken}`])
@@ -176,6 +169,7 @@ describe('Safe address encryption', () => {
       const authPayloadDto = siweAuthPayloadDtoBuilder().build();
       const walletResponse = await request(app.getHttpServer())
         .post('/v1/users/wallet')
+        .set('Origin', accountMutationOrigin)
         .set('Cookie', [`access_token=${jwtService.sign(authPayloadDto)}`])
         .expect(201);
       return {
